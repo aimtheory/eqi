@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: eqi
+  labels:
+    app.kubernetes.io/name: eqi
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: eqi
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: eqi
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: eqi
+        app.kubernetes.io/component: api
+        app.kubernetes.io/part-of: eqi
+    spec:
+      containers:
+        - name: eqi
+          image: eqi
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+              name: http
+          env:
+            - name: EQI_SEC_USER_AGENT
+              value: "EQI/0.1 (contact: customer.service@aimtheory.com)"
+            - name: EQI_CACHE_TTL_SECONDS
+              value: "21600"
+            - name: EQI_TICKERS_CACHE_TTL_SECONDS
+              value: "86400"
+            - name: EQI_SEC_TIMEOUT_SECONDS
+              value: "20"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"

@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: eqi
+resources:
+  - ../../bases/namespace
+  - ../../bases/eqi
+  - ingress-eqi.yaml
+
+commonLabels:
+  app.kubernetes.io/managed-by: kustomize
+
+images:
+  - name: eqi
+    newName: gitea.aimtheory.com/enterprise/eqi
+    newTag: latest
+
+patches:
+  - path: patches/nodeport-eqi.yaml
+  - path: patches/sync-wave-eqi.yaml

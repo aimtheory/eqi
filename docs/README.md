@@ -36,6 +36,13 @@ uvicorn eqi.main:app --reload
 - `GET /api/v1/companies?query=...&limit=20&offset=0`
 - `GET /health`
 
+## Kubernetes (staging)
+The repo includes `k8s/overlays/staging` for ArgoCD deployment. The ingress host is:
+- `staging.eqi.aimtheory.com` (Traefik ingress)
+
+NodePort fallback (if ingress/DNS is unavailable):
+- `http://192.168.0.10:30090`
+
 ## Tests
 ```bash
 pytest
