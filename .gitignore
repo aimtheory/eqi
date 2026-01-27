@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+.venv/
+.env
+.env.*
+.pytest_cache/
+.coverage
+htmlcov/
+.eqi-data/
+*.sqlite
+.DS_Store

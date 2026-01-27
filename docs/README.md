@@ -1,0 +1,49 @@
+# EQI Documentation
+
+## Overview
+EQI (Equity Capital Indexer) is a clean-room service that fetches US equity capital structure data on demand from SEC EDGAR. It exposes a public API plus a minimal UI for ticker lookups.
+
+## Data sources
+EQI uses the SEC EDGAR public data APIs:
+- `https://www.sec.gov/files/company_tickers.json` (ticker → CIK mapping)
+- `https://data.sec.gov/submissions/CIK##########.json` (company metadata)
+- `https://data.sec.gov/api/xbrl/companyfacts/CIK##########.json` (XBRL facts)
+
+Shares are derived from the latest available XBRL facts across tags:
+- Outstanding: `dei:EntityCommonStockSharesOutstanding`, `us-gaap:CommonStockSharesOutstanding`
+- Authorized: `us-gaap:CommonStockSharesAuthorized`, `us-gaap:CommonStockSharesAuthorizedUnlimited`
+
+## Configuration
+All configuration is via environment variables:
+- `EQI_SEC_USER_AGENT` (default: `EQI/0.1 (contact: customer.service@aimtheory.com)`)
+- `EQI_CACHE_TTL_SECONDS` (default: `21600`)
+- `EQI_TICKERS_CACHE_TTL_SECONDS` (default: `86400`)
+- `EQI_CACHE_DB_PATH` (default: `.eqi-data/eqi.sqlite`)
+- `EQI_SEC_TIMEOUT_SECONDS` (default: `20`)
+
+## Running locally
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e .[dev]
+
+export EQI_SEC_USER_AGENT="EQI/0.1 (contact: customer.service@aimtheory.com)"
+uvicorn eqi.main:app --reload
+```
+
+## API
+- `GET /api/v1/companies/{ticker}`
+- `GET /api/v1/companies?query=...&limit=20&offset=0`
+- `GET /health`
+
+## Kubernetes (staging)
+The repo includes `k8s/overlays/staging` for ArgoCD deployment. The ingress host is:
+- `staging.eqi.aimtheory.com` (Traefik ingress)
+
+NodePort fallback (if ingress/DNS is unavailable):
+- `http://192.168.0.10:30090`
+
+## Tests
+```bash
+pytest
+```

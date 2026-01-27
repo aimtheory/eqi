@@ -1,0 +1,9 @@
+{
+  "name": "Acme Corp",
+  "addresses": {
+    "business": {
+      "stateOrCountry": "US",
+      "stateOrCountryDescription": "United States"
+    }
+  }
+}

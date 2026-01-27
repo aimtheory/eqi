@@ -1,0 +1,37 @@
+{
+  "facts": {
+    "dei": {
+      "EntityCommonStockSharesOutstanding": {
+        "units": {
+          "shares": [
+            {"end": "2023-09-30", "val": 120, "filed": "2023-11-02", "accn": "0000000000-23-000001"}
+          ]
+        }
+      }
+    },
+    "us-gaap": {
+      "CommonStockSharesOutstanding": {
+        "units": {
+          "shares": [
+            {"end": "2023-12-31", "val": 130, "filed": "2024-02-01", "accn": "0000000000-24-000002"}
+          ]
+        }
+      },
+      "CommonStockSharesAuthorized": {
+        "units": {
+          "shares": [
+            {"end": "2022-12-31", "val": 400, "filed": "2023-02-01", "accn": "0000000000-23-000003"},
+            {"end": "2023-12-31", "val": 500, "filed": "2024-02-01", "accn": "0000000000-24-000002"}
+          ]
+        }
+      },
+      "CommonStockSharesAuthorizedUnlimited": {
+        "units": {
+          "shares": [
+            {"end": "2024-01-01", "val": "Unlimited", "filed": "2024-02-01", "accn": "0000000000-24-000002"}
+          ]
+        }
+      }
+    }
+  }
+}
