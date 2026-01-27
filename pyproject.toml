@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "eqi"
+version = "0.1.0"
+description = "Equity Capital Indexer: clean-room SEC EDGAR on-demand dilution data + API"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "AIMTheory", email = "customer.service@aimtheory.com"}]
+dependencies = [
+  "fastapi>=0.109",
+  "uvicorn[standard]>=0.25",
+  "httpx>=0.26",
+  "jinja2>=3.1",
+  "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=7.4",
+  "pytest-cov>=4.1",
+]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+pythonpath = ["src"]

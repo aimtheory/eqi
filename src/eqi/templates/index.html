@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EQI — Equity Capital Indexer</title>
+    <style>
+      @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap');
+
+      :root {
+        --bg: #0b0f1a;
+        --bg-2: #101827;
+        --accent: #ff6b2c;
+        --accent-2: #3dd6a0;
+        --text: #f5f7ff;
+        --muted: #a6b0c3;
+        --card: #121c2e;
+        --border: rgba(255, 255, 255, 0.08);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(circle at top left, rgba(61, 214, 160, 0.25), transparent 55%),
+          radial-gradient(circle at 20% 60%, rgba(255, 107, 44, 0.18), transparent 45%),
+          linear-gradient(140deg, var(--bg), var(--bg-2));
+        color: var(--text);
+        font-family: "Space Grotesk", system-ui, sans-serif;
+      }
+
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 28px 8vw 12px;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .brand span {
+        padding: 6px 10px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.06);
+      }
+
+      main {
+        padding: 24px 8vw 64px;
+        display: grid;
+        gap: 32px;
+      }
+
+      .hero {
+        max-width: 760px;
+      }
+
+      .hero h1 {
+        font-size: clamp(2.4rem, 5vw, 3.8rem);
+        margin-bottom: 16px;
+      }
+
+      .hero p {
+        color: var(--muted);
+        font-size: 1.1rem;
+        line-height: 1.6;
+      }
+
+      .search-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 24px;
+        display: grid;
+        gap: 16px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+      }
+
+      form {
+        display: grid;
+        gap: 12px;
+        grid-template-columns: 1fr auto;
+      }
+
+      input {
+        background: #0f1728;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 14px 16px;
+        font-size: 1rem;
+        color: var(--text);
+      }
+
+      button {
+        background: var(--accent);
+        border: none;
+        color: #0b0f1a;
+        font-weight: 700;
+        padding: 14px 22px;
+        border-radius: 12px;
+        cursor: pointer;
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+      }
+
+      button:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 12px 24px rgba(255, 107, 44, 0.3);
+      }
+
+      .result {
+        border-top: 1px solid var(--border);
+        padding-top: 16px;
+        display: grid;
+        gap: 8px;
+      }
+
+      .result-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        font-size: 0.98rem;
+      }
+
+      .label {
+        color: var(--muted);
+      }
+
+      .value {
+        font-family: "IBM Plex Mono", ui-monospace, monospace;
+      }
+
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.85rem;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(61, 214, 160, 0.15);
+        border: 1px solid rgba(61, 214, 160, 0.35);
+        color: var(--accent-2);
+      }
+
+      .meta {
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+
+      .example {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+
+      .example button {
+        background: transparent;
+        color: var(--accent-2);
+        border: 1px dashed rgba(61, 214, 160, 0.5);
+        font-weight: 600;
+        padding: 6px 12px;
+        border-radius: 999px;
+      }
+
+      @media (max-width: 700px) {
+        form {
+          grid-template-columns: 1fr;
+        }
+
+        button {
+          width: 100%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span>EQI</span>
+        <div>Equity Capital Indexer</div>
+      </div>
+      <div class="meta">Clean-room SEC EDGAR data</div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <h1>On-demand capital structure signals for US equities.</h1>
+        <p>
+          EQI surfaces the most recent outstanding and authorized share counts directly
+          from SEC EDGAR filings. Search a ticker, get a normalized snapshot, and wire the
+          data into your trading or analytics stack.
+        </p>
+      </section>
+
+      <section class="search-card">
+        <form id="search-form">
+          <input id="ticker-input" type="text" placeholder="Search ticker (e.g., AAPL)" />
+          <button type="submit">Fetch</button>
+        </form>
+        <div class="example">
+          Try: <button type="button" data-ticker="AAPL">AAPL</button>
+          <button type="button" data-ticker="MSFT">MSFT</button>
+          <button type="button" data-ticker="TSLA">TSLA</button>
+        </div>
+        <div id="result" class="result" hidden></div>
+      </section>
+
+      <section class="meta">
+        Data source: SEC EDGAR submissions + company facts. Refresh on demand; cached briefly to respect SEC fair-access limits.
+      </section>
+    </main>
+
+    <script>
+      const form = document.getElementById('search-form');
+      const input = document.getElementById('ticker-input');
+      const result = document.getElementById('result');
+
+      function formatNumber(value) {
+        if (value === null || value === undefined) return 'N/A';
+        return new Intl.NumberFormat('en-US').format(value);
+      }
+
+      function renderRow(label, value) {
+        return `<div class="result-row"><div class="label">${label}</div><div class="value">${value}</div></div>`;
+      }
+
+      async function fetchTicker(ticker) {
+        if (!ticker) return;
+        result.hidden = false;
+        result.innerHTML = '<div class="meta">Loading…</div>';
+        try {
+          const response = await fetch(`/api/v1/companies/${ticker}`);
+          if (!response.ok) {
+            throw new Error('Ticker not found');
+          }
+          const data = await response.json();
+          result.innerHTML = [
+            `<div class="tag">${data.ticker} · ${data.name}</div>`,
+            renderRow('HQ Country', data.hq_country || 'N/A'),
+            renderRow('Outstanding Shares', formatNumber(data.shares_outstanding)),
+            renderRow('Authorized Shares', formatNumber(data.shares_authorized)),
+            renderRow('As of', data.as_of_date || 'N/A'),
+            renderRow('Outstanding tag', data.tag_used_outstanding || 'N/A'),
+            renderRow('Authorized tag', data.tag_used_authorized || 'N/A'),
+            '<div class="meta">Source: SEC EDGAR</div>'
+          ].join('');
+        } catch (error) {
+          result.innerHTML = `<div class="meta">${error.message}</div>`;
+        }
+      }
+
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        fetchTicker(input.value.trim().toUpperCase());
+      });
+
+      document.querySelectorAll('[data-ticker]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const ticker = button.getAttribute('data-ticker');
+          input.value = ticker;
+          fetchTicker(ticker);
+        });
+      });
+    </script>
+  </body>
+</html>
