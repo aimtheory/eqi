@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -11,7 +12,22 @@ from eqi.config import Settings, load_settings
 from eqi.sec_client import SecClient
 from eqi.service import CompanyService
 
-TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+def resolve_template_dir() -> str:
+    env_dir = os.getenv("EQI_TEMPLATE_DIR")
+    candidates = [
+        env_dir,
+        str(Path(__file__).parent / "templates"),
+        "/app/src/eqi/templates",
+    ]
+    for candidate in candidates:
+        if not candidate:
+            continue
+        if Path(candidate).is_dir():
+            return candidate
+    return str(Path(__file__).parent / "templates")
+
+
+TEMPLATES = Jinja2Templates(directory=resolve_template_dir())
 
 
 def get_settings() -> Settings:
