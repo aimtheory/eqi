@@ -21,7 +21,7 @@ spec:
       containers:
         - name: eqi
           image: eqi
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Always
           ports:
             - containerPort: 8000
               name: http
