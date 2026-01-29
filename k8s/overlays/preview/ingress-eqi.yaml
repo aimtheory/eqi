@@ -9,7 +9,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: dev-$(EQI_NAMESPACE).eqi.aimtheory.com
+    - host: dev-preview.eqi.aimtheory.com
       http:
         paths:
           - path: /
