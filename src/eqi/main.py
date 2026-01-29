@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+from functools import lru_cache
+import json
 import os
 from pathlib import Path
+import threading
+import time
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
+from fastapi.responses import StreamingResponse
 from fastapi.templating import Jinja2Templates
 
 from eqi.cache import CacheStore
 from eqi.config import Settings, load_settings
+from eqi.filings_watcher import FilingsWatcher
+from eqi.rate_limiter import TokenBucketRateLimiter
 from eqi.sec_client import SecClient
 from eqi.service import CompanyService
 
@@ -33,6 +40,10 @@ TEMPLATES = Jinja2Templates(directory=resolve_template_dir())
 def get_settings() -> Settings:
     return load_settings()
 
+@lru_cache
+def get_rate_limiter(rps: float) -> TokenBucketRateLimiter:
+    return TokenBucketRateLimiter(rate_per_sec=rps, capacity=rps)
+
 
 def get_cache(settings: Settings = Depends(get_settings)) -> CacheStore:
     cache = CacheStore(settings.cache_db_path)
@@ -46,7 +57,12 @@ def get_sec_client(
     settings: Settings = Depends(get_settings),
     cache: CacheStore = Depends(get_cache),
 ) -> SecClient:
-    return SecClient(settings=settings, cache=cache)
+    limiter = get_rate_limiter(settings.sec_rate_limit_rps)
+    return SecClient(settings=settings, cache=cache, rate_limiter=limiter)
+
+def get_filings_watcher(settings: Settings = Depends(get_settings)) -> FilingsWatcher:
+    limiter = get_rate_limiter(settings.sec_rate_limit_rps)
+    return FilingsWatcher(settings=settings, rate_limiter=limiter)
 
 
 def get_company_service(sec_client: SecClient = Depends(get_sec_client)) -> CompanyService:
@@ -55,6 +71,7 @@ def get_company_service(sec_client: SecClient = Depends(get_sec_client)) -> Comp
 
 def create_app() -> FastAPI:
     app = FastAPI(title="EQI", version="0.1.0")
+    watcher_stop = threading.Event()
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -88,6 +105,109 @@ def create_app() -> FastAPI:
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail="SEC data fetch failed") from exc
         return {"query": query, "limit": limit, "offset": offset, "results": results}
+
+    def parse_window_seconds(value: str) -> int:
+        raw = (value or "").strip().lower()
+        if not raw:
+            raise ValueError("empty")
+        if raw.isdigit():
+            return int(raw)
+        unit = raw[-1]
+        num = raw[:-1]
+        if not num.isdigit():
+            raise ValueError("invalid window")
+        n = int(num)
+        if unit == "s":
+            return n
+        if unit == "m":
+            return n * 60
+        if unit == "h":
+            return n * 60 * 60
+        if unit == "d":
+            return n * 60 * 60 * 24
+        raise ValueError("invalid unit")
+
+    @app.get("/api/v1/filings/recent")
+    def get_recent_filings(
+        window: str = Query("15m"),
+        limit: int = Query(100, ge=1, le=1000),
+        forms: list[str] | None = Query(None),
+        tickers: list[str] | None = Query(None),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, object]:
+        try:
+            window_seconds = parse_window_seconds(window)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid window") from exc
+        since_epoch = int(time.time()) - window_seconds
+        norm_forms = [f.strip().upper() for f in forms] if forms else None
+        norm_tickers = [t.strip().upper() for t in tickers] if tickers else None
+        events = cache.list_filing_events(
+            since_epoch=since_epoch,
+            limit=limit,
+            forms=norm_forms,
+            tickers=norm_tickers,
+        )
+        return {"window": window, "limit": limit, "count": len(events), "events": events}
+
+    @app.get("/api/v1/filings/stream")
+    def stream_filings(
+        after_id: int = Query(0, ge=0),
+        poll_interval_seconds: float = Query(0.5, ge=0.1, le=5.0),
+        heartbeat_seconds: float = Query(15.0, ge=5.0, le=60.0),
+        cache: CacheStore = Depends(get_cache),
+    ) -> StreamingResponse:
+        def gen():
+            last_id = int(after_id)
+            last_heartbeat = time.time()
+            while True:
+                rows = cache.list_filing_events_after_id(after_id=last_id, limit=250)
+                for row in rows:
+                    last_id = max(last_id, int(row.get("id") or 0))
+                    yield "event: filing\n"
+                    yield f"data: {json.dumps(row, separators=(',', ':'))}\n\n"
+
+                now = time.time()
+                if now - last_heartbeat >= heartbeat_seconds:
+                    # Comment line keeps some proxies from timing out idle connections.
+                    yield ": heartbeat\n\n"
+                    last_heartbeat = now
+
+                time.sleep(poll_interval_seconds)
+
+        return StreamingResponse(gen(), media_type="text/event-stream")
+
+    @app.post("/api/v1/filings/poll")
+    def poll_filings_once(
+        watcher: FilingsWatcher = Depends(get_filings_watcher),
+        sec: SecClient = Depends(get_sec_client),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, int]:
+        inserted = watcher.poll_once(sec=sec, cache=cache)
+        return {"inserted": int(inserted)}
+
+    @app.on_event("startup")
+    def start_filings_watcher() -> None:
+        settings = load_settings()
+        if not settings.enable_filing_watcher:
+            return
+        limiter = get_rate_limiter(settings.sec_rate_limit_rps)
+        watcher = FilingsWatcher(settings=settings, rate_limiter=limiter)
+        thread = threading.Thread(
+            target=watcher.run,
+            args=(watcher_stop,),
+            name="eqi-filings-watcher",
+            daemon=True,
+        )
+        thread.start()
+        app.state.filings_watcher_thread = thread
+
+    @app.on_event("shutdown")
+    def stop_filings_watcher() -> None:
+        watcher_stop.set()
+        thread = getattr(app.state, "filings_watcher_thread", None)
+        if thread is not None:
+            thread.join(timeout=5)
 
     return app
 

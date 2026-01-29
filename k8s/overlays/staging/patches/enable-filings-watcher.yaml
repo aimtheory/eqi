@@ -1,0 +1,12 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: eqi
+spec:
+  template:
+    spec:
+      containers:
+        - name: eqi
+          env:
+            - name: EQI_ENABLE_FILING_WATCHER
+              value: "true"

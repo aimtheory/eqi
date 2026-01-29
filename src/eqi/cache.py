@@ -8,8 +8,10 @@ from typing import Any
 
 class CacheStore:
     def __init__(self, db_path: str) -> None:
-        self._conn = sqlite3.connect(db_path)
+        self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        # Allow concurrent readers while the background watcher writes.
+        self._conn.execute("PRAGMA journal_mode=WAL")
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -23,6 +25,32 @@ class CacheStore:
             )
             """
         )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS filing_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                accession TEXT UNIQUE NOT NULL,
+                cik TEXT NOT NULL,
+                ticker TEXT,
+                form_type TEXT NOT NULL,
+                filed_date TEXT,
+                updated_at TEXT,
+                index_url TEXT,
+                company_name TEXT,
+                title TEXT,
+                discovered_at INTEGER NOT NULL,
+                shares_outstanding REAL,
+                shares_authorized REAL,
+                as_of_date TEXT,
+                tag_used_outstanding TEXT,
+                tag_used_authorized TEXT
+            )
+            """
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_filing_events_discovered_at ON filing_events(discovered_at DESC)"
+        )
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_events_ticker ON filing_events(ticker)")
         self._conn.commit()
 
     def get_json(self, key: str) -> Any | None:
@@ -55,6 +83,111 @@ class CacheStore:
             (key, payload_json, now, expires_at),
         )
         self._conn.commit()
+
+    def insert_filing_event(self, event: dict[str, Any]) -> int | None:
+        """Insert a filing event if it doesn't already exist.
+
+        Returns the new row id if inserted, otherwise None.
+        """
+        now = int(time.time())
+        cur = self._conn.execute(
+            """
+            INSERT OR IGNORE INTO filing_events (
+                accession,
+                cik,
+                ticker,
+                form_type,
+                filed_date,
+                updated_at,
+                index_url,
+                company_name,
+                title,
+                discovered_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event.get("accession"),
+                event.get("cik"),
+                event.get("ticker"),
+                event.get("form_type"),
+                event.get("filed_date"),
+                event.get("updated_at"),
+                event.get("index_url"),
+                event.get("company_name"),
+                event.get("title"),
+                now,
+            ),
+        )
+        self._conn.commit()
+        if cur.rowcount == 0:
+            return None
+        return int(cur.lastrowid)
+
+    def update_filing_event_shares(
+        self,
+        accession: str,
+        *,
+        shares_outstanding: float | None,
+        shares_authorized: float | None,
+        as_of_date: str | None,
+        tag_used_outstanding: str | None,
+        tag_used_authorized: str | None,
+    ) -> None:
+        self._conn.execute(
+            """
+            UPDATE filing_events
+            SET
+                shares_outstanding = ?,
+                shares_authorized = ?,
+                as_of_date = ?,
+                tag_used_outstanding = ?,
+                tag_used_authorized = ?
+            WHERE accession = ?
+            """,
+            (
+                shares_outstanding,
+                shares_authorized,
+                as_of_date,
+                tag_used_outstanding,
+                tag_used_authorized,
+                accession,
+            ),
+        )
+        self._conn.commit()
+
+    def list_filing_events(
+        self,
+        *,
+        since_epoch: int,
+        limit: int,
+        forms: list[str] | None = None,
+        tickers: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        where = ["discovered_at >= ?"]
+        params: list[Any] = [since_epoch]
+        if forms:
+            where.append("form_type IN ({})".format(",".join(["?"] * len(forms))))
+            params.extend(forms)
+        if tickers:
+            where.append("ticker IN ({})".format(",".join(["?"] * len(tickers))))
+            params.extend(tickers)
+
+        query = (
+            "SELECT * FROM filing_events WHERE "
+            + " AND ".join(where)
+            + " ORDER BY discovered_at DESC, id DESC LIMIT ?"
+        )
+        params.append(limit)
+        rows = self._conn.execute(query, params).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_filing_events_after_id(self, *, after_id: int, limit: int) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT * FROM filing_events WHERE id > ? ORDER BY id ASC LIMIT ?",
+            (after_id, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
     def close(self) -> None:
         self._conn.close()

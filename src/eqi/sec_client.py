@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from eqi.cache import CacheStore
 from eqi.config import Settings
+from eqi.rate_limiter import TokenBucketRateLimiter
 
 
 SEC_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
@@ -54,10 +55,12 @@ class SecClient:
         self,
         settings: Settings,
         cache: CacheStore,
+        rate_limiter: TokenBucketRateLimiter | None = None,
         fetcher: Callable[..., httpx.Response] | None = None,
     ) -> None:
         self._settings = settings
         self._cache = cache
+        self._rate_limiter = rate_limiter
         self._fetcher = fetcher or httpx.get
 
     def _headers(self) -> dict[str, str]:
@@ -68,6 +71,8 @@ class SecClient:
         }
 
     def fetch_json(self, url: str) -> Any:
+        if self._rate_limiter is not None:
+            self._rate_limiter.acquire()
         response = self._fetcher(
             url,
             headers=self._headers(),
@@ -75,6 +80,19 @@ class SecClient:
         )
         response.raise_for_status()
         return response.json()
+
+    def fetch_text(self, url: str, *, accept: str) -> str:
+        if self._rate_limiter is not None:
+            self._rate_limiter.acquire()
+        headers = self._headers()
+        headers["Accept"] = accept
+        response = self._fetcher(
+            url,
+            headers=headers,
+            timeout=self._settings.sec_timeout_seconds,
+        )
+        response.raise_for_status()
+        return response.text
 
     def get_company_tickers(self) -> list[dict[str, Any]]:
         cache_key = "sec:company_tickers"
