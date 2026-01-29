@@ -37,7 +37,7 @@ jobs:
   build-and-push:
     runs-on: ubuntu-latest
     needs: tests
-    if: github.ref == 'refs/heads/main' && secrets.IMAGE_REPO != '' && secrets.REGISTRY_USERNAME != '' && secrets.REGISTRY_PASSWORD != ''
+    if: secrets.IMAGE_REPO != '' && secrets.REGISTRY_USERNAME != '' && secrets.REGISTRY_PASSWORD != ''
     env:
       IMAGE_REPO: ${{ secrets.IMAGE_REPO }}
       REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
@@ -70,8 +70,9 @@ jobs:
       - name: Build and push image
         run: |
           SHA="${GITHUB_SHA:-${GITEA_SHA:-$(git rev-parse HEAD)}}"
-          SHORT_SHA="$(echo "$SHA" | cut -c1-7)"
           PODMAN_ARGS="--storage-driver=vfs --root /tmp/podman-root --runroot /tmp/podman-run"
-          podman $PODMAN_ARGS build -t "$IMAGE_REPO:$SHORT_SHA" -t "$IMAGE_REPO:latest" .
-          podman $PODMAN_ARGS push --tls-verify=false "$IMAGE_REPO:$SHORT_SHA"
-          podman $PODMAN_ARGS push --tls-verify=false "$IMAGE_REPO:latest"
+          podman $PODMAN_ARGS build -t "$IMAGE_REPO:$SHA" -t "$IMAGE_REPO:latest" .
+          podman $PODMAN_ARGS push --tls-verify=false "$IMAGE_REPO:$SHA"
+          if [ "${GITHUB_REF:-}" = "refs/heads/main" ]; then
+            podman $PODMAN_ARGS push --tls-verify=false "$IMAGE_REPO:latest"
+          fi
