@@ -17,3 +17,4 @@ images:
 patches:
   - path: patches/nodeport-eqi.yaml
   - path: patches/sync-wave-eqi.yaml
+  - path: patches/enable-filings-watcher.yaml

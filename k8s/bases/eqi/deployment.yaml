@@ -28,12 +28,20 @@ spec:
           env:
             - name: EQI_SEC_USER_AGENT
               value: "EQI/0.1 (contact: customer.service@aimtheory.com)"
+            - name: EQI_SEC_RATE_LIMIT_RPS
+              value: "10"
             - name: EQI_CACHE_TTL_SECONDS
               value: "21600"
             - name: EQI_TICKERS_CACHE_TTL_SECONDS
               value: "86400"
             - name: EQI_SEC_TIMEOUT_SECONDS
               value: "20"
+            - name: EQI_ENABLE_FILING_WATCHER
+              value: "false"
+            - name: EQI_EDGAR_POLL_INTERVAL_SECONDS
+              value: "1"
+            - name: EQI_EDGAR_ATOM_COUNT
+              value: "100"
           resources:
             requests:
               cpu: "100m"

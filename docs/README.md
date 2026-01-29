@@ -20,6 +20,10 @@ All configuration is via environment variables:
 - `EQI_TICKERS_CACHE_TTL_SECONDS` (default: `86400`)
 - `EQI_CACHE_DB_PATH` (default: `.eqi-data/eqi.sqlite`)
 - `EQI_SEC_TIMEOUT_SECONDS` (default: `20`)
+- `EQI_SEC_RATE_LIMIT_RPS` (default: `10`)
+- `EQI_ENABLE_FILING_WATCHER` (default: `false`; staging enables this)
+- `EQI_EDGAR_POLL_INTERVAL_SECONDS` (default: `1`)
+- `EQI_EDGAR_ATOM_COUNT` (default: `100`)
 
 ## Running locally
 ```bash
@@ -34,6 +38,9 @@ uvicorn eqi.main:app --reload
 ## API
 - `GET /api/v1/companies/{ticker}`
 - `GET /api/v1/companies?query=...&limit=20&offset=0`
+- `GET /api/v1/filings/recent?window=15m&limit=100`
+- `GET /api/v1/filings/stream` (SSE)
+- `POST /api/v1/filings/poll` (one-shot poll; useful for PR previews)
 - `GET /health`
 
 ## Reference docs

@@ -15,6 +15,10 @@ class Settings:
     tickers_cache_ttl_seconds: int
     cache_db_path: str
     sec_timeout_seconds: float
+    sec_rate_limit_rps: float
+    enable_filing_watcher: bool
+    edgar_poll_interval_seconds: float
+    edgar_atom_count: int
 
 
 def load_settings() -> Settings:
@@ -23,6 +27,15 @@ def load_settings() -> Settings:
     tickers_cache_ttl_seconds = int(os.getenv("EQI_TICKERS_CACHE_TTL_SECONDS", "86400"))
     cache_db_path = os.getenv("EQI_CACHE_DB_PATH", ".eqi-data/eqi.sqlite")
     sec_timeout_seconds = float(os.getenv("EQI_SEC_TIMEOUT_SECONDS", "20"))
+    sec_rate_limit_rps = float(os.getenv("EQI_SEC_RATE_LIMIT_RPS", "10"))
+    enable_filing_watcher = os.getenv("EQI_ENABLE_FILING_WATCHER", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    edgar_poll_interval_seconds = float(os.getenv("EQI_EDGAR_POLL_INTERVAL_SECONDS", "1"))
+    edgar_atom_count = int(os.getenv("EQI_EDGAR_ATOM_COUNT", "100"))
 
     cache_dir = Path(cache_db_path).parent
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -33,4 +46,8 @@ def load_settings() -> Settings:
         tickers_cache_ttl_seconds=tickers_cache_ttl_seconds,
         cache_db_path=cache_db_path,
         sec_timeout_seconds=sec_timeout_seconds,
+        sec_rate_limit_rps=sec_rate_limit_rps,
+        enable_filing_watcher=enable_filing_watcher,
+        edgar_poll_interval_seconds=edgar_poll_interval_seconds,
+        edgar_atom_count=edgar_atom_count,
     )
