@@ -1,0 +1,21 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: eqi
+  labels:
+    app.kubernetes.io/name: eqi
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: eqi
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: dev-$(EQI_NAMESPACE).eqi.aimtheory.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: eqi
+                port:
+                  name: http

@@ -46,6 +46,11 @@ The repo includes `k8s/overlays/staging` for ArgoCD deployment. The ingress host
 NodePort fallback (if ingress/DNS is unavailable):
 - `http://192.168.0.10:30090`
 
+## Kubernetes (PR preview)
+The repo includes `k8s/overlays/preview` intended for per-PR preview environments. It is designed to be deployed
+with a unique namespace suffix and ingress host:
+- `dev-<namespace>.eqi.aimtheory.com`
+
 ## Tests
 ```bash
 pytest
