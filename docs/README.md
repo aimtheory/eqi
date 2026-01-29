@@ -36,15 +36,22 @@ uvicorn eqi.main:app --reload
 ```
 
 ## API
+- OpenAPI: `GET /openapi.json` (machine-readable), `GET /docs` (Swagger UI)
 - `GET /api/v1/companies/{ticker}`
 - `GET /api/v1/companies?query=...&limit=20&offset=0`
 - `GET /api/v1/filings/recent?window=15m&limit=100`
+- `GET /api/v1/filings/after?after_id=0&limit=250`
 - `GET /api/v1/filings/stream` (SSE)
 - `POST /api/v1/filings/poll` (one-shot poll; useful for PR previews)
+- `GET /api/v1/hotlist?window=24h&limit=50`
 - `GET /health`
+
+Notes:
+- `forms=` filters are treated as prefix matches by default (e.g., `S-1` matches `S-1/A`).
 
 ## Reference docs
 - [SEC EDGAR API specs + 10 rps retrieval strategy](edgar-api-specs.md)
+- [Vendor notes: SEC filings alert APIs](vendors/filings-alert-providers.md)
 
 ## Kubernetes (staging)
 The repo includes `k8s/overlays/staging` for ArgoCD deployment. The ingress host is:
@@ -56,7 +63,7 @@ NodePort fallback (if ingress/DNS is unavailable):
 ## Kubernetes (PR preview)
 The repo includes `k8s/overlays/preview` intended for per-PR preview environments. It is designed to be deployed
 with a unique namespace suffix and ingress host:
-- `dev-<namespace>.eqi.aimtheory.com`
+- `dev-pr<PR#>-<branch_slug>.eqi.aimtheory.com`
 
 ## Tests
 ```bash

@@ -136,3 +136,12 @@ If/when we evaluate vendors, record:
 - webhook reliability and replay guarantees
 - pricing and licensing constraints
 
+## EQI client usage (trading app)
+
+EQI exposes "dilution-relevant filing events" as a low-latency stream you can consume directly:
+
+- Streaming (recommended): `GET /api/v1/filings/stream?after_id=<last_seen_id>`
+- Polling alternative: `GET /api/v1/filings/after?after_id=<last_seen_id>`
+- Candidate symbols: `GET /api/v1/hotlist?window=24h&limit=50`
+
+In all cases: treat EQI as the data/analysis plane only (never the deterministic execution path).
