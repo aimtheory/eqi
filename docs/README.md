@@ -36,6 +36,9 @@ uvicorn eqi.main:app --reload
 - `GET /api/v1/companies?query=...&limit=20&offset=0`
 - `GET /health`
 
+## Reference docs
+- [SEC EDGAR API specs + 10 rps retrieval strategy](edgar-api-specs.md)
+
 ## Kubernetes (staging)
 The repo includes `k8s/overlays/staging` for ArgoCD deployment. The ingress host is:
 - `staging.eqi.aimtheory.com` (Traefik ingress)
