@@ -23,6 +23,24 @@ class LatestFiling:
 _CIK_RE = re.compile(r"\((\d{10})\)")
 _FILED_RE = re.compile(r"<b>Filed:</b>\s*(\d{4}-\d{2}-\d{2})", re.IGNORECASE)
 _ACCN_RE = re.compile(r"<b>AccNo:</b>\s*([0-9-]{10,})", re.IGNORECASE)
+_STATE_SUFFIX_RE = re.compile(r"\s*[\\/]{1}([A-Z]{2})[\\/]{1}\s*$")
+
+
+def _normalize_company_name(value: str | None) -> str | None:
+    """Normalize noisy issuer suffixes from the SEC Atom feed title parsing.
+
+    Example observed: "US BANCORP \\DE\\" -> "US BANCORP (DE)".
+    """
+    if not value:
+        return None
+    s = value.strip()
+    m = _STATE_SUFFIX_RE.search(s)
+    if m:
+        s = _STATE_SUFFIX_RE.sub(f" ({m.group(1)})", s)
+    # Remove any leftover backslashes which are not meaningful for display.
+    s = s.replace("\\", "")
+    s = " ".join(s.split())
+    return s or None
 
 
 def parse_latest_filings_atom(xml_text: str) -> list[LatestFiling]:
@@ -66,7 +84,7 @@ def parse_latest_filings_atom(xml_text: str) -> list[LatestFiling]:
             cik_match = _CIK_RE.search(rest)
             if cik_match:
                 cik = cik_match.group(1)
-                company_name = rest[: cik_match.start()].strip() or None
+                company_name = _normalize_company_name(rest[: cik_match.start()].strip() or None)
 
         if not accession or not form_type or not cik:
             continue
