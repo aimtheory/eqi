@@ -232,6 +232,12 @@
         align-items: flex-end;
       }
 
+      .helper {
+        color: var(--muted);
+        font-size: 0.82rem;
+        line-height: 1.35;
+      }
+
       .control {
         display: grid;
         gap: 6px;
@@ -285,6 +291,22 @@
         width: 100%;
         border-collapse: collapse;
         min-width: 780px;
+      }
+
+      th.sticky-right,
+      td.sticky-right {
+        position: sticky;
+        right: 0;
+        border-left: 1px solid var(--border);
+      }
+
+      th.sticky-right {
+        z-index: 2;
+        background: rgba(18, 28, 46, 0.9);
+      }
+
+      td.sticky-right {
+        background: rgba(18, 28, 46, 0.6);
       }
 
       th,
@@ -435,6 +457,11 @@
           </div>
         </div>
 
+        <div class="helper">
+          Tip: the <span class="mono">limit</span> bounds the UI as events arrive. Shares/headroom may show <span class="mono">N/A</span> when SEC
+          companyfacts does not provide a single latest common-share value for that entity/class.
+        </div>
+
         <div class="controls">
           <div class="control">
             <label for="filings-after-id">After ID (cursor)</label>
@@ -460,7 +487,7 @@
                 <th>Shares O/S</th>
                 <th>Shares Auth</th>
                 <th>Headroom</th>
-                <th>Link</th>
+                <th class="sticky-right">Link</th>
               </tr>
             </thead>
             <tbody id="filings-body"></tbody>
@@ -506,6 +533,10 @@
           </div>
         </div>
 
+        <div class="helper">
+          Note: <span class="mono">N/A</span> appears when EQI cannot derive share counts/headroom from SEC companyfacts for the latest event’s issuer.
+        </div>
+
         <div class="table-wrap">
           <table>
             <thead>
@@ -518,7 +549,7 @@
                 <th title="EQI ingest timestamp for the latest event (when this service first saw it).">Discovered</th>
                 <th>Company</th>
                 <th>Headroom</th>
-                <th>Link</th>
+                <th class="sticky-right">Link</th>
               </tr>
             </thead>
             <tbody id="hotlist-body"></tbody>
@@ -678,6 +709,21 @@
         seenIds.clear();
       }
 
+      function normalizeLimit(value, fallback) {
+        const parsed = Number(value);
+        if (!Number.isFinite(parsed)) return fallback;
+        const floored = Math.floor(parsed);
+        return Math.max(1, floored);
+      }
+
+      function trimFilingsRows(limit) {
+        const rows = filingsBody.querySelectorAll('tr');
+        if (rows.length <= limit) return;
+        for (let i = limit; i < rows.length; i += 1) {
+          rows[i].remove();
+        }
+      }
+
       function renderFilingRow(e) {
         const ticker = e.ticker || '';
         const link = e.index_url ? `<a class="link" href="${e.index_url}" target="_blank" rel="noreferrer">index</a>` : '';
@@ -695,14 +741,21 @@
             <td class="mono right">${formatNumber(so)}</td>
             <td class="mono right">${formatNumber(sa)}</td>
             <td class="mono right">${headroom === null ? 'N/A' : formatNumber(headroom)}</td>
-            <td>${link}</td>
+            <td class="sticky-right">${link}</td>
           </tr>
         `;
       }
 
       function appendFilings(events, { prepend } = { prepend: false }) {
+        const limit = normalizeLimit(filingsLimit.value, 100);
+        const allowedTickers = new Set(parseCsv(filingsTickers.value).map((s) => s.toUpperCase()));
         const rows = events
           .filter((e) => {
+            // If the user specified tickers, hide blank/unmatched rows (these are often non-tradeable entities).
+            if (allowedTickers.size > 0) {
+              const t = String(e.ticker || '').toUpperCase();
+              if (!t || !allowedTickers.has(t)) return false;
+            }
             const id = Number(e.id || 0);
             if (!id) return true;
             if (seenIds.has(id)) return false;
@@ -717,14 +770,18 @@
         } else {
           filingsBody.insertAdjacentHTML('beforeend', rows);
         }
+        // When streaming is on, new events keep arriving; keep the UI bounded by `limit`.
+        trimFilingsRows(limit);
       }
 
       async function refreshRecentFilings() {
         setFilingsStatus('Loading…');
+        // Make sure current inputs (limit/tickers/forms) are respected without the stream continuing to append.
+        stopStream();
         try {
           const params = {
             window: filingsWindow.value.trim() || '60m',
-            limit: filingsLimit.value || 100,
+            limit: normalizeLimit(filingsLimit.value, 100),
             sort: filingsSort ? filingsSort.value : 'newest',
             forms: parseCsv(filingsForms.value).map((s) => s.toUpperCase()),
             tickers: parseCsv(filingsTickers.value).map((s) => s.toUpperCase()),
@@ -743,10 +800,11 @@
 
       async function fetchFilingsAfter() {
         setFilingsStatus('Loading…');
+        stopStream();
         try {
           const params = {
             after_id: filingsAfterId.value || 0,
-            limit: filingsLimit.value || 250,
+            limit: normalizeLimit(filingsLimit.value, 250),
             forms: parseCsv(filingsForms.value).map((s) => s.toUpperCase()),
             tickers: parseCsv(filingsTickers.value).map((s) => s.toUpperCase()),
           };
@@ -834,13 +892,13 @@
           <tr>
             <td class="mono"><button class="btn-sm btn-secondary" type="button" data-lookup="${ticker}">${ticker || '—'}</button></td>
             <td class="mono right">${formatScore(item.score)}</td>
-            <td class="mono right">${item.event_count || 0}</td>
+            <td class="mono right">${formatNumber(item.event_count || 0)}</td>
             <td class="mono">${item.last_form_type || '—'}</td>
             <td class="mono">${formatIso(item.last_updated_at)}</td>
             <td class="mono">${formatEpoch(item.last_discovered_at)}</td>
             <td>${item.company_name || '—'}</td>
             <td class="mono right">${headroomLabel}</td>
-            <td>${link}</td>
+            <td class="sticky-right">${link}</td>
           </tr>
         `;
       }
@@ -850,8 +908,8 @@
         try {
           const params = {
             window: hotlistWindow.value.trim() || '24h',
-            limit: hotlistLimit.value || 50,
-            min_events: hotlistMinEvents.value || 1,
+            limit: normalizeLimit(hotlistLimit.value, 50),
+            min_events: normalizeLimit(hotlistMinEvents.value, 1),
             sort: hotlistSort ? hotlistSort.value : 'newest',
             forms: parseCsv(hotlistForms.value).map((s) => s.toUpperCase()),
           };
@@ -885,6 +943,15 @@
       startStreamButton.addEventListener('click', startStream);
       stopStreamButton.addEventListener('click', stopStream);
       document.getElementById('refresh-hotlist').addEventListener('click', refreshHotlist);
+
+      // Streaming uses the params at start time; if filters change, stop so the user can restart with the new scope.
+      [filingsTickers, filingsForms].forEach((el) => {
+        el.addEventListener('input', () => {
+          if (!eventSource) return;
+          stopStream();
+          setFilingsStatus('Filters changed; stream stopped. Click “Start Stream” to resume with new filters.');
+        });
+      });
 
       document.addEventListener('click', (event) => {
         const target = event.target instanceof Element ? event.target : null;
