@@ -35,7 +35,6 @@ jobs:
   build-and-push:
     runs-on: ubuntu-latest
     needs: tests
-    if: secrets.IMAGE_REPO != '' && secrets.REGISTRY_USERNAME != '' && secrets.REGISTRY_PASSWORD != ''
     env:
       IMAGE_REPO: ${{ secrets.IMAGE_REPO }}
       REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
@@ -43,12 +42,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Verify registry secrets
-        run: |
-          if [ -z "$IMAGE_REPO" ] || [ -z "$REGISTRY_USERNAME" ] || [ -z "$REGISTRY_PASSWORD" ]; then
-            echo "Missing IMAGE_REPO/REGISTRY_USERNAME/REGISTRY_PASSWORD secrets."
-            exit 1
-          fi
+
       - name: Install Podman
         run: |
           if command -v apt-get >/dev/null 2>&1; then
@@ -60,17 +54,49 @@ jobs:
             echo "No supported package manager found for podman install."
             exit 1
           fi
-      - name: Login to registry
-        run: |
-          REGISTRY_HOST="${IMAGE_REPO%%/*}"
-          PODMAN_ARGS="--storage-driver=vfs --root /tmp/podman-root --runroot /tmp/podman-run"
-          echo "$REGISTRY_PASSWORD" | podman $PODMAN_ARGS login "$REGISTRY_HOST" -u "$REGISTRY_USERNAME" --password-stdin --tls-verify=false
+
       - name: Build and push image
         run: |
-          SHA="${GITHUB_SHA:-${GITEA_SHA:-$(git rev-parse HEAD)}}"
+          set -euo pipefail
+
+          # Prefer explicit secrets, but provide safe fallbacks for Gitea Actions.
+          IMAGE_REPO="${IMAGE_REPO:-gitea.aimtheory.com/enterprise/eqi}"
+          REGISTRY_USERNAME="${REGISTRY_USERNAME:-${GITEA_ACTOR:-${GITHUB_ACTOR:-}}}"
+          REGISTRY_PASSWORD="${REGISTRY_PASSWORD:-${GITEA_TOKEN:-${GITHUB_TOKEN:-}}}"
+
+          EVENT="${GITHUB_EVENT_NAME:-${GITEA_EVENT_NAME:-}}"
+          REF="${GITHUB_REF:-${GITEA_REF:-}}"
+          REF_NAME="${GITHUB_REF_NAME:-${GITEA_REF_NAME:-${GITEA_BRANCH:-}}}"
+
+          IS_MAIN=0
+          if [ "$REF" = "refs/heads/main" ] || [ "$REF_NAME" = "main" ]; then
+            IS_MAIN=1
+          fi
+
+          SHA="$(git rev-parse HEAD)"
+
+          echo "IMAGE_REPO=$IMAGE_REPO"
+          echo "EVENT=$EVENT REF=$REF REF_NAME=$REF_NAME SHA=$SHA"
+
+          if [ -z "$REGISTRY_USERNAME" ] || [ -z "$REGISTRY_PASSWORD" ]; then
+            echo "No registry credentials available (REGISTRY_USERNAME/REGISTRY_PASSWORD and GITEA_TOKEN/GITHUB_TOKEN are empty)."
+            # Fail loud on main pushes because staging depends on :latest.
+            if [ "$IS_MAIN" -eq 1 ] && [ "$EVENT" = "push" ]; then
+              exit 1
+            fi
+            echo "Skipping image publish for non-main event."
+            exit 0
+          fi
+
+          REGISTRY_HOST="${IMAGE_REPO%%/*}"
           PODMAN_ARGS="--storage-driver=vfs --root /tmp/podman-root --runroot /tmp/podman-run"
+
+          echo "$REGISTRY_PASSWORD" | podman $PODMAN_ARGS login "$REGISTRY_HOST" -u "$REGISTRY_USERNAME" --password-stdin --tls-verify=false
+
           podman $PODMAN_ARGS build -t "$IMAGE_REPO:$SHA" -t "$IMAGE_REPO:latest" .
           podman $PODMAN_ARGS push --tls-verify=false "$IMAGE_REPO:$SHA"
-          if [ "${GITHUB_REF:-}" = "refs/heads/main" ]; then
+
+          # Only move the mutable tag on main push.
+          if [ "$IS_MAIN" -eq 1 ] && [ "$EVENT" = "push" ]; then
             podman $PODMAN_ARGS push --tls-verify=false "$IMAGE_REPO:latest"
           fi
