@@ -167,8 +167,11 @@ class CacheStore:
         where = ["discovered_at >= ?"]
         params: list[Any] = [since_epoch]
         if forms:
-            where.append("form_type IN ({})".format(",".join(["?"] * len(forms))))
-            params.extend(forms)
+            # Support both exact matches and "prefix family" queries (e.g., S-1 matches S-1/A).
+            # If the caller supplies a LIKE wildcard, honor it as-is.
+            like_terms = [f if any(ch in f for ch in ("%","_")) else f"{f}%" for f in forms]
+            where.append("(" + " OR ".join(["form_type LIKE ?"] * len(like_terms)) + ")")
+            params.extend(like_terms)
         if tickers:
             where.append("ticker IN ({})".format(",".join(["?"] * len(tickers))))
             params.extend(tickers)
@@ -182,11 +185,115 @@ class CacheStore:
         rows = self._conn.execute(query, params).fetchall()
         return [dict(row) for row in rows]
 
-    def list_filing_events_after_id(self, *, after_id: int, limit: int) -> list[dict[str, Any]]:
-        rows = self._conn.execute(
-            "SELECT * FROM filing_events WHERE id > ? ORDER BY id ASC LIMIT ?",
-            (after_id, limit),
-        ).fetchall()
+    def list_filing_events_after_id(
+        self,
+        *,
+        after_id: int,
+        limit: int,
+        forms: list[str] | None = None,
+        tickers: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        where = ["id > ?"]
+        params: list[Any] = [after_id]
+        if forms:
+            like_terms = [f if any(ch in f for ch in ("%","_")) else f"{f}%" for f in forms]
+            where.append("(" + " OR ".join(["form_type LIKE ?"] * len(like_terms)) + ")")
+            params.extend(like_terms)
+        if tickers:
+            where.append("ticker IN ({})".format(",".join(["?"] * len(tickers))))
+            params.extend(tickers)
+
+        query = "SELECT * FROM filing_events WHERE " + " AND ".join(where) + " ORDER BY id ASC LIMIT ?"
+        params.append(limit)
+        rows = self._conn.execute(query, params).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_hotlist(
+        self,
+        *,
+        since_epoch: int,
+        limit: int,
+        min_events: int = 1,
+        forms: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        where = ["discovered_at >= ?", "ticker IS NOT NULL"]
+        params: list[Any] = [since_epoch]
+        if forms:
+            like_terms = [f if any(ch in f for ch in ("%","_")) else f"{f}%" for f in forms]
+            where.append("(" + " OR ".join(["form_type LIKE ?"] * len(like_terms)) + ")")
+            params.extend(like_terms)
+
+        where_sql = " AND ".join(where)
+        query = f"""
+            WITH filtered AS (
+                SELECT *
+                FROM filing_events
+                WHERE {where_sql}
+            ),
+            ranked AS (
+                SELECT
+                    *,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY ticker
+                        ORDER BY discovered_at DESC, id DESC
+                    ) AS rn
+                FROM filtered
+            ),
+            agg AS (
+                SELECT
+                    ticker,
+                    COUNT(*) AS event_count,
+                    MAX(discovered_at) AS last_discovered_at,
+                    MAX(id) AS last_id,
+                    SUM(CASE WHEN form_type LIKE 'S-1%' THEN 1 ELSE 0 END) AS s1_count,
+                    SUM(CASE WHEN form_type LIKE 'S-3%' THEN 1 ELSE 0 END) AS s3_count,
+                    SUM(CASE WHEN form_type LIKE '424B%' THEN 1 ELSE 0 END) AS b424_count,
+                    SUM(CASE WHEN form_type LIKE '8-K%' THEN 1 ELSE 0 END) AS k8_count,
+                    SUM(CASE WHEN form_type LIKE '10-Q%' THEN 1 ELSE 0 END) AS q10_count,
+                    SUM(CASE WHEN form_type LIKE '10-K%' THEN 1 ELSE 0 END) AS k10_count,
+                    SUM(CASE WHEN form_type LIKE 'S-8%' THEN 1 ELSE 0 END) AS s8_count,
+                    SUM(
+                        CASE
+                            WHEN REPLACE(form_type, ' ', '') IN ('DEF14A','DEFA14A','PRE14A','PREM14A')
+                            THEN 1
+                            ELSE 0
+                        END
+                    ) AS proxy_count
+                FROM filtered
+                GROUP BY ticker
+                HAVING COUNT(*) >= ?
+            )
+            SELECT
+                a.ticker,
+                a.event_count,
+                a.last_discovered_at,
+                a.last_id,
+                a.s1_count,
+                a.s3_count,
+                a.b424_count,
+                a.k8_count,
+                a.q10_count,
+                a.k10_count,
+                a.s8_count,
+                a.proxy_count,
+                r.form_type AS last_form_type,
+                r.filed_date AS last_filed_date,
+                r.index_url AS last_index_url,
+                r.company_name,
+                r.shares_outstanding,
+                r.shares_authorized,
+                r.as_of_date,
+                r.tag_used_outstanding,
+                r.tag_used_authorized
+            FROM agg a
+            JOIN ranked r
+                ON r.ticker = a.ticker
+               AND r.rn = 1
+            ORDER BY a.last_discovered_at DESC, a.last_id DESC, a.ticker ASC
+            LIMIT ?
+        """
+        params_with_agg = params + [min_events, limit]
+        rows = self._conn.execute(query, params_with_agg).fetchall()
         return [dict(row) for row in rows]
 
     def close(self) -> None:

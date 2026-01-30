@@ -150,18 +150,90 @@ def create_app() -> FastAPI:
         )
         return {"window": window, "limit": limit, "count": len(events), "events": events}
 
+    @app.get("/api/v1/filings/after")
+    def get_filings_after_id(
+        after_id: int = Query(0, ge=0),
+        limit: int = Query(250, ge=1, le=1000),
+        forms: list[str] | None = Query(None),
+        tickers: list[str] | None = Query(None),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, object]:
+        norm_forms = [f.strip().upper() for f in forms] if forms else None
+        norm_tickers = [t.strip().upper() for t in tickers] if tickers else None
+        events = cache.list_filing_events_after_id(
+            after_id=after_id,
+            limit=limit,
+            forms=norm_forms,
+            tickers=norm_tickers,
+        )
+        last_id = after_id
+        if events:
+            last_id = max(last_id, int(events[-1].get("id") or last_id))
+        return {
+            "after_id": after_id,
+            "last_id": last_id,
+            "limit": limit,
+            "count": len(events),
+            "events": events,
+        }
+
+    @app.get("/api/v1/hotlist")
+    def get_hotlist(
+        window: str = Query("24h"),
+        limit: int = Query(50, ge=1, le=500),
+        min_events: int = Query(1, ge=1, le=1000),
+        forms: list[str] | None = Query(None),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, object]:
+        try:
+            window_seconds = parse_window_seconds(window)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid window") from exc
+        since_epoch = int(time.time()) - window_seconds
+        norm_forms = [f.strip().upper() for f in forms] if forms else None
+        items = cache.list_hotlist(
+            since_epoch=since_epoch,
+            limit=limit,
+            min_events=min_events,
+            forms=norm_forms,
+        )
+        for item in items:
+            so = item.get("shares_outstanding")
+            sa = item.get("shares_authorized")
+            if isinstance(so, (int, float)) and isinstance(sa, (int, float)):
+                item["headroom_shares"] = float(sa) - float(so)
+                if so:
+                    item["headroom_ratio"] = float(sa) / float(so)
+        return {
+            "window": window,
+            "limit": limit,
+            "min_events": min_events,
+            "count": len(items),
+            "items": items,
+        }
+
     @app.get("/api/v1/filings/stream")
     def stream_filings(
         after_id: int = Query(0, ge=0),
         poll_interval_seconds: float = Query(0.5, ge=0.1, le=5.0),
         heartbeat_seconds: float = Query(15.0, ge=5.0, le=60.0),
+        forms: list[str] | None = Query(None),
+        tickers: list[str] | None = Query(None),
         cache: CacheStore = Depends(get_cache),
     ) -> StreamingResponse:
+        norm_forms = [f.strip().upper() for f in forms] if forms else None
+        norm_tickers = [t.strip().upper() for t in tickers] if tickers else None
+
         def gen():
             last_id = int(after_id)
             last_heartbeat = time.time()
             while True:
-                rows = cache.list_filing_events_after_id(after_id=last_id, limit=250)
+                rows = cache.list_filing_events_after_id(
+                    after_id=last_id,
+                    limit=250,
+                    forms=norm_forms,
+                    tickers=norm_tickers,
+                )
                 for row in rows:
                     last_id = max(last_id, int(row.get("id") or 0))
                     yield "event: filing\n"

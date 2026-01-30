@@ -86,6 +86,29 @@
         box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
       }
 
+      .card-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .card-title {
+        font-size: 0.8rem;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        font-weight: 700;
+        color: var(--muted);
+      }
+
+      .card-actions {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+      }
+
       form {
         display: grid;
         gap: 12px;
@@ -112,9 +135,37 @@
         transition: transform 0.2s ease, box-shadow 0.2s ease;
       }
 
+      .btn-sm {
+        padding: 10px 14px;
+        font-size: 0.9rem;
+        border-radius: 10px;
+      }
+
+      .btn-secondary {
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid var(--border);
+        color: var(--text);
+      }
+
       button:hover {
         transform: translateY(-1px);
         box-shadow: 0 12px 24px rgba(255, 107, 44, 0.3);
+      }
+
+      .btn-secondary:hover {
+        box-shadow: 0 12px 24px rgba(0, 0, 0, 0.25);
+      }
+
+      a.link {
+        color: var(--accent-2);
+        text-decoration: none;
+        border-bottom: 1px dashed rgba(61, 214, 160, 0.45);
+        font-weight: 600;
+        font-size: 0.9rem;
+      }
+
+      a.link:hover {
+        border-bottom-color: rgba(61, 214, 160, 0.9);
       }
 
       .result {
@@ -173,6 +224,101 @@
         border-radius: 999px;
       }
 
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: flex-end;
+      }
+
+      .control {
+        display: grid;
+        gap: 6px;
+        min-width: 140px;
+        flex: 1 1 180px;
+      }
+
+      .control label {
+        font-size: 0.75rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .control input {
+        padding: 10px 12px;
+        font-size: 0.95rem;
+      }
+
+      .table-wrap {
+        overflow: auto;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        min-width: 780px;
+      }
+
+      th,
+      td {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      th {
+        font-size: 0.7rem;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted);
+        font-weight: 700;
+        position: sticky;
+        top: 0;
+        background: rgba(18, 28, 46, 0.9);
+        backdrop-filter: blur(8px);
+        z-index: 1;
+      }
+
+      td {
+        font-size: 0.92rem;
+      }
+
+      tr:last-child td {
+        border-bottom: none;
+      }
+
+      .mono {
+        font-family: "IBM Plex Mono", ui-monospace, monospace;
+      }
+
+      .right {
+        text-align: right;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.06);
+      }
+
+      .status-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: rgba(166, 176, 195, 0.6);
+      }
+
+      .status-dot.on {
+        background: rgba(61, 214, 160, 0.95);
+      }
+
       @media (max-width: 700px) {
         form {
           grid-template-columns: 1fr;
@@ -180,6 +326,10 @@
 
         button {
           width: 100%;
+        }
+
+        table {
+          min-width: 620px;
         }
       }
     </style>
@@ -195,9 +345,16 @@
 
     <main>
       <section class="search-card">
+        <div class="card-head">
+          <div class="card-title">Company Snapshot</div>
+          <div class="card-actions">
+            <a class="link" href="/docs" target="_blank" rel="noreferrer">API Docs</a>
+            <a class="link" href="/openapi.json" target="_blank" rel="noreferrer">OpenAPI</a>
+          </div>
+        </div>
         <form id="search-form">
           <input id="ticker-input" type="text" placeholder="Search ticker (e.g., AAPL)" />
-          <button type="submit">Fetch</button>
+          <button class="btn-sm" type="submit">Fetch</button>
         </form>
         <div class="example">
           Try: <button type="button" data-ticker="AAPL">AAPL</button>
@@ -205,6 +362,125 @@
           <button type="button" data-ticker="TSLA">TSLA</button>
         </div>
         <div id="result" class="result" hidden></div>
+      </section>
+
+      <section class="search-card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">Filing Alerts</div>
+            <div class="meta">
+              Preview environments start empty. Use “Poll Now” to ingest once (staging runs continuous polling).
+            </div>
+          </div>
+          <div class="card-actions">
+            <button class="btn-sm" type="button" id="poll-now">Poll Now</button>
+            <span class="pill mono"><span id="stream-dot" class="status-dot"></span><span id="stream-label">idle</span></span>
+          </div>
+        </div>
+
+        <div class="controls">
+          <div class="control">
+            <label for="filings-window">Recent Window</label>
+            <input id="filings-window" value="60m" />
+          </div>
+          <div class="control">
+            <label for="filings-limit">Limit</label>
+            <input id="filings-limit" type="number" min="1" max="1000" value="100" />
+          </div>
+          <div class="control">
+            <label for="filings-forms">Forms (CSV)</label>
+            <input id="filings-forms" placeholder="S-1,S-3,424B,8-K" />
+          </div>
+          <div class="control">
+            <label for="filings-tickers">Tickers (CSV)</label>
+            <input id="filings-tickers" placeholder="AAPL,TSLA" />
+          </div>
+          <div class="card-actions">
+            <button class="btn-sm" type="button" id="refresh-recent">Refresh Recent</button>
+            <button class="btn-sm btn-secondary" type="button" id="start-stream">Start Stream</button>
+            <button class="btn-sm btn-secondary" type="button" id="stop-stream" disabled>Stop</button>
+          </div>
+        </div>
+
+        <div class="controls">
+          <div class="control">
+            <label for="filings-after-id">After ID (cursor)</label>
+            <input id="filings-after-id" type="number" min="0" value="0" />
+          </div>
+          <div class="card-actions">
+            <button class="btn-sm btn-secondary" type="button" id="fetch-after">Fetch After</button>
+            <span class="meta">last_id: <span class="mono" id="filings-last-id">0</span></span>
+            <span class="meta" id="filings-status"></span>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Discovered</th>
+                <th>Ticker</th>
+                <th>Form</th>
+                <th>Filed</th>
+                <th>Company</th>
+                <th>Shares O/S</th>
+                <th>Shares Auth</th>
+                <th>Headroom</th>
+                <th>Link</th>
+              </tr>
+            </thead>
+            <tbody id="filings-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="search-card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">Hotlist</div>
+            <div class="meta">Tickers with dilution-relevant filings in the selected window.</div>
+          </div>
+          <div class="card-actions">
+            <button class="btn-sm" type="button" id="refresh-hotlist">Refresh</button>
+            <span class="meta" id="hotlist-status"></span>
+          </div>
+        </div>
+
+        <div class="controls">
+          <div class="control">
+            <label for="hotlist-window">Window</label>
+            <input id="hotlist-window" value="24h" />
+          </div>
+          <div class="control">
+            <label for="hotlist-limit">Limit</label>
+            <input id="hotlist-limit" type="number" min="1" max="500" value="50" />
+          </div>
+          <div class="control">
+            <label for="hotlist-min-events">Min events</label>
+            <input id="hotlist-min-events" type="number" min="1" max="1000" value="1" />
+          </div>
+          <div class="control">
+            <label for="hotlist-forms">Forms (CSV)</label>
+            <input id="hotlist-forms" placeholder="S-1,S-3,424B,8-K" />
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Ticker</th>
+                <th>Events</th>
+                <th>Last Form</th>
+                <th>Last Filed</th>
+                <th>Company</th>
+                <th>Headroom</th>
+                <th>Link</th>
+              </tr>
+            </thead>
+            <tbody id="hotlist-body"></tbody>
+          </table>
+        </div>
       </section>
 
       <section class="meta">
@@ -217,9 +493,72 @@
       const input = document.getElementById('ticker-input');
       const result = document.getElementById('result');
 
+      const filingsWindow = document.getElementById('filings-window');
+      const filingsLimit = document.getElementById('filings-limit');
+      const filingsForms = document.getElementById('filings-forms');
+      const filingsTickers = document.getElementById('filings-tickers');
+      const filingsAfterId = document.getElementById('filings-after-id');
+      const filingsLastId = document.getElementById('filings-last-id');
+      const filingsStatus = document.getElementById('filings-status');
+      const filingsBody = document.getElementById('filings-body');
+
+      const pollNowButton = document.getElementById('poll-now');
+      const refreshRecentButton = document.getElementById('refresh-recent');
+      const fetchAfterButton = document.getElementById('fetch-after');
+      const startStreamButton = document.getElementById('start-stream');
+      const stopStreamButton = document.getElementById('stop-stream');
+
+      const streamDot = document.getElementById('stream-dot');
+      const streamLabel = document.getElementById('stream-label');
+
+      const hotlistWindow = document.getElementById('hotlist-window');
+      const hotlistLimit = document.getElementById('hotlist-limit');
+      const hotlistMinEvents = document.getElementById('hotlist-min-events');
+      const hotlistForms = document.getElementById('hotlist-forms');
+      const hotlistBody = document.getElementById('hotlist-body');
+      const hotlistStatus = document.getElementById('hotlist-status');
+
+      let eventSource = null;
+      const seenIds = new Set();
+
       function formatNumber(value) {
         if (value === null || value === undefined) return 'N/A';
         return new Intl.NumberFormat('en-US').format(value);
+      }
+
+      function formatRatio(value) {
+        if (value === null || value === undefined) return 'N/A';
+        if (!Number.isFinite(value)) return 'N/A';
+        return value.toFixed(2) + 'x';
+      }
+
+      function formatEpoch(value) {
+        if (!value) return 'N/A';
+        const date = new Date(value * 1000);
+        return date.toLocaleString();
+      }
+
+      function parseCsv(value) {
+        return (value || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+
+      function toQuery(params) {
+        const search = new URLSearchParams();
+        Object.entries(params).forEach(([key, value]) => {
+          if (value === null || value === undefined) return;
+          if (Array.isArray(value)) {
+            value.forEach((v) => {
+              if (v) search.append(key, v);
+            });
+            return;
+          }
+          if (String(value).length === 0) return;
+          search.set(key, String(value));
+        });
+        return search.toString();
       }
 
       function renderRow(label, value) {
@@ -251,6 +590,218 @@
         }
       }
 
+      function setStreamStatus(on, label) {
+        streamDot.classList.toggle('on', Boolean(on));
+        streamLabel.textContent = label;
+      }
+
+      function setFilingsStatus(text) {
+        filingsStatus.textContent = text || '';
+      }
+
+      function setHotlistStatus(text) {
+        hotlistStatus.textContent = text || '';
+      }
+
+      function updateLastId(value) {
+        const num = Number(value || 0);
+        const safe = Number.isFinite(num) ? Math.max(0, Math.floor(num)) : 0;
+        filingsAfterId.value = String(safe);
+        filingsLastId.textContent = String(safe);
+      }
+
+      function maxIdFromEvents(events) {
+        return events.reduce((acc, e) => Math.max(acc, Number(e.id || 0)), 0);
+      }
+
+      function clearFilingsTable() {
+        filingsBody.innerHTML = '';
+        seenIds.clear();
+      }
+
+      function renderFilingRow(e) {
+        const ticker = e.ticker || '';
+        const link = e.index_url ? `<a class="link" href="${e.index_url}" target="_blank" rel="noreferrer">index</a>` : '';
+        const so = e.shares_outstanding;
+        const sa = e.shares_authorized;
+        const headroom = (typeof so === 'number' && typeof sa === 'number') ? sa - so : null;
+        return `
+          <tr>
+            <td class="mono">${formatEpoch(e.discovered_at)}</td>
+            <td class="mono"><button class="btn-sm btn-secondary" type="button" data-lookup="${ticker}">${ticker || '—'}</button></td>
+            <td class="mono">${e.form_type || '—'}</td>
+            <td class="mono">${e.filed_date || '—'}</td>
+            <td>${e.company_name || e.title || '—'}</td>
+            <td class="mono right">${formatNumber(so)}</td>
+            <td class="mono right">${formatNumber(sa)}</td>
+            <td class="mono right">${headroom === null ? 'N/A' : formatNumber(headroom)}</td>
+            <td>${link}</td>
+          </tr>
+        `;
+      }
+
+      function appendFilings(events, { prepend } = { prepend: false }) {
+        const rows = events
+          .filter((e) => {
+            const id = Number(e.id || 0);
+            if (!id) return true;
+            if (seenIds.has(id)) return false;
+            seenIds.add(id);
+            return true;
+          })
+          .map(renderFilingRow)
+          .join('');
+        if (!rows) return;
+        if (prepend) {
+          filingsBody.insertAdjacentHTML('afterbegin', rows);
+        } else {
+          filingsBody.insertAdjacentHTML('beforeend', rows);
+        }
+      }
+
+      async function refreshRecentFilings() {
+        setFilingsStatus('Loading…');
+        try {
+          const params = {
+            window: filingsWindow.value.trim() || '60m',
+            limit: filingsLimit.value || 100,
+            forms: parseCsv(filingsForms.value).map((s) => s.toUpperCase()),
+            tickers: parseCsv(filingsTickers.value).map((s) => s.toUpperCase()),
+          };
+          const response = await fetch(`/api/v1/filings/recent?${toQuery(params)}`);
+          if (!response.ok) throw new Error('Failed to fetch filings');
+          const data = await response.json();
+          clearFilingsTable();
+          appendFilings(data.events || [], { prepend: false });
+          updateLastId(maxIdFromEvents(data.events || []));
+          setFilingsStatus(`count: ${data.count || 0}`);
+        } catch (err) {
+          setFilingsStatus(err.message || 'Failed');
+        }
+      }
+
+      async function fetchFilingsAfter() {
+        setFilingsStatus('Loading…');
+        try {
+          const params = {
+            after_id: filingsAfterId.value || 0,
+            limit: filingsLimit.value || 250,
+            forms: parseCsv(filingsForms.value).map((s) => s.toUpperCase()),
+            tickers: parseCsv(filingsTickers.value).map((s) => s.toUpperCase()),
+          };
+          const response = await fetch(`/api/v1/filings/after?${toQuery(params)}`);
+          if (!response.ok) throw new Error('Failed to fetch cursor feed');
+          const data = await response.json();
+          clearFilingsTable();
+          appendFilings(data.events || [], { prepend: true });
+          updateLastId(data.last_id || maxIdFromEvents(data.events || []));
+          setFilingsStatus(`count: ${data.count || 0}`);
+        } catch (err) {
+          setFilingsStatus(err.message || 'Failed');
+        }
+      }
+
+      async function pollFilingsOnce() {
+        pollNowButton.disabled = true;
+        setFilingsStatus('Polling EDGAR…');
+        try {
+          const response = await fetch('/api/v1/filings/poll', { method: 'POST' });
+          if (!response.ok) throw new Error('Poll failed');
+          const data = await response.json();
+          setFilingsStatus(`inserted: ${data.inserted || 0}`);
+          await refreshRecentFilings();
+          await refreshHotlist();
+        } catch (err) {
+          setFilingsStatus(err.message || 'Poll failed');
+        } finally {
+          pollNowButton.disabled = false;
+        }
+      }
+
+      function stopStream() {
+        if (eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
+        stopStreamButton.disabled = true;
+        startStreamButton.disabled = false;
+        setStreamStatus(false, 'idle');
+      }
+
+      function startStream() {
+        stopStream();
+        const params = {
+          after_id: filingsAfterId.value || 0,
+          poll_interval_seconds: 0.5,
+          forms: parseCsv(filingsForms.value).map((s) => s.toUpperCase()),
+          tickers: parseCsv(filingsTickers.value).map((s) => s.toUpperCase()),
+        };
+        const url = `/api/v1/filings/stream?${toQuery(params)}`;
+        eventSource = new EventSource(url);
+        setStreamStatus(true, 'streaming');
+        stopStreamButton.disabled = false;
+        startStreamButton.disabled = true;
+        eventSource.addEventListener('filing', (event) => {
+          try {
+            const payload = JSON.parse(event.data);
+            appendFilings([payload], { prepend: true });
+            const next = Math.max(Number(filingsAfterId.value || 0), Number(payload.id || 0));
+            updateLastId(next);
+          } catch (_) {
+            // ignore malformed event
+          }
+        });
+        eventSource.onerror = () => {
+          setStreamStatus(false, 'error');
+          startStreamButton.disabled = false;
+          stopStreamButton.disabled = true;
+        };
+      }
+
+      function formatHotlistRow(item) {
+        const ticker = item.ticker || '';
+        const link = item.last_index_url
+          ? `<a class="link" href="${item.last_index_url}" target="_blank" rel="noreferrer">index</a>`
+          : '';
+        const headroomShares = item.headroom_shares;
+        const headroomRatio = item.headroom_ratio;
+        const headroomLabel =
+          headroomShares === null || headroomShares === undefined
+            ? 'N/A'
+            : `${formatNumber(headroomShares)} (${formatRatio(headroomRatio)})`;
+        return `
+          <tr>
+            <td class="mono"><button class="btn-sm btn-secondary" type="button" data-lookup="${ticker}">${ticker || '—'}</button></td>
+            <td class="mono right">${item.event_count || 0}</td>
+            <td class="mono">${item.last_form_type || '—'}</td>
+            <td class="mono">${item.last_filed_date || '—'}</td>
+            <td>${item.company_name || '—'}</td>
+            <td class="mono right">${headroomLabel}</td>
+            <td>${link}</td>
+          </tr>
+        `;
+      }
+
+      async function refreshHotlist() {
+        setHotlistStatus('Loading…');
+        try {
+          const params = {
+            window: hotlistWindow.value.trim() || '24h',
+            limit: hotlistLimit.value || 50,
+            min_events: hotlistMinEvents.value || 1,
+            forms: parseCsv(hotlistForms.value).map((s) => s.toUpperCase()),
+          };
+          const response = await fetch(`/api/v1/hotlist?${toQuery(params)}`);
+          if (!response.ok) throw new Error('Failed to fetch hotlist');
+          const data = await response.json();
+          const items = data.items || [];
+          hotlistBody.innerHTML = items.map(formatHotlistRow).join('');
+          setHotlistStatus(`count: ${data.count || 0}`);
+        } catch (err) {
+          setHotlistStatus(err.message || 'Failed');
+        }
+      }
+
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         fetchTicker(input.value.trim().toUpperCase());
@@ -263,6 +814,26 @@
           fetchTicker(ticker);
         });
       });
+
+      pollNowButton.addEventListener('click', pollFilingsOnce);
+      refreshRecentButton.addEventListener('click', refreshRecentFilings);
+      fetchAfterButton.addEventListener('click', fetchFilingsAfter);
+      startStreamButton.addEventListener('click', startStream);
+      stopStreamButton.addEventListener('click', stopStream);
+      document.getElementById('refresh-hotlist').addEventListener('click', refreshHotlist);
+
+      document.addEventListener('click', (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const lookup = target ? target.closest('[data-lookup]') : null;
+        if (!lookup) return;
+        const ticker = lookup.getAttribute('data-lookup');
+        if (!ticker) return;
+        input.value = ticker;
+        fetchTicker(ticker);
+      });
+
+      // Initial load: keep it light, but show current state.
+      refreshHotlist();
     </script>
   </body>
 </html>
