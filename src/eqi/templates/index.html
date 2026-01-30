@@ -238,44 +238,49 @@
         line-height: 1.35;
       }
 
-      details.advanced {
-        margin-top: 10px;
-        border: 1px solid var(--border);
-        border-radius: 14px;
-        background: rgba(255, 255, 255, 0.03);
-        overflow: hidden;
-      }
-
-      details.advanced summary {
-        cursor: pointer;
-        padding: 10px 12px;
-        list-style: none;
-        font-weight: 700;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        font-size: 0.75rem;
-        color: var(--muted);
-        user-select: none;
-      }
-
-      details.advanced summary::-webkit-details-marker {
+      .api-only {
         display: none;
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px dashed rgba(255, 255, 255, 0.12);
       }
 
-      details.advanced summary::after {
-        content: "▾";
-        float: right;
-        opacity: 0.7;
-        transform: translateY(-1px);
+      body[data-mode="api"] .api-only {
+        display: block;
       }
 
-      details.advanced[open] summary::after {
-        content: "▴";
+      .tabs {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
       }
 
-      details.advanced .advanced-body {
-        padding: 10px 12px 12px;
-        border-top: 1px solid var(--border);
+      .tab {
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid var(--border);
+        color: var(--text);
+        font-weight: 700;
+        padding: 8px 12px;
+        border-radius: 999px;
+        cursor: pointer;
+        font-size: 0.85rem;
+        line-height: 1;
+      }
+
+      .tab[aria-selected="true"] {
+        background: rgba(61, 214, 160, 0.18);
+        border-color: rgba(61, 214, 160, 0.35);
+        color: var(--accent-2);
+      }
+
+      .tab:focus {
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(61, 214, 160, 0.15);
+      }
+
+      .view[hidden] {
+        display: none !important;
       }
 
       .control {
@@ -434,6 +439,23 @@
     <main>
       <section class="search-card">
         <div class="card-head">
+          <div class="card-title">Mode</div>
+          <div class="tabs" role="tablist" aria-label="EQI mode">
+            <button class="tab" id="tab-dashboard" type="button" role="tab" aria-selected="true" aria-controls="view-dashboard">
+              Dashboard
+            </button>
+            <button class="tab" id="tab-api" type="button" role="tab" aria-selected="false" aria-controls="view-api">
+              API Console
+            </button>
+          </div>
+        </div>
+        <div class="helper" id="mode-help">
+          Dashboard = human-first view. API Console = all raw controls (cursor/catch-up) to mirror API behavior.
+        </div>
+      </section>
+
+      <section class="search-card">
+        <div class="card-head">
           <div class="card-title">Company Snapshot</div>
           <div class="card-actions">
             <a class="link" href="/docs" target="_blank" rel="noreferrer">API Docs</a>
@@ -503,25 +525,22 @@
           companyfacts does not provide a single latest common-share value for that entity/class.
         </div>
 
-        <details class="advanced" id="filings-advanced">
-          <summary>Advanced (cursor / catch-up)</summary>
-          <div class="advanced-body">
-            <div class="helper">
-              For bots and debugging: EQI assigns an internal increasing event <span class="mono">id</span>. “Fetch After” returns only events with
-              <span class="mono">id</span> greater than your cursor, so you can resume without duplicates.
+        <div class="api-only" id="api-cursor-controls">
+          <div class="helper">
+            API console: use the internal event <span class="mono">id</span> as a cursor. “Fetch After” returns only events with
+            <span class="mono">id</span> greater than your cursor, so you can resume without duplicates.
+          </div>
+          <div class="controls">
+            <div class="control">
+              <label for="filings-after-id">After ID (cursor)</label>
+              <input id="filings-after-id" type="number" min="0" value="0" />
             </div>
-            <div class="controls">
-              <div class="control">
-                <label for="filings-after-id">After ID (cursor)</label>
-                <input id="filings-after-id" type="number" min="0" value="0" />
-              </div>
-              <div class="card-actions">
-                <button class="btn-sm btn-secondary" type="button" id="fetch-after">Fetch After</button>
-                <span class="meta">last_id: <span class="mono" id="filings-last-id">0</span></span>
-              </div>
+            <div class="card-actions">
+              <button class="btn-sm btn-secondary" type="button" id="fetch-after">Fetch After</button>
+              <span class="meta">last_id: <span class="mono" id="filings-last-id">0</span></span>
             </div>
           </div>
-        </details>
+        </div>
 
         <div class="table-wrap">
           <table>
@@ -1012,15 +1031,20 @@
         fetchTicker(ticker);
       });
 
-      // Persist "Advanced" visibility so humans can ignore cursor concepts by default.
-      const filingsAdvanced = document.getElementById('filings-advanced');
-      if (filingsAdvanced) {
-        const key = 'eqi_filings_advanced_open';
-        const saved = localStorage.getItem(key);
-        if (saved === '1') filingsAdvanced.open = true;
-        filingsAdvanced.addEventListener('toggle', () => {
-          localStorage.setItem(key, filingsAdvanced.open ? '1' : '0');
-        });
+      function setMode(mode) {
+        const next = mode === 'api' ? 'api' : 'dashboard';
+        document.body.setAttribute('data-mode', next);
+        tabDashboard.setAttribute('aria-selected', next === 'dashboard' ? 'true' : 'false');
+        tabApi.setAttribute('aria-selected', next === 'api' ? 'true' : 'false');
+        localStorage.setItem('eqi_mode', next);
+      }
+
+      const tabDashboard = document.getElementById('tab-dashboard');
+      const tabApi = document.getElementById('tab-api');
+      if (tabDashboard && tabApi) {
+        tabDashboard.addEventListener('click', () => setMode('dashboard'));
+        tabApi.addEventListener('click', () => setMode('api'));
+        setMode(localStorage.getItem('eqi_mode') || 'dashboard');
       }
 
       // Initial load: keep it light, but show current state.
