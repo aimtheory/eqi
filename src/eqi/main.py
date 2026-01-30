@@ -217,13 +217,23 @@ def create_app() -> FastAPI:
         after_id: int = Query(0, ge=0),
         poll_interval_seconds: float = Query(0.5, ge=0.1, le=5.0),
         heartbeat_seconds: float = Query(15.0, ge=5.0, le=60.0),
+        forms: list[str] | None = Query(None),
+        tickers: list[str] | None = Query(None),
         cache: CacheStore = Depends(get_cache),
     ) -> StreamingResponse:
+        norm_forms = [f.strip().upper() for f in forms] if forms else None
+        norm_tickers = [t.strip().upper() for t in tickers] if tickers else None
+
         def gen():
             last_id = int(after_id)
             last_heartbeat = time.time()
             while True:
-                rows = cache.list_filing_events_after_id(after_id=last_id, limit=250)
+                rows = cache.list_filing_events_after_id(
+                    after_id=last_id,
+                    limit=250,
+                    forms=norm_forms,
+                    tickers=norm_tickers,
+                )
                 for row in rows:
                     last_id = max(last_id, int(row.get("id") or 0))
                     yield "event: filing\n"
