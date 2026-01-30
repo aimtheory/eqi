@@ -39,11 +39,11 @@ uvicorn eqi.main:app --reload
 - OpenAPI: `GET /openapi.json` (machine-readable), `GET /docs` (Swagger UI)
 - `GET /api/v1/companies/{ticker}`
 - `GET /api/v1/companies?query=...&limit=20&offset=0`
-- `GET /api/v1/filings/recent?window=15m&limit=100`
+- `GET /api/v1/filings/recent?window=15m&limit=100&sort=newest|score`
 - `GET /api/v1/filings/after?after_id=0&limit=250`
 - `GET /api/v1/filings/stream` (SSE)
 - `POST /api/v1/filings/poll` (one-shot poll; useful for PR previews)
-- `GET /api/v1/hotlist?window=24h&limit=50`
+- `GET /api/v1/hotlist?window=24h&limit=50&sort=newest|score`
 - `GET /health`
 
 Notes:

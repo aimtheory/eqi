@@ -16,6 +16,7 @@ from eqi.cache import CacheStore
 from eqi.config import Settings, load_settings
 from eqi.filings_watcher import FilingsWatcher
 from eqi.rate_limiter import TokenBucketRateLimiter
+from eqi.scoring import score_filing_event, score_hotlist_item
 from eqi.sec_client import SecClient
 from eqi.service import CompanyService
 
@@ -131,6 +132,7 @@ def create_app() -> FastAPI:
     def get_recent_filings(
         window: str = Query("15m"),
         limit: int = Query(100, ge=1, le=1000),
+        sort: str = Query("newest", pattern="^(newest|score)$"),
         forms: list[str] | None = Query(None),
         tickers: list[str] | None = Query(None),
         cache: CacheStore = Depends(get_cache),
@@ -148,7 +150,19 @@ def create_app() -> FastAPI:
             forms=norm_forms,
             tickers=norm_tickers,
         )
-        return {"window": window, "limit": limit, "count": len(events), "events": events}
+        now_epoch = int(time.time())
+        for e in events:
+            score_filing_event(e, now_epoch=now_epoch)
+        if sort == "score":
+            events.sort(
+                key=lambda e: (
+                    float(e.get("score") or 0.0),
+                    int(e.get("discovered_at") or 0),
+                    int(e.get("id") or 0),
+                ),
+                reverse=True,
+            )
+        return {"window": window, "limit": limit, "sort": sort, "count": len(events), "events": events}
 
     @app.get("/api/v1/filings/after")
     def get_filings_after_id(
@@ -166,6 +180,9 @@ def create_app() -> FastAPI:
             forms=norm_forms,
             tickers=norm_tickers,
         )
+        now_epoch = int(time.time())
+        for e in events:
+            score_filing_event(e, now_epoch=now_epoch)
         last_id = after_id
         if events:
             last_id = max(last_id, int(events[-1].get("id") or last_id))
@@ -182,6 +199,7 @@ def create_app() -> FastAPI:
         window: str = Query("24h"),
         limit: int = Query(50, ge=1, le=500),
         min_events: int = Query(1, ge=1, le=1000),
+        sort: str = Query("newest", pattern="^(newest|score)$"),
         forms: list[str] | None = Query(None),
         cache: CacheStore = Depends(get_cache),
     ) -> dict[str, object]:
@@ -197,6 +215,7 @@ def create_app() -> FastAPI:
             min_events=min_events,
             forms=norm_forms,
         )
+        now_epoch = int(time.time())
         for item in items:
             so = item.get("shares_outstanding")
             sa = item.get("shares_authorized")
@@ -204,10 +223,22 @@ def create_app() -> FastAPI:
                 item["headroom_shares"] = float(sa) - float(so)
                 if so:
                     item["headroom_ratio"] = float(sa) / float(so)
+            score_hotlist_item(item, now_epoch=now_epoch)
+        if sort == "score":
+            items.sort(
+                key=lambda i: (
+                    float(i.get("score") or 0.0),
+                    int(i.get("last_discovered_at") or 0),
+                    int(i.get("last_id") or 0),
+                    str(i.get("ticker") or ""),
+                ),
+                reverse=True,
+            )
         return {
             "window": window,
             "limit": limit,
             "min_events": min_events,
+            "sort": sort,
             "count": len(items),
             "items": items,
         }
@@ -236,6 +267,7 @@ def create_app() -> FastAPI:
                 )
                 for row in rows:
                     last_id = max(last_id, int(row.get("id") or 0))
+                    score_filing_event(row, now_epoch=int(time.time()))
                     yield "event: filing\n"
                     yield f"data: {json.dumps(row, separators=(',', ':'))}\n\n"
 

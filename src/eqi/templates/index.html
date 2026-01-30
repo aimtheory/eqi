@@ -30,13 +30,14 @@
           linear-gradient(140deg, var(--bg), var(--bg-2));
         color: var(--text);
         font-family: "Space Grotesk", system-ui, sans-serif;
+        font-size: 14px;
       }
 
       header {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        padding: 16px 8vw 8px;
+        padding: 12px 6vw 6px;
       }
 
       .brand {
@@ -56,7 +57,7 @@
       }
 
       main {
-        padding: 16px 8vw 56px;
+        padding: 12px 6vw 44px;
         display: grid;
         gap: 24px;
       }
@@ -66,7 +67,7 @@
       }
 
       .hero h1 {
-        font-size: clamp(1.35rem, 2.2vw, 1.9rem);
+        font-size: clamp(1.1rem, 1.8vw, 1.55rem);
         margin-bottom: 12px;
       }
 
@@ -80,7 +81,7 @@
         background: var(--card);
         border: 1px solid var(--border);
         border-radius: 20px;
-        padding: 24px;
+        padding: 18px;
         display: grid;
         gap: 16px;
         box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
@@ -264,7 +265,7 @@
 
       th,
       td {
-        padding: 10px 12px;
+        padding: 8px 10px;
         border-bottom: 1px solid var(--border);
         vertical-align: top;
       }
@@ -283,7 +284,8 @@
       }
 
       td {
-        font-size: 0.92rem;
+        font-size: 0.85rem;
+        white-space: nowrap;
       }
 
       tr:last-child td {
@@ -388,6 +390,13 @@
             <input id="filings-limit" type="number" min="1" max="1000" value="100" />
           </div>
           <div class="control">
+            <label for="filings-sort">Sort</label>
+            <select id="filings-sort">
+              <option value="newest" selected>Newest</option>
+              <option value="score">Score</option>
+            </select>
+          </div>
+          <div class="control">
             <label for="filings-forms">Forms (CSV)</label>
             <input id="filings-forms" placeholder="S-1,S-3,424B,8-K" />
           </div>
@@ -419,6 +428,7 @@
             <thead>
               <tr>
                 <th>Discovered</th>
+                <th class="right">Score</th>
                 <th>Ticker</th>
                 <th>Form</th>
                 <th>Filed</th>
@@ -456,6 +466,13 @@
             <input id="hotlist-limit" type="number" min="1" max="500" value="50" />
           </div>
           <div class="control">
+            <label for="hotlist-sort">Sort</label>
+            <select id="hotlist-sort">
+              <option value="newest" selected>Newest</option>
+              <option value="score">Score</option>
+            </select>
+          </div>
+          <div class="control">
             <label for="hotlist-min-events">Min events</label>
             <input id="hotlist-min-events" type="number" min="1" max="1000" value="1" />
           </div>
@@ -470,6 +487,7 @@
             <thead>
               <tr>
                 <th>Ticker</th>
+                <th class="right">Score</th>
                 <th>Events</th>
                 <th>Last Form</th>
                 <th>Last Filed</th>
@@ -495,6 +513,7 @@
 
       const filingsWindow = document.getElementById('filings-window');
       const filingsLimit = document.getElementById('filings-limit');
+      const filingsSort = document.getElementById('filings-sort');
       const filingsForms = document.getElementById('filings-forms');
       const filingsTickers = document.getElementById('filings-tickers');
       const filingsAfterId = document.getElementById('filings-after-id');
@@ -513,6 +532,7 @@
 
       const hotlistWindow = document.getElementById('hotlist-window');
       const hotlistLimit = document.getElementById('hotlist-limit');
+      const hotlistSort = document.getElementById('hotlist-sort');
       const hotlistMinEvents = document.getElementById('hotlist-min-events');
       const hotlistForms = document.getElementById('hotlist-forms');
       const hotlistBody = document.getElementById('hotlist-body');
@@ -524,6 +544,13 @@
       function formatNumber(value) {
         if (value === null || value === undefined) return 'N/A';
         return new Intl.NumberFormat('en-US').format(value);
+      }
+
+      function formatScore(value) {
+        if (value === null || value === undefined) return '—';
+        const num = Number(value);
+        if (!Number.isFinite(num)) return '—';
+        return num.toFixed(1);
       }
 
       function formatRatio(value) {
@@ -628,6 +655,7 @@
         return `
           <tr>
             <td class="mono">${formatEpoch(e.discovered_at)}</td>
+            <td class="mono right">${formatScore(e.score)}</td>
             <td class="mono"><button class="btn-sm btn-secondary" type="button" data-lookup="${ticker}">${ticker || '—'}</button></td>
             <td class="mono">${e.form_type || '—'}</td>
             <td class="mono">${e.filed_date || '—'}</td>
@@ -665,6 +693,7 @@
           const params = {
             window: filingsWindow.value.trim() || '60m',
             limit: filingsLimit.value || 100,
+            sort: filingsSort ? filingsSort.value : 'newest',
             forms: parseCsv(filingsForms.value).map((s) => s.toUpperCase()),
             tickers: parseCsv(filingsTickers.value).map((s) => s.toUpperCase()),
           };
@@ -772,6 +801,7 @@
         return `
           <tr>
             <td class="mono"><button class="btn-sm btn-secondary" type="button" data-lookup="${ticker}">${ticker || '—'}</button></td>
+            <td class="mono right">${formatScore(item.score)}</td>
             <td class="mono right">${item.event_count || 0}</td>
             <td class="mono">${item.last_form_type || '—'}</td>
             <td class="mono">${item.last_filed_date || '—'}</td>
@@ -789,6 +819,7 @@
             window: hotlistWindow.value.trim() || '24h',
             limit: hotlistLimit.value || 50,
             min_events: hotlistMinEvents.value || 1,
+            sort: hotlistSort ? hotlistSort.value : 'newest',
             forms: parseCsv(hotlistForms.value).map((s) => s.toUpperCase()),
           };
           const response = await fetch(`/api/v1/hotlist?${toQuery(params)}`);

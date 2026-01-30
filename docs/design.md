@@ -241,10 +241,33 @@ Output:
 Validation:
 - Treat the scoring model as a hypothesis; validate via backtest/forward-test metrics defined by the trading team.
 
+### Scoring v1 (implemented)
+
+Implementation:
+- `src/eqi/scoring.py`
+
+Filing event score:
+- `score = clamp_0_100(confidence * (form + recency + headroom))`
+  - `form = 60 * form_weight(form_type)` where `form_weight` is in `[0,1]`
+  - `recency = 30 * exp(-age_seconds / tau)` with half-life ~ 2 hours
+  - `headroom = 10 * headroom_factor` derived from `shares_authorized / shares_outstanding` (capped)
+  - `confidence = 1.0` when both shares facts are present, else `0.85`
+
+Hotlist score:
+- `score = clamp_0_100(latest_event_score + burst)`
+  - `latest_event_score` is computed using the filing formula above for the latest event
+  - `burst = 10 * log1p(event_count)`
+
+API sorting:
+- `GET /api/v1/filings/recent` supports `sort=newest|score` (default `newest`)
+- `GET /api/v1/hotlist` supports `sort=newest|score` (default `newest`)
+
+Evidence sources (RAG domain `trading_books`):
+- *Finding Alphas* (PDF, sha256 `acc4db4b...f9bc4`), pages 141-163 (institutional research accessibility + SEC Regulation FD; and capacity-limited ideas).
+
 ## Known limitations / follow-ups
 
 - SEC Atom feed is global; it is noisy and may require additional filtering or targeted hotlists for very large universes.
 - Shares derived from companyfacts can lag or vary by taxonomy/tag availability.
 - EQI currently does not parse the filing's primary document for deal terms (ATM size, shelf size, etc.).
-- Scoring and sort options will be added in a follow-up PR (deterministic + evidence-backed).
-
+- Scoring v1 is intentionally a transparent triage heuristic; the next step is to validate/iterate with trading-team-defined evidence loops.

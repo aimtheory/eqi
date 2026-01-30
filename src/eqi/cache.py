@@ -1,9 +1,25 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from typing import Any
+
+_STATE_SUFFIX_RE = re.compile(r"\s*[\\/]{1}([A-Z]{2})[\\/]{1}\s*$")
+
+
+def _normalize_company_name(value: Any) -> Any:
+    """Normalize display of noisy issuer suffixes (e.g., 'US BANCORP \\DE\\')."""
+    if not isinstance(value, str):
+        return value
+    s = value.strip()
+    m = _STATE_SUFFIX_RE.search(s)
+    if m:
+        s = _STATE_SUFFIX_RE.sub(f" ({m.group(1)})", s)
+    s = s.replace("\\", "")
+    s = " ".join(s.split())
+    return s
 
 
 class CacheStore:
@@ -183,7 +199,12 @@ class CacheStore:
         )
         params.append(limit)
         rows = self._conn.execute(query, params).fetchall()
-        return [dict(row) for row in rows]
+        out = []
+        for row in rows:
+            d = dict(row)
+            d["company_name"] = _normalize_company_name(d.get("company_name"))
+            out.append(d)
+        return out
 
     def list_filing_events_after_id(
         self,
@@ -206,7 +227,12 @@ class CacheStore:
         query = "SELECT * FROM filing_events WHERE " + " AND ".join(where) + " ORDER BY id ASC LIMIT ?"
         params.append(limit)
         rows = self._conn.execute(query, params).fetchall()
-        return [dict(row) for row in rows]
+        out = []
+        for row in rows:
+            d = dict(row)
+            d["company_name"] = _normalize_company_name(d.get("company_name"))
+            out.append(d)
+        return out
 
     def list_hotlist(
         self,
@@ -294,7 +320,12 @@ class CacheStore:
         """
         params_with_agg = params + [min_events, limit]
         rows = self._conn.execute(query, params_with_agg).fetchall()
-        return [dict(row) for row in rows]
+        out = []
+        for row in rows:
+            d = dict(row)
+            d["company_name"] = _normalize_company_name(d.get("company_name"))
+            out.append(d)
+        return out
 
     def close(self) -> None:
         self._conn.close()
