@@ -91,6 +91,8 @@ def test_hotlist_returns_grouped_tickers_with_headroom(tmp_path: Path) -> None:
     assert acme["shares_outstanding"] == 10.0
     assert acme["shares_authorized"] == 100.0
     assert acme["headroom_shares"] == 90.0
+    assert acme["last_updated_at"] == "2026-01-29T12:00:00Z"
+    assert isinstance(acme["last_discovered_at"], int)
 
     cache.close()
 
@@ -139,7 +141,7 @@ def test_filings_recent_supports_sort_by_score(tmp_path: Path) -> None:
     assert "score_components" in payload["events"][0]
 
     cache.close()
-
+ 
 
 def test_hotlist_supports_sort_by_score(tmp_path: Path) -> None:
     db_path = str(tmp_path / "eqi.sqlite")
