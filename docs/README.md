@@ -50,6 +50,7 @@ Notes:
 - `forms=` filters are treated as prefix matches by default (e.g., `S-1` matches `S-1/A`).
 
 ## Reference docs
+- [Complete design](design.md)
 - [SEC EDGAR API specs + 10 rps retrieval strategy](edgar-api-specs.md)
 - [Vendor notes: SEC filings alert APIs](vendors/filings-alert-providers.md)
 

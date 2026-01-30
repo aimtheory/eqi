@@ -1,0 +1,250 @@
+# EQI Design (Complete)
+
+EQI (Equity Capital Indexer) is a clean-room, deterministic service that:
+- fetches issuer capital structure data on-demand from SEC EDGAR, and
+- ingests dilution-relevant filing events with low latency,
+- exposing both via a public API (no auth) plus a minimal human UI.
+
+The UI is a convenience layer; the API is the primary interface for downstream trading systems.
+
+## Goals
+
+- Provide a reliable, low-latency "filing just dropped" signal from SEC EDGAR, relative to what is publicly available.
+- For each issuer (ticker): return the most recent known:
+  - company name
+  - ticker
+  - HQ country/location (as available from SEC submissions)
+  - shares outstanding
+  - shares authorized
+- Provide a public API that is usable by automated agents (polling + streaming).
+- Respect SEC fair-access constraints: 10 requests/sec per IP and required `User-Agent` contact info.
+- Deterministic behavior (no LLMs at runtime).
+
+## Non-goals
+
+- Not an execution system; EQI must never be in the deterministic order routing/execution path.
+- Not a full dilution model (ATM capacity, warrants, convertibles, shelf sizes, etc.) yet.
+- Not a full market scanner at sub-second horizons; we are constrained by SEC delivery primitives.
+- No authentication/entitlements (for now).
+
+## Architecture overview
+
+Components:
+- FastAPI app (`src/eqi/main.py`)
+- SEC client (`src/eqi/sec_client.py`) with an in-process token bucket rate limiter
+- SQLite cache/event store (`src/eqi/cache.py`)
+- Optional background filings watcher (`src/eqi/filings_watcher.py`)
+- Minimal HTML UI (`src/eqi/templates/index.html`) that calls the public API endpoints
+
+Data flow:
+1) Company snapshot (on-demand): ticker -> CIK -> submissions + companyfacts -> derived snapshot -> cached.
+2) Filing events (near-real-time): poll SEC latest filings Atom feed -> filter for dilution-relevant forms -> persist events -> optional best-effort enrichment with share facts.
+
+## Data sources (SEC EDGAR)
+
+EQI uses only public SEC endpoints (clean-room):
+- Ticker/CIK mapping:
+  - `https://www.sec.gov/files/company_tickers.json`
+- Issuer submissions (issuer metadata + recent filings list):
+  - `https://data.sec.gov/submissions/CIK##########.json`
+- Issuer company facts (XBRL facts used to derive shares):
+  - `https://data.sec.gov/api/xbrl/companyfacts/CIK##########.json`
+- Latest filings discovery (Atom feed):
+  - `https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&output=atom&count={count}`
+
+Required request header:
+- `User-Agent` must include contact information.
+  - Default: `EQI/0.1 (contact: customer.service@aimtheory.com)`
+
+## How company snapshot fields are determined
+
+Entry point:
+- `GET /api/v1/companies/{ticker}`
+
+Steps:
+1) Map ticker -> CIK using `company_tickers.json`.
+2) Fetch issuer `submissions` JSON for issuer metadata.
+3) Fetch issuer `companyfacts` JSON for XBRL facts.
+4) Determine:
+   - `name`: from submissions name, falling back to tickers mapping.
+   - `hq_country`: from `submissions.addresses.{business|mailing}.stateOrCountryDescription` or `stateOrCountry`.
+5) Determine shares:
+   - Outstanding tags (in priority order):
+     - `dei:EntityCommonStockSharesOutstanding`
+     - `us-gaap:CommonStockSharesOutstanding`
+   - Authorized tags (in priority order):
+     - `us-gaap:CommonStockSharesAuthorized`
+     - `us-gaap:CommonStockSharesAuthorizedUnlimited`
+6) Select the "latest" fact by comparing the `end` date (preferred) and `filed` date as a tiebreaker.
+7) `as_of_date` is the selected fact's `end` (or `filed` if missing).
+
+Outputs:
+- `shares_outstanding`, `shares_authorized`, `as_of_date`
+- `tag_used_outstanding`, `tag_used_authorized` for traceability
+- `filed_at_outstanding`, `filed_at_authorized` from the chosen fact entries
+
+Caching:
+- The computed snapshot is cached in SQLite for `EQI_CACHE_TTL_SECONDS`.
+- The ticker/CIK mapping is cached for `EQI_TICKERS_CACHE_TTL_SECONDS`.
+
+## How filing events are determined
+
+Entry points:
+- Background (staging): watcher runs continuously when `EQI_ENABLE_FILING_WATCHER=true`.
+- On-demand (previews/manual): `POST /api/v1/filings/poll`.
+
+Discovery source:
+- SEC latest filings Atom feed (`getcurrent&output=atom`).
+
+Parsing:
+- `src/eqi/edgar_feed.py` parses Atom entries and extracts:
+  - accession number
+  - CIK
+  - company name + title
+  - form type
+  - filed/updated timestamps
+  - index URL
+
+Dilution-relevant filter (deterministic):
+- Include form families:
+  - `S-1*`, `S-3*`, `424B*`, `8-K*`, `10-Q*`, `10-K*`, `S-8*`
+  - Proxy-related: `DEF 14A`, `DEFA14A`, `PRE 14A`, `PREM14A` (spaces ignored)
+- Exclude other forms by default (e.g., Forms 3/4 are high-volume and not directly dilution-focused).
+
+Event persistence:
+- Each event is inserted once keyed by `accession`.
+- `discovered_at` is the local epoch timestamp of insertion time.
+
+Best-effort enrichment (deterministic):
+- If the CIK maps to a ticker, EQI fetches `companyfacts` and writes:
+  - `shares_outstanding`, `shares_authorized`, `as_of_date`, and tags used
+  onto the filing event record.
+- Enrichment failures do not block event insertion.
+
+Why events may appear "empty":
+- In PR previews the DB starts empty and the background watcher is disabled.
+- Even after polling, the SEC feed may be dominated by non-included form types (e.g., 3/4), yielding 0 inserts.
+
+## Storage model (SQLite)
+
+EQI uses a local SQLite DB (default `.eqi-data/eqi.sqlite`) with WAL mode enabled.
+
+Tables:
+
+1) `cache_entries`
+- `cache_key` (PK)
+- `payload_json`
+- `fetched_at` (epoch)
+- `expires_at` (epoch)
+
+2) `filing_events`
+- `id` (PK autoincrement)
+- `accession` (unique)
+- `cik`
+- `ticker` (nullable)
+- `form_type`
+- `filed_date` (string)
+- `updated_at` (string)
+- `index_url` (string)
+- `company_name` (string)
+- `title` (string)
+- `discovered_at` (epoch)
+- `shares_outstanding` (REAL nullable)
+- `shares_authorized` (REAL nullable)
+- `as_of_date` (string nullable)
+- `tag_used_outstanding` (string nullable)
+- `tag_used_authorized` (string nullable)
+
+Indexes:
+- `idx_filing_events_discovered_at`
+- `idx_filing_events_ticker`
+
+## Public API (no auth)
+
+Company snapshot:
+- `GET /api/v1/companies/{ticker}`
+- `GET /api/v1/companies?query=...&limit=...&offset=...`
+
+Filing events:
+- `GET /api/v1/filings/recent?window=15m&limit=...&forms=...&tickers=...`
+  - `forms` are treated as prefix matches by default (e.g., `S-1` matches `S-1/A`).
+- `GET /api/v1/filings/after?after_id=...&limit=...&forms=...&tickers=...`
+  - Cursor-based polling alternative to streaming.
+- `GET /api/v1/filings/stream?after_id=...&forms=...&tickers=...`
+  - Server-Sent Events (SSE); emits `event: filing`.
+- `POST /api/v1/filings/poll` (one-shot ingest, useful for previews/manual testing)
+
+Hotlist:
+- `GET /api/v1/hotlist?window=24h&limit=...&min_events=...&forms=...`
+  - Returns tickers with dilution-relevant events in the window, with the latest event metadata and counts by form family.
+  - Adds `headroom_shares = shares_authorized - shares_outstanding` when both are present.
+  - Adds `headroom_ratio = shares_authorized / shares_outstanding` when both are present.
+
+## Rate limiting and caching
+
+Rate limiting:
+- In-process token bucket limiter is applied to SEC requests (default `EQI_SEC_RATE_LIMIT_RPS=10`).
+- This is an app-level guardrail to help remain within SEC fair-access limits.
+
+Caching:
+- On-demand company snapshots are cached for hours (default `EQI_CACHE_TTL_SECONDS=21600`).
+- Ticker mapping is cached for a day (default `EQI_TICKERS_CACHE_TTL_SECONDS=86400`).
+
+Note: the filings watcher is intentionally low-latency (default poll interval is 1 second) and uses the same rate limiter.
+
+## Deployment model (k3s + ArgoCD)
+
+Staging:
+- ArgoCD app name: `eqi`
+- Overlay: `k8s/overlays/staging`
+- Ingress:
+  - `http://staging.eqi.aimtheory.com/`
+- Staging enables the background filings watcher via kustomize patch.
+
+PR previews:
+- Generated by an ArgoCD ApplicationSet (`eqi-pr-previews`) from open PRs.
+- Each open PR gets its own namespace and hostname:
+  - `http://dev-pr<PR#>-<branch_slug>.eqi.aimtheory.com/`
+- Preview apps are deleted when the PR is closed.
+- Preview overlay is intentionally prevented from creating/deleting the staging namespace.
+
+Container images:
+- PR previews deploy images tagged by commit SHA.
+- `:latest` is updated on main; Kubernetes may require a rollout restart to pick up a new `:latest` image digest.
+
+## Deterministic urgency/scoring design (spec-level)
+
+EQI does not use LLMs at runtime.
+
+However, we still want a deterministic "urgency score" based on established trading knowledge and objective signals.
+This will be implemented as a versioned scoring spec in the repo and measured via evidence loops.
+
+Proposed scoring inputs (deterministic):
+1) Form family weight (knowledge-driven):
+   - Higher: `S-1*`, `S-3*`, `424B*`
+   - Medium: `8-K*`
+   - Lower: `10-Q*`, `10-K*`, `S-8*`, proxy forms
+2) Recency decay:
+   - Newer filings score higher; decay as the filing gets older.
+3) Burst factor:
+   - Multiple dilution-relevant filings for a ticker in a short window increases urgency.
+4) Capacity/headroom factor:
+   - Larger `(authorized - outstanding)` or higher ratio implies more capacity to issue.
+5) Confidence factor:
+   - Penalize when share facts are missing or stale.
+
+Output:
+- Every filing event and hotlist row should carry:
+  - `score` (0-100)
+  - `score_components` (optional breakdown) so the system remains auditable.
+
+Validation:
+- Treat the scoring model as a hypothesis; validate via backtest/forward-test metrics defined by the trading team.
+
+## Known limitations / follow-ups
+
+- SEC Atom feed is global; it is noisy and may require additional filtering or targeted hotlists for very large universes.
+- Shares derived from companyfacts can lag or vary by taxonomy/tag availability.
+- EQI currently does not parse the filing's primary document for deal terms (ATM size, shelf size, etc.).
+- Scoring and sort options will be added in a follow-up PR (deterministic + evidence-backed).
+
