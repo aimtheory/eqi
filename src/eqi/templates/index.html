@@ -238,6 +238,46 @@
         line-height: 1.35;
       }
 
+      details.advanced {
+        margin-top: 10px;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.03);
+        overflow: hidden;
+      }
+
+      details.advanced summary {
+        cursor: pointer;
+        padding: 10px 12px;
+        list-style: none;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        font-size: 0.75rem;
+        color: var(--muted);
+        user-select: none;
+      }
+
+      details.advanced summary::-webkit-details-marker {
+        display: none;
+      }
+
+      details.advanced summary::after {
+        content: "▾";
+        float: right;
+        opacity: 0.7;
+        transform: translateY(-1px);
+      }
+
+      details.advanced[open] summary::after {
+        content: "▴";
+      }
+
+      details.advanced .advanced-body {
+        padding: 10px 12px 12px;
+        border-top: 1px solid var(--border);
+      }
+
       .control {
         display: grid;
         gap: 6px;
@@ -454,6 +494,7 @@
             <button class="btn-sm" type="button" id="refresh-recent">Refresh Recent</button>
             <button class="btn-sm btn-secondary" type="button" id="start-stream">Start Stream</button>
             <button class="btn-sm btn-secondary" type="button" id="stop-stream" disabled>Stop</button>
+            <span class="meta" id="filings-status"></span>
           </div>
         </div>
 
@@ -462,17 +503,25 @@
           companyfacts does not provide a single latest common-share value for that entity/class.
         </div>
 
-        <div class="controls">
-          <div class="control">
-            <label for="filings-after-id">After ID (cursor)</label>
-            <input id="filings-after-id" type="number" min="0" value="0" />
+        <details class="advanced" id="filings-advanced">
+          <summary>Advanced (cursor / catch-up)</summary>
+          <div class="advanced-body">
+            <div class="helper">
+              For bots and debugging: EQI assigns an internal increasing event <span class="mono">id</span>. “Fetch After” returns only events with
+              <span class="mono">id</span> greater than your cursor, so you can resume without duplicates.
+            </div>
+            <div class="controls">
+              <div class="control">
+                <label for="filings-after-id">After ID (cursor)</label>
+                <input id="filings-after-id" type="number" min="0" value="0" />
+              </div>
+              <div class="card-actions">
+                <button class="btn-sm btn-secondary" type="button" id="fetch-after">Fetch After</button>
+                <span class="meta">last_id: <span class="mono" id="filings-last-id">0</span></span>
+              </div>
+            </div>
           </div>
-          <div class="card-actions">
-            <button class="btn-sm btn-secondary" type="button" id="fetch-after">Fetch After</button>
-            <span class="meta">last_id: <span class="mono" id="filings-last-id">0</span></span>
-            <span class="meta" id="filings-status"></span>
-          </div>
-        </div>
+        </details>
 
         <div class="table-wrap">
           <table>
@@ -962,6 +1011,17 @@
         input.value = ticker;
         fetchTicker(ticker);
       });
+
+      // Persist "Advanced" visibility so humans can ignore cursor concepts by default.
+      const filingsAdvanced = document.getElementById('filings-advanced');
+      if (filingsAdvanced) {
+        const key = 'eqi_filings_advanced_open';
+        const saved = localStorage.getItem(key);
+        if (saved === '1') filingsAdvanced.open = true;
+        filingsAdvanced.addEventListener('toggle', () => {
+          localStorage.setItem(key, filingsAdvanced.open ? '1' : '0');
+        });
+      }
 
       // Initial load: keep it light, but show current state.
       refreshHotlist();
