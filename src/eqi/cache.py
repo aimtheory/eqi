@@ -304,6 +304,7 @@ class CacheStore:
                 a.proxy_count,
                 r.form_type AS last_form_type,
                 r.filed_date AS last_filed_date,
+                r.updated_at AS last_updated_at,
                 r.index_url AS last_index_url,
                 r.company_name,
                 r.shares_outstanding,

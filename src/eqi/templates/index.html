@@ -490,7 +490,8 @@
                 <th class="right">Score</th>
                 <th>Events</th>
                 <th>Last Form</th>
-                <th>Last Filed</th>
+                <th title="SEC Atom feed updated timestamp for the latest event (when EDGAR last updated the entry).">Updated</th>
+                <th title="EQI ingest timestamp for the latest event (when this service first saw it).">Discovered</th>
                 <th>Company</th>
                 <th>Headroom</th>
                 <th>Link</th>
@@ -562,6 +563,13 @@
       function formatEpoch(value) {
         if (!value) return 'N/A';
         const date = new Date(value * 1000);
+        return date.toLocaleString();
+      }
+
+      function formatIso(value) {
+        if (!value) return 'N/A';
+        const date = new Date(String(value));
+        if (Number.isNaN(date.getTime())) return 'N/A';
         return date.toLocaleString();
       }
 
@@ -804,7 +812,8 @@
             <td class="mono right">${formatScore(item.score)}</td>
             <td class="mono right">${item.event_count || 0}</td>
             <td class="mono">${item.last_form_type || '—'}</td>
-            <td class="mono">${item.last_filed_date || '—'}</td>
+            <td class="mono">${formatIso(item.last_updated_at)}</td>
+            <td class="mono">${formatEpoch(item.last_discovered_at)}</td>
             <td>${item.company_name || '—'}</td>
             <td class="mono right">${headroomLabel}</td>
             <td>${link}</td>
