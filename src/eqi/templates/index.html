@@ -251,6 +251,30 @@
         font-size: 0.95rem;
       }
 
+      .control select {
+        background: #0f1728;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 10px 34px 10px 12px;
+        font-size: 0.95rem;
+        color: var(--text);
+        cursor: pointer;
+        appearance: none;
+        -webkit-appearance: none;
+        -moz-appearance: none;
+        background-image: linear-gradient(45deg, transparent 50%, rgba(166, 176, 195, 0.95) 50%),
+          linear-gradient(135deg, rgba(166, 176, 195, 0.95) 50%, transparent 50%);
+        background-position: calc(100% - 16px) 55%, calc(100% - 11px) 55%;
+        background-size: 5px 5px, 5px 5px;
+        background-repeat: no-repeat;
+      }
+
+      .control select:focus {
+        outline: none;
+        border-color: rgba(61, 214, 160, 0.35);
+        box-shadow: 0 0 0 3px rgba(61, 214, 160, 0.15);
+      }
+
       .table-wrap {
         overflow: auto;
         border: 1px solid var(--border);
