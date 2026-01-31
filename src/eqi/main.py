@@ -20,6 +20,10 @@ from eqi.scoring import score_filing_event, score_hotlist_item
 from eqi.sec_client import SecClient
 from eqi.service import CompanyService
 
+import logging
+
+LOGGER = logging.getLogger(__name__)
+
 def resolve_template_dir() -> str:
     env_dir = os.getenv("EQI_TEMPLATE_DIR")
     candidates = [
@@ -164,6 +168,45 @@ def create_app() -> FastAPI:
             )
         return {"window": window, "limit": limit, "sort": sort, "count": len(events), "events": events}
 
+    @app.get("/api/v1/status")
+    def get_status(
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, object]:
+        # app_state is a durable, local cache-only status record (no SEC calls).
+        total_events = cache.count_filing_events()
+        last_poll_at = cache.get_state("watcher.last_poll_at")
+        last_poll_seen = cache.get_state("watcher.last_poll_seen")
+        last_poll_relevant = cache.get_state("watcher.last_poll_relevant")
+        last_poll_inserted = cache.get_state("watcher.last_poll_inserted")
+        last_inserted_at = cache.get_state("watcher.last_inserted_at")
+        last_poll_latest_updated_at = cache.get_state("watcher.last_poll_latest_updated_at")
+
+        hint = None
+        if total_events == 0:
+            hint = (
+                "This environment currently has an empty local event store. "
+                "It will populate when a dilution-relevant filing appears in EDGAR's current feed. "
+                "Staging may show older data because it retains history."
+            )
+
+        return {
+            "watcher": {
+                "enabled": bool(settings.enable_filing_watcher),
+                "sec_rate_limit_rps": float(settings.sec_rate_limit_rps),
+                "edgar_poll_interval_seconds": float(settings.edgar_poll_interval_seconds),
+                "edgar_atom_count": int(settings.edgar_atom_count),
+                "last_poll_at": last_poll_at,
+                "last_poll_seen": last_poll_seen,
+                "last_poll_relevant": last_poll_relevant,
+                "last_poll_inserted": last_poll_inserted,
+                "last_inserted_at": last_inserted_at,
+                "last_poll_latest_updated_at": last_poll_latest_updated_at,
+            },
+            "store": {"total_events": int(total_events)},
+            "hint": hint,
+        }
+
     @app.get("/api/v1/filings/after")
     def get_filings_after_id(
         after_id: int = Query(0, ge=0),
@@ -294,9 +337,16 @@ def create_app() -> FastAPI:
     def start_filings_watcher() -> None:
         settings = load_settings()
         if not settings.enable_filing_watcher:
+            LOGGER.info("Filings watcher disabled (EQI_ENABLE_FILING_WATCHER=false)")
             return
         limiter = get_rate_limiter(settings.sec_rate_limit_rps)
         watcher = FilingsWatcher(settings=settings, rate_limiter=limiter)
+        LOGGER.info(
+            "Starting filings watcher (poll_interval_seconds=%s atom_count=%s sec_rps=%s)",
+            settings.edgar_poll_interval_seconds,
+            settings.edgar_atom_count,
+            settings.sec_rate_limit_rps,
+        )
         thread = threading.Thread(
             target=watcher.run,
             args=(watcher_stop,),

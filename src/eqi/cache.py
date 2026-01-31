@@ -43,6 +43,15 @@ class CacheStore:
         )
         self._conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS app_state (
+                state_key TEXT PRIMARY KEY,
+                state_value_json TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS filing_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 accession TEXT UNIQUE NOT NULL,
@@ -68,6 +77,36 @@ class CacheStore:
         )
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_events_ticker ON filing_events(ticker)")
         self._conn.commit()
+
+    def get_state(self, key: str) -> Any | None:
+        row = self._conn.execute(
+            "SELECT state_value_json FROM app_state WHERE state_key = ?",
+            (key,),
+        ).fetchone()
+        if not row:
+            return None
+        return json.loads(row["state_value_json"])
+
+    def set_state(self, key: str, value: Any) -> None:
+        now = int(time.time())
+        payload_json = json.dumps(value)
+        self._conn.execute(
+            """
+            INSERT INTO app_state (state_key, state_value_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(state_key) DO UPDATE SET
+                state_value_json = excluded.state_value_json,
+                updated_at = excluded.updated_at
+            """,
+            (key, payload_json, now),
+        )
+        self._conn.commit()
+
+    def count_filing_events(self) -> int:
+        row = self._conn.execute("SELECT COUNT(*) AS cnt FROM filing_events").fetchone()
+        if not row:
+            return 0
+        return int(row["cnt"] or 0)
 
     def get_json(self, key: str) -> Any | None:
         now = int(time.time())

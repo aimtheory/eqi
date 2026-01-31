@@ -1,0 +1,69 @@
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from eqi.cache import CacheStore
+from eqi.config import Settings
+from eqi.main import create_app, get_cache, get_settings
+
+
+def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+
+    cache.set_state("watcher.last_poll_at", 1700000000)
+    cache.set_state("watcher.last_poll_seen", 50)
+    cache.set_state("watcher.last_poll_relevant", 2)
+    cache.set_state("watcher.last_poll_inserted", 1)
+    cache.set_state("watcher.last_inserted_at", 1700000001)
+    cache.set_state("watcher.last_poll_latest_updated_at", "2026-01-30T12:00:00Z")
+
+    settings = Settings(
+        sec_user_agent="test",
+        cache_ttl_seconds=60,
+        tickers_cache_ttl_seconds=60,
+        cache_db_path=db_path,
+        sec_timeout_seconds=5.0,
+        sec_rate_limit_rps=10.0,
+        enable_filing_watcher=True,
+        edgar_poll_interval_seconds=1.0,
+        edgar_atom_count=10,
+    )
+
+    app = create_app()
+    app.dependency_overrides[get_cache] = lambda: cache
+    app.dependency_overrides[get_settings] = lambda: settings
+    client = TestClient(app)
+
+    resp = client.get("/api/v1/status")
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["watcher"]["enabled"] is True
+    assert payload["watcher"]["last_poll_at"] == 1700000000
+    assert payload["watcher"]["last_poll_seen"] == 50
+    assert payload["watcher"]["last_poll_relevant"] == 2
+    assert payload["watcher"]["last_poll_inserted"] == 1
+    assert payload["watcher"]["last_inserted_at"] == 1700000001
+    assert payload["watcher"]["last_poll_latest_updated_at"] == "2026-01-30T12:00:00Z"
+    assert payload["store"]["total_events"] == 0
+    assert isinstance(payload.get("hint"), str)
+
+    cache.insert_filing_event(
+        {
+            "accession": "0000000000-25-000001",
+            "cik": "0000123456",
+            "ticker": "ACME",
+            "form_type": "8-K",
+            "filed_date": "2026-01-29",
+            "updated_at": "2026-01-29T12:00:00Z",
+            "index_url": "https://example.com/acme-8k",
+            "company_name": "ACME CORP",
+            "title": "8-K Current Report",
+        }
+    )
+    payload2 = client.get("/api/v1/status").json()
+    assert payload2["store"]["total_events"] == 1
+    assert payload2.get("hint") is None
+
+    cache.close()
+

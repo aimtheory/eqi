@@ -420,6 +420,29 @@
         background: rgba(61, 214, 160, 0.95);
       }
 
+      .banner {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+        margin-top: 10px;
+        padding: 10px 12px;
+        border-radius: 14px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.04);
+        color: var(--muted);
+        font-size: 0.85rem;
+      }
+
+      .banner strong {
+        color: var(--text);
+        font-weight: 700;
+      }
+
+      .banner .mono {
+        color: var(--text);
+      }
+
       @media (max-width: 700px) {
         form {
           grid-template-columns: 1fr;
@@ -490,6 +513,7 @@
               <span class="dashboard-only">Live updates from EQI’s local event store (fed by background EDGAR polling on staging).</span>
               <span class="api-only">Preview environments can start empty. Use “Poll Now” to ingest once (staging runs continuous polling).</span>
             </div>
+            <div class="banner" id="watcher-banner" hidden></div>
           </div>
           <div class="card-actions">
             <button class="btn-sm api-only" type="button" id="poll-now">Poll Now</button>
@@ -653,6 +677,7 @@
       const filingsLastId = document.getElementById('filings-last-id');
       const filingsStatus = document.getElementById('filings-status');
       const filingsBody = document.getElementById('filings-body');
+      const watcherBanner = document.getElementById('watcher-banner');
 
       const pollNowButton = document.getElementById('poll-now');
       const refreshRecentButton = document.getElementById('refresh-recent');
@@ -768,6 +793,59 @@
 
       function setHotlistStatus(text) {
         hotlistStatus.textContent = text || '';
+      }
+
+      function setWatcherBanner(html) {
+        if (!watcherBanner) return;
+        if (!html) {
+          watcherBanner.hidden = true;
+          watcherBanner.innerHTML = '';
+          return;
+        }
+        watcherBanner.hidden = false;
+        watcherBanner.innerHTML = html;
+      }
+
+      async function refreshWatcherStatus() {
+        try {
+          const response = await fetch('/api/v1/status');
+          if (!response.ok) throw new Error('Failed to fetch status');
+          const data = await response.json();
+          const watcher = data.watcher || {};
+          const store = data.store || {};
+          const enabled = Boolean(watcher.enabled);
+
+          const lastPollAt = watcher.last_poll_at ? formatEpoch(watcher.last_poll_at) : '—';
+          const lastInsertedAt = watcher.last_inserted_at ? formatEpoch(watcher.last_inserted_at) : '—';
+          const latestUpdated = watcher.last_poll_latest_updated_at ? formatIso(watcher.last_poll_latest_updated_at) : null;
+
+          const toNumOrNull = (v) => {
+            const n = Number(v);
+            return Number.isFinite(n) ? n : null;
+          };
+
+          const seen = toNumOrNull(watcher.last_poll_seen);
+          const relevant = toNumOrNull(watcher.last_poll_relevant);
+          const inserted = toNumOrNull(watcher.last_poll_inserted);
+          const total = toNumOrNull(store.total_events);
+          const hint = data.hint || null;
+
+          const bits = [
+            `<strong>Watcher</strong>: <span class="mono">${enabled ? 'ON' : 'OFF'}</span>`,
+            `last poll: <span class="mono">${lastPollAt}</span>`,
+          ];
+          if (latestUpdated) bits.push(`EDGAR updated: <span class="mono">${latestUpdated}</span>`);
+          if (seen !== null) bits.push(`seen: <span class="mono">${seen}</span>`);
+          if (relevant !== null) bits.push(`relevant: <span class="mono">${relevant}</span>`);
+          if (inserted !== null) bits.push(`inserted: <span class="mono">${inserted}</span>`);
+          if (total !== null) bits.push(`store events: <span class="mono">${total}</span>`);
+          bits.push(`last insert: <span class="mono">${lastInsertedAt}</span>`);
+          if (hint) bits.push(`<span>${hint}</span>`);
+
+          setWatcherBanner(bits.join(' · '));
+        } catch (_) {
+          setWatcherBanner(null);
+        }
       }
 
       function updateLastId(value) {
@@ -905,6 +983,7 @@
           if (!response.ok) throw new Error('Poll failed');
           const data = await response.json();
           setFilingsStatus(`inserted: ${data.inserted || 0}`);
+          await refreshWatcherStatus();
           await refreshRecentFilings();
           await refreshHotlist();
         } catch (err) {
@@ -1066,17 +1145,23 @@
 
       let dashboardBootstrapped = false;
       let hotlistTimer = null;
+      let statusTimer = null;
 
       async function enterDashboard() {
         if (hotlistTimer) {
           clearInterval(hotlistTimer);
           hotlistTimer = null;
         }
+        if (statusTimer) {
+          clearInterval(statusTimer);
+          statusTimer = null;
+        }
 
         // Fetch current state (cache-backed) first, then tail from last_id.
         // This avoids streaming a huge backlog from after_id=0.
         if (!dashboardBootstrapped) {
           dashboardBootstrapped = true;
+          await refreshWatcherStatus();
           await refreshHotlist();
           await refreshRecentFilings();
           startStream();
@@ -1086,6 +1171,7 @@
             await refreshRecentFilings();
             startStream();
           }
+          await refreshWatcherStatus();
           await refreshHotlist();
         }
 
@@ -1094,6 +1180,12 @@
           if (document.body.getAttribute('data-mode') !== 'dashboard') return;
           refreshHotlist();
         }, 15000);
+
+        // Surface what the backend is doing (cache-only; no SEC calls).
+        statusTimer = setInterval(() => {
+          if (document.body.getAttribute('data-mode') !== 'dashboard') return;
+          refreshWatcherStatus();
+        }, 5000);
       }
     </script>
   </body>
