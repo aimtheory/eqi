@@ -249,6 +249,14 @@
         display: block;
       }
 
+      .dashboard-only {
+        display: block;
+      }
+
+      body[data-mode="api"] .dashboard-only {
+        display: none;
+      }
+
       .tabs {
         display: flex;
         gap: 8px;
@@ -479,11 +487,12 @@
           <div>
             <div class="card-title">Filing Alerts</div>
             <div class="meta">
-              Preview environments start empty. Use “Poll Now” to ingest once (staging runs continuous polling).
+              <span class="dashboard-only">Live updates from EQI’s local event store (fed by background EDGAR polling on staging).</span>
+              <span class="api-only">Preview environments can start empty. Use “Poll Now” to ingest once (staging runs continuous polling).</span>
             </div>
           </div>
           <div class="card-actions">
-            <button class="btn-sm" type="button" id="poll-now">Poll Now</button>
+            <button class="btn-sm api-only" type="button" id="poll-now">Poll Now</button>
             <span class="pill mono"><span id="stream-dot" class="status-dot"></span><span id="stream-label">idle</span></span>
           </div>
         </div>
@@ -514,8 +523,8 @@
           </div>
           <div class="card-actions">
             <button class="btn-sm" type="button" id="refresh-recent">Refresh Recent</button>
-            <button class="btn-sm btn-secondary" type="button" id="start-stream">Start Stream</button>
-            <button class="btn-sm btn-secondary" type="button" id="stop-stream" disabled>Stop</button>
+            <button class="btn-sm btn-secondary" type="button" id="start-stream">Resume Live</button>
+            <button class="btn-sm btn-secondary" type="button" id="stop-stream" disabled>Pause</button>
             <span class="meta" id="filings-status"></span>
           </div>
         </div>
@@ -1037,6 +1046,14 @@
         tabDashboard.setAttribute('aria-selected', next === 'dashboard' ? 'true' : 'false');
         tabApi.setAttribute('aria-selected', next === 'api' ? 'true' : 'false');
         localStorage.setItem('eqi_mode', next);
+
+        if (next === 'dashboard') {
+          // Human-first: auto-load and keep it live.
+          enterDashboard();
+        } else {
+          // API console: stop the live tail so manual cursor operations make sense.
+          stopStream();
+        }
       }
 
       const tabDashboard = document.getElementById('tab-dashboard');
@@ -1047,8 +1064,37 @@
         setMode(localStorage.getItem('eqi_mode') || 'dashboard');
       }
 
-      // Initial load: keep it light, but show current state.
-      refreshHotlist();
+      let dashboardBootstrapped = false;
+      let hotlistTimer = null;
+
+      async function enterDashboard() {
+        if (hotlistTimer) {
+          clearInterval(hotlistTimer);
+          hotlistTimer = null;
+        }
+
+        // Fetch current state (cache-backed) first, then tail from last_id.
+        // This avoids streaming a huge backlog from after_id=0.
+        if (!dashboardBootstrapped) {
+          dashboardBootstrapped = true;
+          await refreshHotlist();
+          await refreshRecentFilings();
+          startStream();
+        } else {
+          // Ensure stream stays on when returning to Dashboard.
+          if (!eventSource) {
+            await refreshRecentFilings();
+            startStream();
+          }
+          await refreshHotlist();
+        }
+
+        // Keep hotlist feeling "alive" without user clicks. This reads from EQI's local store.
+        hotlistTimer = setInterval(() => {
+          if (document.body.getAttribute('data-mode') !== 'dashboard') return;
+          refreshHotlist();
+        }, 15000);
+      }
     </script>
   </body>
 </html>
