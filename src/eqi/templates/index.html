@@ -811,6 +811,7 @@
           const response = await fetch('/api/v1/status');
           if (!response.ok) throw new Error('Failed to fetch status');
           const data = await response.json();
+          const backfill = data.backfill || {};
           const watcher = data.watcher || {};
           const store = data.store || {};
           const enabled = Boolean(watcher.enabled);
@@ -823,6 +824,11 @@
             const n = Number(v);
             return Number.isFinite(n) ? n : null;
           };
+
+          const backfillRunning = Boolean(backfill.in_progress);
+          const backfillFinishedAt = backfill.finished_at ? formatEpoch(backfill.finished_at) : null;
+          const backfillInserted = toNumOrNull(backfill.inserted);
+          const backfillLatestFiledDate = backfill.latest_filed_date || null;
 
           const seen = toNumOrNull(watcher.last_poll_seen);
           const relevant = toNumOrNull(watcher.last_poll_relevant);
@@ -838,6 +844,13 @@
           if (seen !== null) bits.push(`seen: <span class="mono">${seen}</span>`);
           if (relevant !== null) bits.push(`relevant: <span class="mono">${relevant}</span>`);
           if (inserted !== null) bits.push(`inserted: <span class="mono">${inserted}</span>`);
+          if (backfillRunning) {
+            bits.push(`<strong>Backfill</strong>: <span class="mono">running</span>`);
+          } else if (backfillFinishedAt) {
+            const bi = backfillInserted === null ? '—' : String(backfillInserted);
+            bits.push(`<strong>Backfill</strong>: last <span class="mono">${backfillFinishedAt}</span> inserted <span class="mono">${bi}</span>`);
+            if (backfillLatestFiledDate) bits.push(`latest filed: <span class="mono">${backfillLatestFiledDate}</span>`);
+          }
           if (total !== null) bits.push(`store events: <span class="mono">${total}</span>`);
           bits.push(`last insert: <span class="mono">${lastInsertedAt}</span>`);
           if (hint) bits.push(`<span>${hint}</span>`);

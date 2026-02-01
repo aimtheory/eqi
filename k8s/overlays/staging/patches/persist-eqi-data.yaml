@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: eqi
+spec:
+  template:
+    spec:
+      volumes:
+        - name: eqi-data
+          persistentVolumeClaim:
+            claimName: eqi-data
+      containers:
+        - name: eqi
+          volumeMounts:
+            - name: eqi-data
+              mountPath: /app/.eqi-data
+

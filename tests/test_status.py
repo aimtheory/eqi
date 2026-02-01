@@ -28,6 +28,9 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
         enable_filing_watcher=True,
         edgar_poll_interval_seconds=1.0,
         edgar_atom_count=10,
+        backfill_on_start=True,
+        backfill_days=1,
+        backfill_max_events=100,
     )
 
     app = create_app()
@@ -38,6 +41,9 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     resp = client.get("/api/v1/status")
     assert resp.status_code == 200
     payload = resp.json()
+    assert payload["backfill"]["configured_on_start"] is True
+    assert payload["backfill"]["days"] == 1
+    assert payload["backfill"]["max_events"] == 100
     assert payload["watcher"]["enabled"] is True
     assert payload["watcher"]["last_poll_at"] == 1700000000
     assert payload["watcher"]["last_poll_seen"] == 50
@@ -66,4 +72,3 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload2.get("hint") is None
 
     cache.close()
-

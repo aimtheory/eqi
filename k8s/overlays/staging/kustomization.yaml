@@ -5,6 +5,7 @@ resources:
   - ../../bases/namespace
   - ../../bases/eqi
   - ingress-eqi.yaml
+  - pvc-eqi-data.yaml
 
 commonLabels:
   app.kubernetes.io/managed-by: kustomize
@@ -18,3 +19,5 @@ patches:
   - path: patches/nodeport-eqi.yaml
   - path: patches/sync-wave-eqi.yaml
   - path: patches/enable-filings-watcher.yaml
+  - path: patches/enable-backfill.yaml
+  - path: patches/persist-eqi-data.yaml

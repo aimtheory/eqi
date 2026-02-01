@@ -175,6 +175,14 @@ def create_app() -> FastAPI:
     ) -> dict[str, object]:
         # app_state is a durable, local cache-only status record (no SEC calls).
         total_events = cache.count_filing_events()
+        backfill_in_progress = cache.get_state("backfill.in_progress")
+        backfill_started_at = cache.get_state("backfill.started_at")
+        backfill_finished_at = cache.get_state("backfill.finished_at")
+        backfill_scanned_days = cache.get_state("backfill.scanned_days")
+        backfill_seen = cache.get_state("backfill.seen")
+        backfill_relevant = cache.get_state("backfill.relevant")
+        backfill_inserted = cache.get_state("backfill.inserted")
+        backfill_latest_filed_date = cache.get_state("backfill.latest_filed_date")
         last_poll_at = cache.get_state("watcher.last_poll_at")
         last_poll_seen = cache.get_state("watcher.last_poll_seen")
         last_poll_relevant = cache.get_state("watcher.last_poll_relevant")
@@ -186,11 +194,24 @@ def create_app() -> FastAPI:
         if total_events == 0:
             hint = (
                 "This environment currently has an empty local event store. "
-                "It will populate when a dilution-relevant filing appears in EDGAR's current feed. "
-                "Staging may show older data because it retains history."
+                "It will populate when a dilution-relevant filing appears in EDGAR's current feed "
+                "or after the daily-index backfill completes."
             )
 
         return {
+            "backfill": {
+                "configured_on_start": bool(settings.backfill_on_start),
+                "days": int(settings.backfill_days),
+                "max_events": int(settings.backfill_max_events),
+                "in_progress": bool(backfill_in_progress) if backfill_in_progress is not None else False,
+                "started_at": backfill_started_at,
+                "finished_at": backfill_finished_at,
+                "scanned_days": backfill_scanned_days,
+                "seen": backfill_seen,
+                "relevant": backfill_relevant,
+                "inserted": backfill_inserted,
+                "latest_filed_date": backfill_latest_filed_date,
+            },
             "watcher": {
                 "enabled": bool(settings.enable_filing_watcher),
                 "sec_rate_limit_rps": float(settings.sec_rate_limit_rps),

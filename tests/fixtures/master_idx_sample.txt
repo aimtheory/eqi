@@ -1,0 +1,10 @@
+Description:           Daily Index of EDGAR Dissemination Feed
+Last Data Received:    Jan 30, 2026
+Comments:              webmaster@sec.gov
+
+CIK|Company Name|Form Type|Date Filed|File Name
+--------------------------------------------------------------------------------
+1000275|ROYAL BANK OF CANADA|424B2|20260130|edgar/data/1000275/0000950103-26-001266.txt
+1234567|ACME CORP|S-1|20260130|edgar/data/1234567/0000000000-26-000001.txt
+1234567|ACME CORP|4|20260130|edgar/data/1234567/0000000000-26-000002.txt
+
