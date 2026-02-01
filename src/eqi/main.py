@@ -189,6 +189,15 @@ def create_app() -> FastAPI:
         last_poll_inserted = cache.get_state("watcher.last_poll_inserted")
         last_inserted_at = cache.get_state("watcher.last_inserted_at")
         last_poll_latest_updated_at = cache.get_state("watcher.last_poll_latest_updated_at")
+        enrich_in_progress = cache.get_state("enrich.shares.in_progress")
+        enrich_started_at = cache.get_state("enrich.shares.started_at")
+        enrich_finished_at = cache.get_state("enrich.shares.finished_at")
+        enrich_last_run_at = cache.get_state("enrich.shares.last_run_at")
+        enrich_last_processed_ciks = cache.get_state("enrich.shares.last_processed_ciks")
+        enrich_last_updated_rows = cache.get_state("enrich.shares.last_updated_rows")
+        enrich_total_ciks_processed = cache.get_state("enrich.shares.total_ciks_processed")
+        enrich_total_rows_updated = cache.get_state("enrich.shares.total_rows_updated")
+        enrich_remaining_ciks = cache.get_state("enrich.shares.remaining_ciks")
 
         hint = None
         if total_events == 0:
@@ -223,6 +232,20 @@ def create_app() -> FastAPI:
                 "last_poll_inserted": last_poll_inserted,
                 "last_inserted_at": last_inserted_at,
                 "last_poll_latest_updated_at": last_poll_latest_updated_at,
+            },
+            "shares_enrichment": {
+                "enabled": bool(settings.enable_shares_enrichment),
+                "batch_ciks": int(settings.shares_enrichment_batch_ciks),
+                "interval_seconds": float(settings.shares_enrichment_interval_seconds),
+                "in_progress": bool(enrich_in_progress) if enrich_in_progress is not None else False,
+                "started_at": enrich_started_at,
+                "finished_at": enrich_finished_at,
+                "last_run_at": enrich_last_run_at,
+                "last_processed_ciks": enrich_last_processed_ciks,
+                "last_updated_rows": enrich_last_updated_rows,
+                "total_ciks_processed": enrich_total_ciks_processed,
+                "total_rows_updated": enrich_total_rows_updated,
+                "remaining_ciks": enrich_remaining_ciks,
             },
             "store": {"total_events": int(total_events)},
             "hint": hint,

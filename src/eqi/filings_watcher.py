@@ -56,6 +56,90 @@ class FilingsWatcher:
         self._settings = settings
         self._rate_limiter = rate_limiter
 
+    def enrich_missing_shares(self, *, sec: SecClient, cache: CacheStore) -> int:
+        """Best-effort enrichment for historical events missing share facts.
+
+        This is primarily used after daily-index backfill, which seeds filing_events
+        without companyfacts enrichment. The routine is bounded and rate-limited.
+        """
+        if not self._settings.enable_shares_enrichment:
+            return 0
+
+        now = int(time.time())
+        interval = max(1.0, float(self._settings.shares_enrichment_interval_seconds))
+        last_run_at = cache.get_state("enrich.shares.last_run_at")
+        if last_run_at is not None:
+            try:
+                if now - int(last_run_at) < interval:
+                    return 0
+            except (TypeError, ValueError):
+                pass
+
+        cache.set_state("enrich.shares.last_run_at", now)
+        cache.set_state("enrich.shares.in_progress", True)
+        if cache.get_state("enrich.shares.started_at") is None:
+            cache.set_state("enrich.shares.started_at", now)
+
+        batch = max(1, int(self._settings.shares_enrichment_batch_ciks))
+        ciks = cache.list_ciks_needing_shares_enrichment(limit=batch)
+        if not ciks:
+            cache.set_state("enrich.shares.in_progress", False)
+            cache.set_state("enrich.shares.finished_at", now)
+            cache.set_state("enrich.shares.remaining_ciks", 0)
+            return 0
+
+        updated_rows_total = 0
+        processed_ciks = 0
+        for cik in ciks:
+            try:
+                facts = sec.fetch_json(SEC_FACTS_URL.format(cik=cik))
+                outstanding = select_latest_fact(facts, OUTSTANDING_TAGS)
+                authorized = select_latest_fact(facts, AUTHORIZED_TAGS)
+                as_of_date = None
+                if outstanding and outstanding.as_of:
+                    as_of_date = outstanding.as_of
+                elif authorized and authorized.as_of:
+                    as_of_date = authorized.as_of
+                updated_rows_total += cache.update_missing_shares_for_cik(
+                    cik,
+                    shares_outstanding=outstanding.value if outstanding else None,
+                    shares_authorized=authorized.value if authorized else None,
+                    as_of_date=as_of_date,
+                    tag_used_outstanding=(f"{outstanding.namespace}:{outstanding.tag}" if outstanding else None),
+                    tag_used_authorized=(f"{authorized.namespace}:{authorized.tag}" if authorized else None),
+                )
+                processed_ciks += 1
+            except httpx.HTTPError:
+                LOGGER.warning("Shares enrichment failed for CIK %s", cik, exc_info=True)
+
+        cache.set_state("enrich.shares.in_progress", False)
+        cache.set_state("enrich.shares.last_processed_ciks", processed_ciks)
+        cache.set_state("enrich.shares.last_updated_rows", updated_rows_total)
+        cache.set_state("enrich.shares.last_finished_at", int(time.time()))
+
+        prev_ciks = cache.get_state("enrich.shares.total_ciks_processed") or 0
+        prev_rows = cache.get_state("enrich.shares.total_rows_updated") or 0
+        try:
+            cache.set_state("enrich.shares.total_ciks_processed", int(prev_ciks) + processed_ciks)
+        except (TypeError, ValueError):
+            cache.set_state("enrich.shares.total_ciks_processed", processed_ciks)
+        try:
+            cache.set_state("enrich.shares.total_rows_updated", int(prev_rows) + updated_rows_total)
+        except (TypeError, ValueError):
+            cache.set_state("enrich.shares.total_rows_updated", updated_rows_total)
+
+        cache.set_state("enrich.shares.remaining_ciks", cache.count_ciks_needing_shares_enrichment())
+
+        if processed_ciks > 0:
+            LOGGER.info(
+                "Shares enrichment batch complete (ciks=%s updated_rows=%s remaining_ciks=%s)",
+                processed_ciks,
+                updated_rows_total,
+                cache.get_state("enrich.shares.remaining_ciks"),
+            )
+
+        return updated_rows_total
+
     def backfill_if_empty(self, *, sec: SecClient, cache: CacheStore) -> int:
         """Backfill dilution-relevant filings from EDGAR Daily Index when the store is empty.
 
@@ -255,6 +339,10 @@ class FilingsWatcher:
                         self.poll_once(sec=sec, cache=cache)
                     except Exception:
                         LOGGER.warning("Filings watcher iteration failed", exc_info=True)
+                    try:
+                        self.enrich_missing_shares(sec=sec, cache=cache)
+                    except Exception:
+                        LOGGER.warning("Shares enrichment iteration failed", exc_info=True)
                     stop_event.wait(self._settings.edgar_poll_interval_seconds)
         finally:
             cache.close()

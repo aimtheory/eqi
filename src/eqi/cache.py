@@ -108,6 +108,86 @@ class CacheStore:
             return 0
         return int(row["cnt"] or 0)
 
+    def count_ciks_needing_shares_enrichment(self) -> int:
+        """Return the number of distinct issuers (CIKs) that still lack share facts.
+
+        We scope this to rows that have a ticker because EQI's human-facing views
+        (Hotlist, filters) are ticker-oriented.
+        """
+        row = self._conn.execute(
+            """
+            SELECT COUNT(DISTINCT cik) AS cnt
+            FROM filing_events
+            WHERE
+                ticker IS NOT NULL
+                AND (shares_outstanding IS NULL OR shares_authorized IS NULL)
+            """
+        ).fetchone()
+        if not row:
+            return 0
+        return int(row["cnt"] or 0)
+
+    def list_ciks_needing_shares_enrichment(self, *, limit: int) -> list[str]:
+        """Return up to `limit` distinct CIKs that have missing share facts.
+
+        Ordered by most recently discovered filings, so we prioritize the most
+        relevant issuers first when running in a bounded batch.
+        """
+        rows = self._conn.execute(
+            """
+            SELECT cik
+            FROM (
+                SELECT cik, MAX(discovered_at) AS last_seen
+                FROM filing_events
+                WHERE
+                    ticker IS NOT NULL
+                    AND (shares_outstanding IS NULL OR shares_authorized IS NULL)
+                GROUP BY cik
+                ORDER BY last_seen DESC
+                LIMIT ?
+            )
+            """,
+            (limit,),
+        ).fetchall()
+        return [str(r["cik"]) for r in rows if r and r["cik"]]
+
+    def update_missing_shares_for_cik(
+        self,
+        cik: str,
+        *,
+        shares_outstanding: float | None,
+        shares_authorized: float | None,
+        as_of_date: str | None,
+        tag_used_outstanding: str | None,
+        tag_used_authorized: str | None,
+    ) -> int:
+        """Fill missing share fields for all events of a given issuer."""
+        cur = self._conn.execute(
+            """
+            UPDATE filing_events
+            SET
+                shares_outstanding = ?,
+                shares_authorized = ?,
+                as_of_date = ?,
+                tag_used_outstanding = ?,
+                tag_used_authorized = ?
+            WHERE
+                cik = ?
+                AND ticker IS NOT NULL
+                AND (shares_outstanding IS NULL OR shares_authorized IS NULL)
+            """,
+            (
+                shares_outstanding,
+                shares_authorized,
+                as_of_date,
+                tag_used_outstanding,
+                tag_used_authorized,
+                cik,
+            ),
+        )
+        self._conn.commit()
+        return int(cur.rowcount or 0)
+
     def get_json(self, key: str) -> Any | None:
         now = int(time.time())
         row = self._conn.execute(

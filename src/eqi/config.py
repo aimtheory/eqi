@@ -22,6 +22,9 @@ class Settings:
     backfill_on_start: bool
     backfill_days: int
     backfill_max_events: int
+    enable_shares_enrichment: bool = False
+    shares_enrichment_batch_ciks: int = 5
+    shares_enrichment_interval_seconds: float = 60.0
 
 
 def load_settings() -> Settings:
@@ -47,6 +50,14 @@ def load_settings() -> Settings:
     )
     backfill_days = int(os.getenv("EQI_BACKFILL_DAYS", "7"))
     backfill_max_events = int(os.getenv("EQI_BACKFILL_MAX_EVENTS", "2000"))
+    enable_shares_enrichment = os.getenv("EQI_ENABLE_SHARES_ENRICHMENT", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    shares_enrichment_batch_ciks = int(os.getenv("EQI_SHARES_ENRICH_BATCH_CIKS", "5"))
+    shares_enrichment_interval_seconds = float(os.getenv("EQI_SHARES_ENRICH_INTERVAL_SECONDS", "60"))
 
     cache_dir = Path(cache_db_path).parent
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -64,4 +75,7 @@ def load_settings() -> Settings:
         backfill_on_start=backfill_on_start,
         backfill_days=backfill_days,
         backfill_max_events=backfill_max_events,
+        enable_shares_enrichment=enable_shares_enrichment,
+        shares_enrichment_batch_ciks=shares_enrichment_batch_ciks,
+        shares_enrichment_interval_seconds=shares_enrichment_interval_seconds,
     )

@@ -27,6 +27,9 @@ All configuration is via environment variables:
 - `EQI_BACKFILL_ON_START` (default: `false`; staging enables this)
 - `EQI_BACKFILL_DAYS` (default: `7`)
 - `EQI_BACKFILL_MAX_EVENTS` (default: `2000`)
+- `EQI_ENABLE_SHARES_ENRICHMENT` (default: `false`; staging enables this)
+- `EQI_SHARES_ENRICH_BATCH_CIKS` (default: `5`)
+- `EQI_SHARES_ENRICH_INTERVAL_SECONDS` (default: `60`)
 
 ## Running locally
 ```bash
