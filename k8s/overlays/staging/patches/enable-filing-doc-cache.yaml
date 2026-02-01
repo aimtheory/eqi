@@ -1,0 +1,18 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: eqi
+spec:
+  template:
+    spec:
+      containers:
+        - name: eqi
+          env:
+            - name: EQI_ENABLE_FILING_DOC_CACHE
+              value: "true"
+            # Keep doc downloads conservative; this is in addition to the global SEC limiter.
+            - name: EQI_FILING_DOC_RATE_LIMIT_RPS
+              value: "1"
+            - name: EQI_FILING_DOC_WORKER_INTERVAL_SECONDS
+              value: "1"
+

@@ -17,6 +17,12 @@ from eqi.auth import hmac_hex, hash_password, new_token, verify_password
 from eqi.cache import CacheStore
 from eqi.ai_openai import OpenAIConfig, OpenAIError, create_response
 from eqi.config import Settings, load_settings
+from eqi.filing_docs import (
+    FilingDocumentWorker,
+    fetch_and_cache_filing_document,
+    filing_doc_paths,
+    submission_txt_url,
+)
 from eqi.filings_watcher import FilingsWatcher
 from eqi.rate_limiter import TokenBucketRateLimiter
 from eqi.scoring import score_filing_event, score_hotlist_item
@@ -84,6 +90,7 @@ def get_company_service(sec_client: SecClient = Depends(get_sec_client)) -> Comp
 def create_app() -> FastAPI:
     app = FastAPI(title="EQI", version="0.1.0")
     watcher_stop = threading.Event()
+    docs_stop = threading.Event()
 
     def _get_session_user(
         request: Request,
@@ -161,6 +168,30 @@ def create_app() -> FastAPI:
         return TEMPLATES.TemplateResponse(
             "index.html",
             {"request": request, "user": user, "auth_enabled": bool(settings.auth_enabled)},
+        )
+
+    @app.get("/filings/{filing_id}", response_class=HTMLResponse)
+    def filing_page(
+        request: Request,
+        filing_id: int,
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> Response:
+        user = _get_session_user(request, settings=settings, cache=cache)
+        if settings.auth_enabled and not user:
+            return _redirect_to_login(next_path=f"/filings/{int(filing_id)}")
+        if settings.auth_enabled and user and not bool(user.get("ui_access")):
+            raise HTTPException(status_code=403, detail="UI access is not enabled for this account")
+        event = cache.get_filing_event_by_id(filing_id)
+        if not event:
+            raise HTTPException(status_code=404, detail="Filing not found")
+        return TEMPLATES.TemplateResponse(
+            "filing.html",
+            {
+                "request": request,
+                "filing": event,
+                "auth_enabled": bool(settings.auth_enabled),
+            },
         )
 
     @app.get("/login", response_class=HTMLResponse)
@@ -684,6 +715,95 @@ def create_app() -> FastAPI:
                 f"({e.get('index_url') or 'no link'})"
             )
 
+        # Best-effort: attach small excerpts from cached filing text when available (no embeddings yet).
+        def _keywords(q: str) -> list[str]:
+            import re
+
+            stop = {
+                "what",
+                "when",
+                "where",
+                "which",
+                "about",
+                "please",
+                "could",
+                "would",
+                "should",
+                "ticker",
+                "filing",
+                "filed",
+                "forms",
+                "form",
+                "sec",
+                "edgar",
+                "dilution",
+                "shares",
+                "stock",
+                "company",
+            }
+            toks = re.findall(r"[a-z0-9]{4,}", (q or "").lower())
+            out: list[str] = []
+            for t in toks:
+                if t in stop:
+                    continue
+                if t not in out:
+                    out.append(t)
+                if len(out) >= 8:
+                    break
+            return out
+
+        def _find_snippet(text: str, kws: list[str]) -> str | None:
+            if not text or not kws:
+                return None
+            lower = text.lower()
+            for kw in kws:
+                idx = lower.find(kw)
+                if idx < 0:
+                    continue
+                start = max(0, idx - 400)
+                end = min(len(text), idx + len(kw) + 400)
+                snippet = text[start:end].strip()
+                if snippet:
+                    return snippet
+            return None
+
+        snippets: list[dict[str, str]] = []
+        kws = _keywords(question)
+        if kws:
+            for e in events[:10]:
+                if len(snippets) >= 3:
+                    break
+                accession = str(e.get("accession") or "").strip()
+                if not accession:
+                    continue
+                if str(e.get("doc_status") or "").lower() != "ready":
+                    continue
+                doc = cache.get_filing_document(accession) or {}
+                text_path = str(doc.get("text_path") or "").strip()
+                if not text_path:
+                    continue
+                p = Path(text_path)
+                if not p.is_file():
+                    continue
+                try:
+                    text = p.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                # Keep context bounded even if the file is huge.
+                text = text[:500000]
+                snippet = _find_snippet(text, kws)
+                if not snippet:
+                    continue
+                snippets.append(
+                    {
+                        "accession": accession,
+                        "form_type": str(e.get("form_type") or ""),
+                        "filed_date": str(e.get("filed_date") or ""),
+                        "index_url": str(e.get("index_url") or ""),
+                        "snippet": snippet,
+                    }
+                )
+
         if provider == "mock":
             answer_lines = [
                 "Mock answer (no LLM runtime).",
@@ -696,6 +816,11 @@ def create_app() -> FastAPI:
                 answer_lines.extend(bullets)
             else:
                 answer_lines.append("- None in local cache window.")
+            if snippets:
+                answer_lines.extend(["", "Best-effort excerpts from cached filing text (keyword match):"])
+                for s in snippets:
+                    answer_lines.append(f"- {s.get('form_type') or 'N/A'} ({s.get('index_url') or 'no link'})")
+                    answer_lines.append(f"  {s.get('snippet') or ''}")
             answer_lines.extend(
                 [
                     "",
@@ -712,6 +837,7 @@ def create_app() -> FastAPI:
                     "answer": answer,
                     "citations": citations,
                     "events": events[:10],
+                    "snippets": snippets,
                 },
             )
 
@@ -751,12 +877,22 @@ def create_app() -> FastAPI:
 
             system_prompt = (
                 "You are EQI, an assistant for day traders who monitor SEC filings for dilution risk. "
-                "Use ONLY the provided filing metadata + links. "
+                "Use ONLY the provided filing metadata + links + any included text excerpts. "
                 "If the question requires details inside the filing text that are not provided, "
                 "say what is missing and point the user to the relevant SEC filing link(s). "
                 "Be concise and avoid guessing."
             )
             filings_block = "\n".join(bullets) if bullets else "- None in local cache window."
+            excerpts_block = "- None available."
+            if snippets:
+                lines = []
+                for s in snippets:
+                    lines.append(
+                        f"- {s.get('form_type') or 'N/A'} filed {s.get('filed_date') or 'N/A'} "
+                        f"({s.get('index_url') or 'no link'})\n"
+                        f"  Excerpt: {s.get('snippet') or ''}"
+                    )
+                excerpts_block = "\n".join(lines)
             user_prompt = "\n".join(
                 [
                     f"Ticker: {ticker}",
@@ -764,6 +900,9 @@ def create_app() -> FastAPI:
                     "",
                     "Known dilution-relevant filings in EQI's local cache (last 30d):",
                     filings_block,
+                    "",
+                    "Best-effort excerpts from cached filing text (may be incomplete):",
+                    excerpts_block,
                 ]
             )
 
@@ -792,6 +931,7 @@ def create_app() -> FastAPI:
                     "answer": answer,
                     "citations": citations,
                     "events": events[:10],
+                    "snippets": snippets,
                 },
             )
 
@@ -933,6 +1073,171 @@ def create_app() -> FastAPI:
         inserted = watcher.poll_once(sec=sec, cache=cache)
         return {"inserted": int(inserted)}
 
+    def _ensure_filing_doc_job(*, settings: Settings, cache: CacheStore, event: dict[str, object]) -> None:
+        accession = str(event.get("accession") or "").strip()
+        cik = str(event.get("cik") or "").strip()
+        if not accession or not cik:
+            raise HTTPException(status_code=400, detail="Filing event is missing accession/cik")
+        paths = filing_doc_paths(settings, accession=accession)
+        cache.upsert_filing_document_job(
+            accession=accession,
+            cik=cik,
+            submission_url=submission_txt_url(cik=cik, accession=accession),
+            storage_dir=str(paths.storage_dir),
+        )
+
+    @app.get("/api/v1/filings/{filing_id}/document")
+    def get_filing_document(
+        filing_id: int,
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, object]:
+        event = cache.get_filing_event_by_id(filing_id)
+        if not event:
+            raise HTTPException(status_code=404, detail="Filing not found")
+        accession = str(event.get("accession") or "")
+        cik = str(event.get("cik") or "")
+        doc = cache.get_filing_document(accession)
+        if not doc:
+            return {
+                "status": "missing",
+                "filing_id": int(filing_id),
+                "accession": accession,
+                "submission_url": submission_txt_url(cik=cik, accession=accession),
+            }
+        out = dict(doc)
+        out["filing_id"] = int(filing_id)
+        return out
+
+    @app.post("/api/v1/filings/{filing_id}/document/fetch")
+    def fetch_filing_document(
+        filing_id: int,
+        wait_seconds: float = Query(0.0, ge=0.0, le=30.0),
+        settings: Settings = Depends(get_settings),
+        sec: SecClient = Depends(get_sec_client),
+        cache: CacheStore = Depends(get_cache),
+    ) -> Response:
+        event = cache.get_filing_event_by_id(filing_id)
+        if not event:
+            raise HTTPException(status_code=404, detail="Filing not found")
+        _ensure_filing_doc_job(settings=settings, cache=cache, event=event)
+        accession = str(event.get("accession") or "").strip()
+        cik = str(event.get("cik") or "").strip()
+
+        doc = cache.get_filing_document(accession)
+        if doc and doc.get("status") == "ready":
+            return JSONResponse(status_code=200, content={"status": "ready", "document": doc})
+        if doc and doc.get("status") == "error":
+            return JSONResponse(
+                status_code=502,
+                content={"status": "error", "document": doc, "message": "Document caching failed."},
+            )
+
+        # If the background doc worker is disabled (previews/local), do a one-shot fetch inline.
+        if not settings.enable_filing_doc_cache:
+            claimed = cache.claim_filing_document_job(
+                accession=accession,
+                max_attempts=settings.filing_doc_max_attempts,
+            )
+            if claimed is None:
+                doc = cache.get_filing_document(accession)
+                return JSONResponse(status_code=202, content={"status": "queued", "document": doc})
+            limiter = get_rate_limiter(settings.filing_doc_rate_limit_rps)
+            limiter.acquire()
+            try:
+                fetch_and_cache_filing_document(
+                    settings=settings,
+                    sec=sec,
+                    cache=cache,
+                    accession=accession,
+                    cik=cik,
+                )
+            except httpx.HTTPError as exc:
+                cache.mark_filing_document_failed(accession, error=str(exc))
+                return JSONResponse(
+                    status_code=502,
+                    content={"status": "error", "message": "SEC fetch failed."},
+                )
+            doc = cache.get_filing_document(accession)
+            return JSONResponse(status_code=200, content={"status": "ready", "document": doc})
+
+        # Otherwise wait briefly for the background worker to finish (optional).
+        deadline = time.time() + float(wait_seconds or 0.0)
+        while wait_seconds and time.time() < deadline:
+            doc = cache.get_filing_document(accession)
+            if doc and doc.get("status") == "ready":
+                return JSONResponse(status_code=200, content={"status": "ready", "document": doc})
+            if doc and doc.get("status") == "error":
+                return JSONResponse(
+                    status_code=502,
+                    content={"status": "error", "document": doc, "message": "Document caching failed."},
+                )
+            time.sleep(0.25)
+
+        doc = cache.get_filing_document(accession)
+        return JSONResponse(status_code=202, content={"status": "queued", "document": doc})
+
+    @app.get("/api/v1/filings/{filing_id}/text")
+    def get_filing_text(
+        filing_id: int,
+        max_chars: int = Query(20000, ge=1000, le=500000),
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> Response:
+        event = cache.get_filing_event_by_id(filing_id)
+        if not event:
+            raise HTTPException(status_code=404, detail="Filing not found")
+        accession = str(event.get("accession") or "")
+        doc = cache.get_filing_document(accession)
+        if not doc:
+            return JSONResponse(status_code=404, content={"status": "missing", "message": "Document not cached."})
+        if doc.get("status") != "ready":
+            return JSONResponse(status_code=202, content={"status": doc.get("status"), "document": doc})
+        text_path = (doc.get("text_path") or "").strip()
+        if not text_path:
+            return JSONResponse(status_code=404, content={"status": "missing", "message": "No extracted text."})
+        p = Path(text_path)
+        if not p.is_file():
+            return JSONResponse(status_code=404, content={"status": "missing", "message": "Text file missing."})
+        text = p.read_text(encoding="utf-8", errors="replace")
+        truncated = len(text) > int(max_chars)
+        if truncated:
+            text = text[: int(max_chars)]
+        return JSONResponse(
+            status_code=200,
+            content={
+                "status": "ok",
+                "filing_id": int(filing_id),
+                "accession": accession,
+                "truncated": bool(truncated),
+                "text": text,
+            },
+        )
+
+    @app.get("/api/v1/filings/{filing_id}/raw")
+    def download_filing_raw(
+        filing_id: int,
+        cache: CacheStore = Depends(get_cache),
+    ) -> Response:
+        event = cache.get_filing_event_by_id(filing_id)
+        if not event:
+            raise HTTPException(status_code=404, detail="Filing not found")
+        accession = str(event.get("accession") or "")
+        doc = cache.get_filing_document(accession)
+        if not doc or doc.get("status") != "ready":
+            return JSONResponse(status_code=404, content={"status": "missing", "message": "Document not cached."})
+        raw_path = (doc.get("raw_path") or "").strip()
+        if not raw_path:
+            return JSONResponse(status_code=404, content={"status": "missing", "message": "Raw file missing."})
+        p = Path(raw_path)
+        if not p.is_file():
+            return JSONResponse(status_code=404, content={"status": "missing", "message": "Raw file missing."})
+        return StreamingResponse(
+            p.open("rb"),
+            media_type="text/plain",
+            headers={"Content-Disposition": f"attachment; filename={accession}.txt"},
+        )
+
     @app.on_event("startup")
     def start_filings_watcher() -> None:
         settings = load_settings()
@@ -956,10 +1261,45 @@ def create_app() -> FastAPI:
         thread.start()
         app.state.filings_watcher_thread = thread
 
+    @app.on_event("startup")
+    def start_filing_doc_worker() -> None:
+        settings = load_settings()
+        if not settings.enable_filing_doc_cache:
+            LOGGER.info("Filing doc cache disabled (EQI_ENABLE_FILING_DOC_CACHE=false)")
+            return
+        global_limiter = get_rate_limiter(settings.sec_rate_limit_rps)
+        doc_limiter = get_rate_limiter(settings.filing_doc_rate_limit_rps)
+        worker = FilingDocumentWorker(
+            settings=settings,
+            global_rate_limiter=global_limiter,
+            doc_rate_limiter=doc_limiter,
+        )
+        LOGGER.info(
+            "Starting filing doc cache worker (dir=%s doc_rps=%s interval=%ss)",
+            settings.filing_doc_cache_dir,
+            settings.filing_doc_rate_limit_rps,
+            settings.filing_doc_worker_interval_seconds,
+        )
+        thread = threading.Thread(
+            target=worker.run,
+            args=(docs_stop,),
+            name="eqi-filing-doc-worker",
+            daemon=True,
+        )
+        thread.start()
+        app.state.filing_doc_worker_thread = thread
+
     @app.on_event("shutdown")
     def stop_filings_watcher() -> None:
         watcher_stop.set()
         thread = getattr(app.state, "filings_watcher_thread", None)
+        if thread is not None:
+            thread.join(timeout=5)
+
+    @app.on_event("shutdown")
+    def stop_filing_doc_worker() -> None:
+        docs_stop.set()
+        thread = getattr(app.state, "filing_doc_worker_thread", None)
         if thread is not None:
             thread.join(timeout=5)
 

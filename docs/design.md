@@ -41,6 +41,7 @@ Data flow:
 1) Company snapshot (on-demand): ticker -> CIK -> submissions + companyfacts -> derived snapshot -> cached.
 2) Filing events (near-real-time): poll SEC latest filings Atom feed -> filter for dilution-relevant forms -> persist events -> optional best-effort enrichment with share facts.
 3) Backfill (when enabled): if the local event store is empty, fetch EDGAR daily index files for the last N days, filter for dilution-relevant forms, and seed the event store.
+4) Filing document cache (optional): given a filing accession (or when new events arrive), download the SEC "complete submission text file" and store it locally so downstream users/AI do not multiply SEC requests.
 
 ## Data sources (SEC EDGAR)
 
@@ -169,9 +170,26 @@ Tables:
 - `tag_used_outstanding` (string nullable)
 - `tag_used_authorized` (string nullable)
 
+3) `filing_documents`
+- Tracks the cache status + local storage paths for SEC filing documents (by accession).
+- The raw "complete submission text file" and extracted plaintext are stored under:
+  - `.eqi-data/filings/<accession_no_dashes>/submission.txt`
+  - `.eqi-data/filings/<accession_no_dashes>/primary.txt` (best-effort extraction)
+- Key fields:
+  - `accession` (PK)
+  - `cik`
+  - `status` (`pending` | `fetching` | `ready` | `error`)
+  - `submission_url` (SEC URL for `<accession>.txt`)
+  - `raw_path`, `text_path`
+  - `primary_doc_type`, `primary_doc_filename` (best-effort)
+  - `size_bytes`, `sha256`
+  - `attempts`, `next_retry_at`, `last_error`
+
 Indexes:
 - `idx_filing_events_discovered_at`
 - `idx_filing_events_ticker`
+ - `idx_filing_documents_status`
+ - `idx_filing_documents_next_retry_at`
 
 ## Public API (no auth)
 
@@ -188,6 +206,14 @@ Filing events:
   - Server-Sent Events (SSE); emits `event: filing`.
 - `POST /api/v1/filings/poll` (one-shot ingest, useful for previews/manual testing)
 
+Filing documents (text cache):
+- `GET /api/v1/filings/{id}/document` (cache status + metadata)
+- `POST /api/v1/filings/{id}/document/fetch?wait_seconds=...`
+  - In staging/production, this queues work for the background doc-cache worker.
+  - In previews/local (when the worker is disabled), this performs a one-shot fetch inline.
+- `GET /api/v1/filings/{id}/text?max_chars=...` (extracted plaintext, truncated by default)
+- `GET /api/v1/filings/{id}/raw` (download `submission.txt` as `text/plain`)
+
 Hotlist:
 - `GET /api/v1/hotlist?window=24h&limit=...&min_events=...&forms=...`
   - Returns tickers with dilution-relevant events in the window, with the latest event metadata and counts by form family.
@@ -203,6 +229,12 @@ Rate limiting:
 Caching:
 - On-demand company snapshots are cached for hours (default `EQI_CACHE_TTL_SECONDS=21600`).
 - Ticker mapping is cached for a day (default `EQI_TICKERS_CACHE_TTL_SECONDS=86400`).
+- Filing documents are cached locally when enabled:
+  - `EQI_ENABLE_FILING_DOC_CACHE=true` starts a background worker that downloads documents for newly discovered dilution-relevant events.
+  - Downloads are throttled by both the global SEC limiter and an additional doc budget:
+    - `EQI_FILING_DOC_RATE_LIMIT_RPS` (default: `1`)
+    - `EQI_FILING_DOC_WORKER_INTERVAL_SECONDS` (default: `1`)
+  - Storage location: `EQI_FILING_DOC_CACHE_DIR` (default: `.eqi-data/filings`)
 
 Note: the filings watcher is intentionally low-latency (default poll interval is 1 second) and uses the same rate limiter.
 
@@ -313,5 +345,5 @@ OpenAI config (server-side env vars; never commit keys):
 
 - SEC Atom feed is global; it is noisy and may require additional filtering or targeted hotlists for very large universes.
 - Shares derived from companyfacts can lag or vary by taxonomy/tag availability.
-- EQI currently does not parse the filing's primary document for deal terms (ATM size, shelf size, etc.).
+- EQI does not yet parse deal terms (ATM size, shelf size, warrants, convertibles, etc.). The filing document cache is the prerequisite for that deeper extraction.
 - Scoring v1 is intentionally a transparent triage heuristic; the next step is to validate/iterate with trading-team-defined evidence loops.
