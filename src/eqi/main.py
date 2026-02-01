@@ -15,6 +15,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from eqi.cache import CacheStore
+from eqi.ai_openai import OpenAIConfig, OpenAIError, create_response
 from eqi.config import Settings, load_settings
 from eqi.filings_watcher import FilingsWatcher
 from eqi.rate_limiter import TokenBucketRateLimiter
@@ -255,18 +256,27 @@ def create_app() -> FastAPI:
         if state == "error":
             cache.set_state("ai.last_error", error or "unknown error")
 
-    def _ai_start_background(settings: Settings) -> None:
-        # Simulated “cold start” for preview environments. A future iteration can
-        # replace this with RunPod startup, behind env flags.
+    def _ai_start(settings: Settings, cache: CacheStore, provider: str) -> None:
+        provider = (provider or "mock").strip().lower()
+        if provider == "openai":
+            # OpenAI is "ready" immediately if a key is configured.
+            api_key = os.getenv("OPENAI_API_KEY", "").strip()
+            if not api_key:
+                _ai_set_state(cache, "error", error="OPENAI_API_KEY is not configured")
+                return
+            _ai_set_state(cache, "ready")
+            return
+
+        # Mock provider: simulated “cold start” for preview environments.
         delay = float(os.getenv("EQI_AI_MOCK_START_DELAY_SECONDS", "2.5"))
 
         def boot() -> None:
-            cache = CacheStore(settings.cache_db_path)
+            cache2 = CacheStore(settings.cache_db_path)
             try:
                 time.sleep(max(0.0, delay))
-                _ai_set_state(cache, "ready")
+                _ai_set_state(cache2, "ready")
             finally:
-                cache.close()
+                cache2.close()
 
         thread = threading.Thread(target=boot, name="eqi-ai-bootstrap", daemon=True)
         thread.start()
@@ -285,7 +295,7 @@ def create_app() -> FastAPI:
         if state["state"] in ("starting", "ready"):
             return state
         _ai_set_state(cache, "starting")
-        _ai_start_background(settings)
+        _ai_start(settings, cache, str(state.get("provider") or "mock"))
         return _ai_get_state(cache)
 
     @app.post("/api/v1/ai/ask")
@@ -303,24 +313,24 @@ def create_app() -> FastAPI:
         if state["state"] != "ready":
             if auto_start and state["state"] == "stopped":
                 _ai_set_state(cache, "starting")
-                _ai_start_background(settings)
+                _ai_start(settings, cache, provider)
                 state = _ai_get_state(cache)
+                # If OpenAI is misconfigured, surface it immediately instead of returning 202 forever.
+                if provider == "openai" and state["state"] == "error":
+                    return JSONResponse(
+                        status_code=503,
+                        content={
+                            "status": "error",
+                            "message": state.get("last_error") or "OpenAI is not configured",
+                            "ai": state,
+                        },
+                    )
             return JSONResponse(
                 status_code=202,
                 content={
                     "status": state["state"],
                     "message": "AI model is starting; please wait and retry.",
                     "ai": state,
-                },
-            )
-
-        # Mock provider: deterministic, no LLM runtime. Useful for wiring and UX review.
-        if provider != "mock":
-            return JSONResponse(
-                status_code=501,
-                content={
-                    "status": "error",
-                    "message": f"AI provider '{provider}' is not configured in this preview.",
                 },
             )
 
@@ -347,34 +357,108 @@ def create_app() -> FastAPI:
                 f"({e.get('index_url') or 'no link'})"
             )
 
-        answer_lines = [
-            "Mock answer (no LLM runtime).",
-            "",
-            f"Question: {question}",
-            "",
-            f"Most recent dilution-relevant filings we have cached for {ticker} (last 30d):",
-        ]
-        if bullets:
-            answer_lines.extend(bullets)
-        else:
-            answer_lines.append("- None in local cache window.")
-        answer_lines.extend(
-            [
+        if provider == "mock":
+            answer_lines = [
+                "Mock answer (no LLM runtime).",
                 "",
-                "Next step: enable a real AI provider (e.g., RunPod) to answer arbitrary questions using filing text.",
+                f"Question: {question}",
+                "",
+                f"Most recent dilution-relevant filings we have cached for {ticker} (last 30d):",
             ]
-        )
-        answer = "\n".join(answer_lines)
+            if bullets:
+                answer_lines.extend(bullets)
+            else:
+                answer_lines.append("- None in local cache window.")
+            answer_lines.extend(
+                [
+                    "",
+                    "Next step: enable a real AI provider (OpenAI or RunPod) to answer arbitrary questions using filing text.",
+                ]
+            )
+            answer = "\n".join(answer_lines)
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "status": "ok",
+                    "provider": "mock",
+                    "ticker": ticker,
+                    "answer": answer,
+                    "citations": citations,
+                    "events": events[:10],
+                },
+            )
+
+        if provider == "openai":
+            api_key = os.getenv("OPENAI_API_KEY", "").strip()
+            if not api_key:
+                _ai_set_state(cache, "error", error="OPENAI_API_KEY is not configured")
+                return JSONResponse(
+                    status_code=503,
+                    content={"status": "error", "message": "OpenAI is not configured (missing OPENAI_API_KEY)."},
+                )
+            model = os.getenv("EQI_OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+            max_output_tokens = int(os.getenv("EQI_OPENAI_MAX_OUTPUT_TOKENS", "600"))
+            temperature = float(os.getenv("EQI_OPENAI_TEMPERATURE", "0.2"))
+            timeout_seconds = float(os.getenv("EQI_OPENAI_TIMEOUT_SECONDS", "30"))
+            cfg = OpenAIConfig(
+                api_key=api_key,
+                model=model,
+                max_output_tokens=max_output_tokens,
+                temperature=temperature,
+                timeout_seconds=timeout_seconds,
+            )
+
+            system_prompt = (
+                "You are EQI, an assistant for day traders who monitor SEC filings for dilution risk. "
+                "Use ONLY the provided filing metadata + links. "
+                "If the question requires details inside the filing text that are not provided, "
+                "say what is missing and point the user to the relevant SEC filing link(s). "
+                "Be concise and avoid guessing."
+            )
+            filings_block = "\n".join(bullets) if bullets else "- None in local cache window."
+            user_prompt = "\n".join(
+                [
+                    f"Ticker: {ticker}",
+                    f"Question: {question}",
+                    "",
+                    "Known dilution-relevant filings in EQI's local cache (last 30d):",
+                    filings_block,
+                ]
+            )
+
+            try:
+                answer = create_response(
+                    cfg=cfg,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                )
+            except OpenAIError as exc:
+                _ai_set_state(cache, "error", error=str(exc))
+                return JSONResponse(
+                    status_code=502,
+                    content={"status": "error", "message": "OpenAI request failed."},
+                )
+
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "status": "ok",
+                    "provider": "openai",
+                    "model": model,
+                    "ticker": ticker,
+                    "answer": answer,
+                    "citations": citations,
+                    "events": events[:10],
+                },
+            )
 
         return JSONResponse(
-            status_code=200,
+            status_code=501,
             content={
-                "status": "ok",
-                "provider": "mock",
-                "ticker": ticker,
-                "answer": answer,
-                "citations": citations,
-                "events": events[:10],
+                "status": "error",
+                "message": f"AI provider '{provider}' is not configured.",
             },
         )
 
