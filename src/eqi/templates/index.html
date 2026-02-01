@@ -478,7 +478,19 @@
         <span>EQI</span>
         <div>Equity Capital Indexer</div>
       </div>
-      <div class="meta">Clean-room SEC EDGAR data</div>
+      <div class="meta">
+        Clean-room SEC EDGAR data
+        {% if auth_enabled %}
+        <span class="mono" style="opacity: 0.5"> · </span>
+        {% if user %}
+        <a class="link" href="/account">Account</a>
+        <span class="mono" style="opacity: 0.5"> · </span>
+        <a class="link" href="/logout">Logout</a>
+        {% else %}
+        <a class="link" href="/login">Sign in</a>
+        {% endif %}
+        {% endif %}
+      </div>
     </header>
 
     <main>

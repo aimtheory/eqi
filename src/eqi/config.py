@@ -22,6 +22,18 @@ class Settings:
     backfill_on_start: bool
     backfill_days: int
     backfill_max_events: int
+    enable_shares_enrichment: bool = False
+    shares_enrichment_batch_ciks: int = 5
+    shares_enrichment_interval_seconds: float = 60.0
+    auth_enabled: bool = False
+    auth_allow_signup: bool = False
+    auth_secret: str = ""
+    auth_cookie_name: str = "eqi_session"
+    auth_session_ttl_seconds: int = 60 * 60 * 24 * 7
+    auth_default_ui_access: bool = True
+    auth_default_api_access: bool = False
+    api_auth_enabled: bool = False
+    api_key_header: str = "X-EQI-API-Key"
 
 
 def load_settings() -> Settings:
@@ -47,6 +59,41 @@ def load_settings() -> Settings:
     )
     backfill_days = int(os.getenv("EQI_BACKFILL_DAYS", "7"))
     backfill_max_events = int(os.getenv("EQI_BACKFILL_MAX_EVENTS", "2000"))
+    enable_shares_enrichment = os.getenv("EQI_ENABLE_SHARES_ENRICHMENT", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    shares_enrichment_batch_ciks = int(os.getenv("EQI_SHARES_ENRICH_BATCH_CIKS", "5"))
+    shares_enrichment_interval_seconds = float(os.getenv("EQI_SHARES_ENRICH_INTERVAL_SECONDS", "60"))
+    auth_enabled = os.getenv("EQI_AUTH_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+    auth_allow_signup = os.getenv("EQI_AUTH_ALLOW_SIGNUP", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    auth_secret = os.getenv("EQI_AUTH_SECRET", "")
+    auth_cookie_name = os.getenv("EQI_AUTH_COOKIE_NAME", "eqi_session")
+    auth_session_ttl_seconds = int(os.getenv("EQI_AUTH_SESSION_TTL_SECONDS", str(60 * 60 * 24 * 7)))
+    auth_default_ui_access = os.getenv("EQI_AUTH_DEFAULT_UI_ACCESS", "true").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    auth_default_api_access = os.getenv("EQI_AUTH_DEFAULT_API_ACCESS", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    api_auth_enabled = os.getenv("EQI_API_AUTH_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+    api_key_header = os.getenv("EQI_API_KEY_HEADER", "X-EQI-API-Key")
+
+    if (auth_enabled or api_auth_enabled) and not auth_secret:
+        raise ValueError("EQI_AUTH_SECRET is required when EQI_AUTH_ENABLED or EQI_API_AUTH_ENABLED is true")
 
     cache_dir = Path(cache_db_path).parent
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -64,4 +111,16 @@ def load_settings() -> Settings:
         backfill_on_start=backfill_on_start,
         backfill_days=backfill_days,
         backfill_max_events=backfill_max_events,
+        enable_shares_enrichment=enable_shares_enrichment,
+        shares_enrichment_batch_ciks=shares_enrichment_batch_ciks,
+        shares_enrichment_interval_seconds=shares_enrichment_interval_seconds,
+        auth_enabled=auth_enabled,
+        auth_allow_signup=auth_allow_signup,
+        auth_secret=auth_secret,
+        auth_cookie_name=auth_cookie_name,
+        auth_session_ttl_seconds=auth_session_ttl_seconds,
+        auth_default_ui_access=auth_default_ui_access,
+        auth_default_api_access=auth_default_api_access,
+        api_auth_enabled=api_auth_enabled,
+        api_key_header=api_key_header,
     )

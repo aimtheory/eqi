@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EQI - Account</title>
+    <style>
+      :root {
+        --bg0: #050816;
+        --bg1: #0a1638;
+        --card: rgba(255, 255, 255, 0.06);
+        --border: rgba(255, 255, 255, 0.12);
+        --text: rgba(255, 255, 255, 0.92);
+        --muted: rgba(255, 255, 255, 0.68);
+        --accent: #ff7a1a;
+      }
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        margin: 0;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
+        color: var(--text);
+        background: radial-gradient(1100px 650px at 12% 18%, rgba(0, 255, 210, 0.12), transparent 60%),
+          radial-gradient(900px 600px at 88% 28%, rgba(255, 122, 26, 0.14), transparent 55%),
+          linear-gradient(180deg, var(--bg0), var(--bg1));
+      }
+      .wrap {
+        min-height: 100%;
+        padding: 28px 16px;
+        display: grid;
+        place-items: start center;
+        box-sizing: border-box;
+      }
+      .card {
+        width: 100%;
+        max-width: 860px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        border-radius: 16px;
+        padding: 18px;
+        box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
+      }
+      header {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        align-items: baseline;
+      }
+      h1 {
+        margin: 0;
+        font-size: 18px;
+        letter-spacing: 0.02em;
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      .pill {
+        font-size: 12px;
+        padding: 6px 10px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(0, 0, 0, 0.15);
+      }
+      .ok {
+        border-color: rgba(0, 255, 210, 0.28);
+      }
+      .no {
+        border-color: rgba(255, 92, 92, 0.32);
+      }
+      .keys {
+        margin-top: 16px;
+        border-top: 1px solid rgba(255, 255, 255, 0.12);
+        padding-top: 16px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 10px 8px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      th {
+        color: rgba(255, 255, 255, 0.72);
+        font-weight: 700;
+      }
+      button {
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(0, 0, 0, 0.18);
+        color: var(--text);
+        padding: 8px 10px;
+        border-radius: 10px;
+        cursor: pointer;
+      }
+      button.primary {
+        border: none;
+        background: linear-gradient(90deg, rgba(255, 122, 26, 0.95), rgba(255, 122, 26, 0.75));
+        color: #081125;
+        font-weight: 800;
+      }
+      .secret {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 12px;
+        border: 1px solid rgba(255, 122, 26, 0.35);
+        background: rgba(255, 122, 26, 0.12);
+        font-size: 12px;
+        word-break: break-all;
+      }
+      .hidden {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="card">
+        <header>
+          <div>
+            <h1>Account</h1>
+            <div class="muted">Signed in as {{ user.email }}</div>
+          </div>
+          <div class="row">
+            <a class="muted" href="/">Back to app</a>
+            <a class="muted" href="/logout">Logout</a>
+          </div>
+        </header>
+
+        <div class="row" style="margin-top: 12px">
+          <span class="pill {{ 'ok' if user.ui_access else 'no' }}">UI access: {{ 'enabled' if user.ui_access else 'disabled' }}</span>
+          <span class="pill {{ 'ok' if user.api_access else 'no' }}">API access: {{ 'enabled' if user.api_access else 'disabled' }}</span>
+          <span class="pill">API key header: <code>{{ api_key_header }}</code></span>
+        </div>
+
+        <div class="keys">
+          <div class="row" style="justify-content: space-between">
+            <div>
+              <div style="font-weight: 800">API keys</div>
+              <div class="muted">Keys are shown only once at creation. Store them securely.</div>
+            </div>
+            <button class="primary" id="btnCreate">Create API key</button>
+          </div>
+
+          <div id="newKey" class="secret hidden"></div>
+
+          <table style="margin-top: 10px">
+            <thead>
+              <tr>
+                <th>Prefix</th>
+                <th>Created</th>
+                <th>Last used</th>
+                <th>Revoked</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="keysTbody">
+              {% for k in keys %}
+              <tr>
+                <td><code>{{ k.prefix }}</code></td>
+                <td class="muted">{{ k.created_at }}</td>
+                <td class="muted">{{ k.last_used_at or '—' }}</td>
+                <td class="muted">{{ k.revoked_at or '—' }}</td>
+                <td>
+                  {% if not k.revoked_at %}
+                  <button data-prefix="{{ k.prefix }}" class="btnRevoke">Revoke</button>
+                  {% else %}
+                  <span class="muted">—</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      async function postJson(url, body) {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: body ? JSON.stringify(body) : null
+        });
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(text || `HTTP ${res.status}`);
+        }
+        return await res.json();
+      }
+
+      function showNewKey(apiKey, headerName) {
+        const el = document.getElementById('newKey');
+        el.textContent = `${headerName}: ${apiKey}`;
+        el.classList.remove('hidden');
+      }
+
+      async function refresh() {
+        const me = await fetch('/api/v1/me').then(r => r.json());
+        const headerName = '{{ api_key_header }}';
+        // For now we just reload the page to refresh keys list.
+        // This is a tiny UX and not on the critical path.
+        return { me, headerName };
+      }
+
+      document.getElementById('btnCreate').addEventListener('click', async () => {
+        try {
+          const data = await postJson('/api/v1/api-keys');
+          showNewKey(data.api_key, data.api_key_header || '{{ api_key_header }}');
+          setTimeout(() => location.reload(), 250);
+        } catch (e) {
+          alert(`Create failed: ${e.message}`);
+        }
+      });
+
+      document.querySelectorAll('.btnRevoke').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const prefix = btn.getAttribute('data-prefix');
+          if (!confirm(`Revoke key ${prefix}?`)) return;
+          try {
+            await postJson(`/api/v1/api-keys/${prefix}/revoke`);
+            location.reload();
+          } catch (e) {
+            alert(`Revoke failed: ${e.message}`);
+          }
+        });
+      });
+    </script>
+  </body>
+</html>
+

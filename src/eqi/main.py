@@ -6,14 +6,14 @@ import os
 from pathlib import Path
 import threading
 import time
+from urllib.parse import quote
 import httpx
-from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
-from fastapi.responses import JSONResponse
-from fastapi.responses import StreamingResponse
+from fastapi import Body, Depends, FastAPI, Form, HTTPException, Query, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
+from eqi.auth import hmac_hex, hash_password, new_token, verify_password
 from eqi.cache import CacheStore
 from eqi.ai_openai import OpenAIConfig, OpenAIError, create_response
 from eqi.config import Settings, load_settings
@@ -85,17 +85,293 @@ def create_app() -> FastAPI:
     app = FastAPI(title="EQI", version="0.1.0")
     watcher_stop = threading.Event()
 
+    def _get_session_user(
+        request: Request,
+        *,
+        settings: Settings,
+        cache: CacheStore,
+    ) -> dict[str, object] | None:
+        if not settings.auth_enabled:
+            return None
+        token = request.cookies.get(settings.auth_cookie_name)
+        if not token:
+            return None
+        token_h = hmac_hex(settings.auth_secret, token)
+        user = cache.get_user_by_session_token_hmac(token_h)
+        return user
+
+    def _redirect_to_login(*, next_path: str) -> RedirectResponse:
+        return RedirectResponse(url=f"/login?next={quote(next_path)}", status_code=302)
+
+    def _require_api_user(
+        request: Request,
+        *,
+        settings: Settings,
+        cache: CacheStore,
+    ) -> dict[str, object] | None:
+        """Enforce API access when enabled, via session or API key."""
+        if not settings.api_auth_enabled:
+            return _get_session_user(request, settings=settings, cache=cache)
+
+        user = _get_session_user(request, settings=settings, cache=cache)
+        if user and bool(user.get("api_access")):
+            return user
+
+        key = request.headers.get(settings.api_key_header)
+        if key:
+            key_h = hmac_hex(settings.auth_secret, key)
+            user_by_key = cache.get_user_by_api_key_hmac(key_h)
+            if user_by_key and bool(user_by_key.get("api_access")):
+                return user_by_key
+
+        raise HTTPException(status_code=401, detail="API access requires a valid API key or session")
+
+    def require_api_access(
+        request: Request,
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, object] | None:
+        return _require_api_user(request, settings=settings, cache=cache)
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.get("/", response_class=HTMLResponse)
-    def index(request: Request) -> HTMLResponse:
-        return TEMPLATES.TemplateResponse("index.html", {"request": request})
+    def index(
+        request: Request,
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> Response:
+        user = _get_session_user(request, settings=settings, cache=cache)
+        if settings.auth_enabled and not user:
+            return _redirect_to_login(next_path="/")
+        if settings.auth_enabled and user and not bool(user.get("ui_access")):
+            return TEMPLATES.TemplateResponse(
+                "login.html",
+                {
+                    "request": request,
+                    "mode": "login",
+                    "error": "UI access is not enabled for this account.",
+                    "next": "/",
+                    "allow_signup": bool(settings.auth_allow_signup),
+                },
+                status_code=403,
+            )
+        return TEMPLATES.TemplateResponse(
+            "index.html",
+            {"request": request, "user": user, "auth_enabled": bool(settings.auth_enabled)},
+        )
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page(
+        request: Request,
+        next: str = Query("/", alias="next"),  # noqa: A002
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> Response:
+        if not settings.auth_enabled:
+            return RedirectResponse(url="/", status_code=302)
+        user = _get_session_user(request, settings=settings, cache=cache)
+        if settings.auth_enabled and user:
+            return RedirectResponse(url=next or "/", status_code=302)
+        return TEMPLATES.TemplateResponse(
+            "login.html",
+            {
+                "request": request,
+                "mode": "login",
+                "error": None,
+                "next": next or "/",
+                "allow_signup": bool(settings.auth_allow_signup),
+            },
+        )
+
+    @app.post("/login")
+    def login_submit(
+        request: Request,
+        email: str = Form(...),
+        password: str = Form(...),
+        next: str = Query("/", alias="next"),  # noqa: A002
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> Response:
+        if not settings.auth_enabled:
+            raise HTTPException(status_code=400, detail="Auth is disabled")
+        user = cache.get_user_by_email(email)
+        if not user or not verify_password(password, str(user.get("password_hash") or "")):
+            return TEMPLATES.TemplateResponse(
+                "login.html",
+                {
+                    "request": request,
+                    "mode": "login",
+                    "error": "Invalid email or password.",
+                    "next": next or "/",
+                    "allow_signup": bool(settings.auth_allow_signup),
+                },
+                status_code=401,
+            )
+
+        token = new_token()
+        cache.create_session(
+            user_id=int(user["id"]),
+            token_hmac=hmac_hex(settings.auth_secret, token),
+            ttl_seconds=int(settings.auth_session_ttl_seconds),
+        )
+        resp = RedirectResponse(url=next or "/", status_code=302)
+        resp.set_cookie(
+            settings.auth_cookie_name,
+            token,
+            httponly=True,
+            samesite="lax",
+            secure=request.url.scheme == "https",
+            max_age=int(settings.auth_session_ttl_seconds),
+        )
+        return resp
+
+    @app.get("/signup", response_class=HTMLResponse)
+    def signup_page(
+        request: Request,
+        next: str = Query("/", alias="next"),  # noqa: A002
+        settings: Settings = Depends(get_settings),
+    ) -> Response:
+        if not settings.auth_enabled:
+            raise HTTPException(status_code=400, detail="Auth is disabled")
+        if not settings.auth_allow_signup:
+            raise HTTPException(status_code=404, detail="Signup disabled")
+        return TEMPLATES.TemplateResponse(
+            "login.html",
+            {"request": request, "mode": "signup", "error": None, "next": next or "/", "allow_signup": True},
+        )
+
+    @app.post("/signup")
+    def signup_submit(
+        request: Request,
+        email: str = Form(...),
+        password: str = Form(...),
+        next: str = Query("/", alias="next"),  # noqa: A002
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> Response:
+        if not settings.auth_enabled:
+            raise HTTPException(status_code=400, detail="Auth is disabled")
+        if not settings.auth_allow_signup:
+            raise HTTPException(status_code=404, detail="Signup disabled")
+        if cache.get_user_by_email(email):
+            return TEMPLATES.TemplateResponse(
+                "login.html",
+                {"request": request, "mode": "signup", "error": "Email already registered.", "next": next or "/", "allow_signup": True},
+                status_code=400,
+            )
+        if len(password) < 8:
+            return TEMPLATES.TemplateResponse(
+                "login.html",
+                {"request": request, "mode": "signup", "error": "Password must be at least 8 characters.", "next": next or "/", "allow_signup": True},
+                status_code=400,
+            )
+        user_id = cache.create_user(
+            email=email,
+            password_hash=hash_password(password),
+            ui_access=bool(settings.auth_default_ui_access),
+            api_access=bool(settings.auth_default_api_access),
+        )
+        token = new_token()
+        cache.create_session(
+            user_id=user_id,
+            token_hmac=hmac_hex(settings.auth_secret, token),
+            ttl_seconds=int(settings.auth_session_ttl_seconds),
+        )
+        resp = RedirectResponse(url=next or "/", status_code=302)
+        resp.set_cookie(
+            settings.auth_cookie_name,
+            token,
+            httponly=True,
+            samesite="lax",
+            secure=request.url.scheme == "https",
+            max_age=int(settings.auth_session_ttl_seconds),
+        )
+        return resp
+
+    @app.get("/logout")
+    def logout(
+        request: Request,
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> Response:
+        if settings.auth_enabled:
+            token = request.cookies.get(settings.auth_cookie_name)
+            if token:
+                cache.delete_session_token_hmac(hmac_hex(settings.auth_secret, token))
+        resp = RedirectResponse(url="/login", status_code=302)
+        resp.delete_cookie(settings.auth_cookie_name)
+        return resp
+
+    def require_session_user(
+        request: Request,
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, object]:
+        if not settings.auth_enabled:
+            raise HTTPException(status_code=400, detail="Auth is disabled")
+        user = _get_session_user(request, settings=settings, cache=cache)
+        if not user:
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        return user
+
+    @app.get("/account", response_class=HTMLResponse)
+    def account_page(
+        request: Request,
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> Response:
+        if not settings.auth_enabled:
+            return RedirectResponse(url="/", status_code=302)
+        user = _get_session_user(request, settings=settings, cache=cache)
+        if not user:
+            return _redirect_to_login(next_path="/account")
+        keys = cache.list_api_keys(user_id=int(user["id"]))
+        return TEMPLATES.TemplateResponse(
+            "account.html",
+            {"request": request, "user": user, "keys": keys, "api_key_header": settings.api_key_header},
+        )
+
+    @app.get("/api/v1/me")
+    def get_me(user: dict[str, object] = Depends(require_session_user)) -> dict[str, object]:
+        return {
+            "email": user.get("email"),
+            "ui_access": bool(user.get("ui_access")),
+            "api_access": bool(user.get("api_access")),
+        }
+
+    @app.post("/api/v1/api-keys")
+    def create_api_key(
+        request: Request,
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+        user: dict[str, object] = Depends(require_session_user),
+    ) -> dict[str, object]:
+        raw = f"eqi_{new_token(nbytes=24)}"
+        prefix = raw[:12]
+        cache.create_api_key(
+            user_id=int(user["id"]),
+            key_hmac=hmac_hex(settings.auth_secret, raw),
+            prefix=prefix,
+        )
+        return {"api_key": raw, "prefix": prefix, "api_key_header": settings.api_key_header}
+
+    @app.post("/api/v1/api-keys/{prefix}/revoke")
+    def revoke_api_key(
+        prefix: str,
+        cache: CacheStore = Depends(get_cache),
+        user: dict[str, object] = Depends(require_session_user),
+    ) -> dict[str, object]:
+        cache.revoke_api_key(user_id=int(user["id"]), prefix=prefix)
+        return {"status": "ok"}
 
     @app.get("/api/v1/companies/{ticker}")
     def get_company(
-        ticker: str, service: CompanyService = Depends(get_company_service)
+        ticker: str,
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        service: CompanyService = Depends(get_company_service),
     ) -> dict[str, object]:
         try:
             data = service.get_company(ticker)
@@ -110,6 +386,7 @@ def create_app() -> FastAPI:
         query: str = Query(..., min_length=1),
         limit: int = Query(20, ge=1, le=100),
         offset: int = Query(0, ge=0),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
         service: CompanyService = Depends(get_company_service),
     ) -> dict[str, object]:
         try:
@@ -146,6 +423,7 @@ def create_app() -> FastAPI:
         sort: str = Query("newest", pattern="^(newest|score)$"),
         forms: list[str] | None = Query(None),
         tickers: list[str] | None = Query(None),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
         cache: CacheStore = Depends(get_cache),
     ) -> dict[str, object]:
         try:
@@ -196,6 +474,15 @@ def create_app() -> FastAPI:
         last_poll_inserted = cache.get_state("watcher.last_poll_inserted")
         last_inserted_at = cache.get_state("watcher.last_inserted_at")
         last_poll_latest_updated_at = cache.get_state("watcher.last_poll_latest_updated_at")
+        enrich_in_progress = cache.get_state("enrich.shares.in_progress")
+        enrich_started_at = cache.get_state("enrich.shares.started_at")
+        enrich_finished_at = cache.get_state("enrich.shares.finished_at")
+        enrich_last_run_at = cache.get_state("enrich.shares.last_run_at")
+        enrich_last_processed_ciks = cache.get_state("enrich.shares.last_processed_ciks")
+        enrich_last_updated_rows = cache.get_state("enrich.shares.last_updated_rows")
+        enrich_total_ciks_processed = cache.get_state("enrich.shares.total_ciks_processed")
+        enrich_total_rows_updated = cache.get_state("enrich.shares.total_rows_updated")
+        enrich_remaining_ciks = cache.get_state("enrich.shares.remaining_ciks")
 
         hint = None
         if total_events == 0:
@@ -230,6 +517,20 @@ def create_app() -> FastAPI:
                 "last_poll_inserted": last_poll_inserted,
                 "last_inserted_at": last_inserted_at,
                 "last_poll_latest_updated_at": last_poll_latest_updated_at,
+            },
+            "shares_enrichment": {
+                "enabled": bool(settings.enable_shares_enrichment),
+                "batch_ciks": int(settings.shares_enrichment_batch_ciks),
+                "interval_seconds": float(settings.shares_enrichment_interval_seconds),
+                "in_progress": bool(enrich_in_progress) if enrich_in_progress is not None else False,
+                "started_at": enrich_started_at,
+                "finished_at": enrich_finished_at,
+                "last_run_at": enrich_last_run_at,
+                "last_processed_ciks": enrich_last_processed_ciks,
+                "last_updated_rows": enrich_last_updated_rows,
+                "total_ciks_processed": enrich_total_ciks_processed,
+                "total_rows_updated": enrich_total_rows_updated,
+                "remaining_ciks": enrich_remaining_ciks,
             },
             "store": {"total_events": int(total_events)},
             "hint": hint,
@@ -468,6 +769,7 @@ def create_app() -> FastAPI:
         limit: int = Query(250, ge=1, le=1000),
         forms: list[str] | None = Query(None),
         tickers: list[str] | None = Query(None),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
         cache: CacheStore = Depends(get_cache),
     ) -> dict[str, object]:
         norm_forms = [f.strip().upper() for f in forms] if forms else None
@@ -499,6 +801,7 @@ def create_app() -> FastAPI:
         min_events: int = Query(1, ge=1, le=1000),
         sort: str = Query("newest", pattern="^(newest|score)$"),
         forms: list[str] | None = Query(None),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
         cache: CacheStore = Depends(get_cache),
     ) -> dict[str, object]:
         try:
@@ -548,6 +851,7 @@ def create_app() -> FastAPI:
         heartbeat_seconds: float = Query(15.0, ge=5.0, le=60.0),
         forms: list[str] | None = Query(None),
         tickers: list[str] | None = Query(None),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
         cache: CacheStore = Depends(get_cache),
     ) -> StreamingResponse:
         norm_forms = [f.strip().upper() for f in forms] if forms else None
@@ -581,6 +885,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/v1/filings/poll")
     def poll_filings_once(
+        _api_user: dict[str, object] | None = Depends(require_api_access),
         watcher: FilingsWatcher = Depends(get_filings_watcher),
         sec: SecClient = Depends(get_sec_client),
         cache: CacheStore = Depends(get_cache),

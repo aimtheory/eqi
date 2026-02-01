@@ -25,7 +25,7 @@ The UI is a convenience layer; the API is the primary interface for downstream t
 - Not an execution system; EQI must never be in the deterministic order routing/execution path.
 - Not a full dilution model (ATM capacity, warrants, convertibles, shelf sizes, etc.) yet.
 - Not a full market scanner at sub-second horizons; we are constrained by SEC delivery primitives.
-- Authentication/entitlements are not implemented yet (planned for launch pricing).
+- Authentication/entitlements scaffold exists but is disabled by default (planned for launch pricing).
 
 ## Architecture overview
 
@@ -131,6 +131,9 @@ Best-effort enrichment (deterministic):
   - `shares_outstanding`, `shares_authorized`, `as_of_date`, and tags used
   onto the filing event record.
 - Enrichment failures do not block event insertion.
+- When enabled (`EQI_ENABLE_SHARES_ENRICHMENT=true`), EQI also runs a bounded, rate-limited
+  background enrich pass to fill missing share facts on **existing** filing events (primarily
+  backfilled history), deduping SEC `companyfacts` calls by CIK.
 
 Why events may appear "empty":
 - In PR previews the DB starts empty and the background watcher is disabled.
