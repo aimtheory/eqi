@@ -21,4 +21,3 @@ patches:
   - path: patches/enable-filings-watcher.yaml
   - path: patches/enable-backfill.yaml
   - path: patches/persist-eqi-data.yaml
-  - path: patches/enable-ai-openai.yaml

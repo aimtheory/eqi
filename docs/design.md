@@ -299,6 +299,9 @@ Providers:
 - `EQI_AI_PROVIDER=openai`: uses OpenAI Responses API.
 - Future: `EQI_AI_PROVIDER=runpod` (on-demand startup), behind the same interface.
 
+Guardrail:
+- OpenAI is rejected unless auth/entitlements are enabled OR `EQI_AI_ALLOW_PUBLIC=true` (intended for local testing only).
+
 OpenAI config (server-side env vars; never commit keys):
 - `OPENAI_API_KEY` (required)
 - `EQI_OPENAI_MODEL` (default: `gpt-4o-mini`)
