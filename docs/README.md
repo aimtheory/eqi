@@ -24,6 +24,9 @@ All configuration is via environment variables:
 - `EQI_ENABLE_FILING_WATCHER` (default: `false`; staging enables this)
 - `EQI_EDGAR_POLL_INTERVAL_SECONDS` (default: `1`)
 - `EQI_EDGAR_ATOM_COUNT` (default: `100`)
+- `EQI_BACKFILL_ON_START` (default: `false`; staging enables this)
+- `EQI_BACKFILL_DAYS` (default: `7`)
+- `EQI_BACKFILL_MAX_EVENTS` (default: `2000`)
 
 ## Running locally
 ```bash
@@ -53,6 +56,10 @@ Notes:
 - [Complete design](design.md)
 - [SEC EDGAR API specs + 10 rps retrieval strategy](edgar-api-specs.md)
 - [Vendor notes: SEC filings alert APIs](vendors/filings-alert-providers.md)
+- Launch planning:
+  - [Competitor feature matrix (DilutionTracker + AskEdgar)](launch/competitor-feature-matrix.md)
+  - [Auth + billing plan](launch/auth-billing.md)
+  - [Cloud architecture (Kubernetes + ArgoCD)](launch/cloud-architecture.md)
 
 ## Kubernetes (staging)
 The repo includes `k8s/overlays/staging` for ArgoCD deployment. The ingress host is:
