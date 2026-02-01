@@ -25,7 +25,7 @@ The UI is a convenience layer; the API is the primary interface for downstream t
 - Not an execution system; EQI must never be in the deterministic order routing/execution path.
 - Not a full dilution model (ATM capacity, warrants, convertibles, shelf sizes, etc.) yet.
 - Not a full market scanner at sub-second horizons; we are constrained by SEC delivery primitives.
-- No authentication/entitlements (for now).
+- Authentication/entitlements are not implemented yet (planned for launch pricing).
 
 ## Architecture overview
 
@@ -34,11 +34,13 @@ Components:
 - SEC client (`src/eqi/sec_client.py`) with an in-process token bucket rate limiter
 - SQLite cache/event store (`src/eqi/cache.py`)
 - Optional background filings watcher (`src/eqi/filings_watcher.py`)
+- Optional daily-index backfill (EDGAR `master.idx`) to seed new environments
 - Minimal HTML UI (`src/eqi/templates/index.html`) that calls the public API endpoints
 
 Data flow:
 1) Company snapshot (on-demand): ticker -> CIK -> submissions + companyfacts -> derived snapshot -> cached.
 2) Filing events (near-real-time): poll SEC latest filings Atom feed -> filter for dilution-relevant forms -> persist events -> optional best-effort enrichment with share facts.
+3) Backfill (when enabled): if the local event store is empty, fetch EDGAR daily index files for the last N days, filter for dilution-relevant forms, and seed the event store.
 
 ## Data sources (SEC EDGAR)
 
@@ -92,6 +94,7 @@ Caching:
 Entry points:
 - Background (staging): watcher runs continuously when `EQI_ENABLE_FILING_WATCHER=true`.
 - On-demand (previews/manual): `POST /api/v1/filings/poll`.
+- Backfill (staging/default): runs when `EQI_BACKFILL_ON_START=true` and the event store is empty.
 
 Discovery source:
 - SEC latest filings Atom feed (`getcurrent&output=atom`).
@@ -114,6 +117,14 @@ Dilution-relevant filter (deterministic):
 Event persistence:
 - Each event is inserted once keyed by `accession`.
 - `discovered_at` is the local epoch timestamp of insertion time.
+
+## Status / explainability (for humans)
+
+`GET /api/v1/status` returns cache-only state (no SEC calls) so humans can understand:
+- whether the watcher is enabled,
+- when the last poll ran and how many filings were seen/relevant/inserted,
+- whether backfill ran (and how many it inserted),
+- how many events exist in the local store.
 
 Best-effort enrichment (deterministic):
 - If the CIK maps to a ticker, EQI fetches `companyfacts` and writes:
