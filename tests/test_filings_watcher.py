@@ -43,6 +43,9 @@ def test_filings_watcher_poll_once_inserts_relevant_events(tmp_path: Path):
         enable_filing_watcher=False,
         edgar_poll_interval_seconds=1.0,
         edgar_atom_count=10,
+        backfill_on_start=False,
+        backfill_days=1,
+        backfill_max_events=100,
     )
 
     watcher = FilingsWatcher(settings=settings, rate_limiter=TokenBucketRateLimiter(1000))
@@ -52,4 +55,3 @@ def test_filings_watcher_poll_once_inserts_relevant_events(tmp_path: Path):
     events = cache.list_filing_events(since_epoch=0, limit=10)
     assert {e["form_type"] for e in events} == {"S-3", "8-K"}
     assert all(e["shares_authorized"] is not None for e in events if e["ticker"] == "ACME")
-

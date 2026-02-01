@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date, timedelta
 import logging
 import threading
 import time
@@ -8,6 +9,7 @@ import httpx
 
 from eqi.cache import CacheStore
 from eqi.config import Settings
+from eqi.daily_index import master_idx_url, parse_master_idx
 from eqi.edgar_feed import parse_latest_filings_atom
 from eqi.rate_limiter import TokenBucketRateLimiter
 from eqi.sec_client import (
@@ -54,6 +56,93 @@ class FilingsWatcher:
         self._settings = settings
         self._rate_limiter = rate_limiter
 
+    def backfill_if_empty(self, *, sec: SecClient, cache: CacheStore) -> int:
+        """Backfill dilution-relevant filings from EDGAR Daily Index when the store is empty.
+
+        This seeds new environments so the UI/API isn't empty when EDGAR's current feed
+        happens to have 0 dilution-relevant forms.
+        """
+        if not self._settings.backfill_on_start:
+            return 0
+        if cache.count_filing_events() > 0:
+            return 0
+
+        now = int(time.time())
+        cache.set_state("backfill.in_progress", True)
+        cache.set_state("backfill.started_at", now)
+
+        days = max(1, int(self._settings.backfill_days))
+        max_events = max(1, int(self._settings.backfill_max_events))
+
+        tickers = sec.get_company_tickers()
+        ticker_by_cik = {row.get("cik"): row.get("ticker") for row in tickers if row.get("cik")}
+
+        inserted_total = 0
+        seen_total = 0
+        relevant_total = 0
+        scanned_days = 0
+        latest_filed_date = None
+
+        today = date.today()
+        for offset in range(days):
+            if inserted_total >= max_events:
+                break
+            d = today - timedelta(days=offset)
+            url = master_idx_url(d)
+            try:
+                text = sec.fetch_text(url, accept="text/plain")
+            except httpx.HTTPError:
+                continue
+            scanned_days += 1
+            entries = parse_master_idx(text)
+            seen_total += len(entries)
+            for entry in entries:
+                if inserted_total >= max_events:
+                    break
+                if not is_dilution_relevant_form(entry.form_type):
+                    continue
+                relevant_total += 1
+                ticker = ticker_by_cik.get(entry.cik)
+                inserted = cache.insert_filing_event(
+                    {
+                        "accession": entry.accession,
+                        "cik": entry.cik,
+                        "ticker": ticker,
+                        "form_type": entry.form_type,
+                        "filed_date": entry.filed_date,
+                        # Daily index doesn't expose an updated timestamp; keep it aligned to filed date.
+                        "updated_at": entry.filed_date,
+                        "index_url": entry.index_url,
+                        "company_name": entry.company_name,
+                        "title": None,
+                    }
+                )
+                if inserted is None:
+                    continue
+                inserted_total += 1
+                latest_filed_date = max(latest_filed_date or entry.filed_date, entry.filed_date)
+
+        cache.set_state("backfill.in_progress", False)
+        cache.set_state("backfill.finished_at", int(time.time()))
+        cache.set_state("backfill.days", days)
+        cache.set_state("backfill.scanned_days", scanned_days)
+        cache.set_state("backfill.seen", seen_total)
+        cache.set_state("backfill.relevant", relevant_total)
+        cache.set_state("backfill.inserted", inserted_total)
+        if latest_filed_date:
+            cache.set_state("backfill.latest_filed_date", latest_filed_date)
+
+        LOGGER.info(
+            "Backfill complete (days=%s scanned=%s seen=%s relevant=%s inserted=%s max_events=%s)",
+            days,
+            scanned_days,
+            seen_total,
+            relevant_total,
+            inserted_total,
+            max_events,
+        )
+        return inserted_total
+
     def poll_once(self, *, sec: SecClient, cache: CacheStore) -> int:
         url = SEC_LATEST_FILINGS_ATOM_URL.format(count=self._settings.edgar_atom_count)
         now = int(time.time())
@@ -73,6 +162,7 @@ class FilingsWatcher:
         inserted_count = 0
         relevant_count = 0
         latest_updated_at = None
+        facts_by_cik: dict[str, dict] = {}
         for filing in filings:
             if filing.updated_at:
                 latest_updated_at = max(latest_updated_at or filing.updated_at, filing.updated_at)
@@ -101,7 +191,10 @@ class FilingsWatcher:
             # Best-effort enrichment: fetch share facts for the issuer.
             if ticker:
                 try:
-                    facts = sec.fetch_json(SEC_FACTS_URL.format(cik=filing.cik))
+                    facts = facts_by_cik.get(filing.cik)
+                    if facts is None:
+                        facts = sec.fetch_json(SEC_FACTS_URL.format(cik=filing.cik))
+                        facts_by_cik[filing.cik] = facts
                     outstanding = select_latest_fact(facts, OUTSTANDING_TAGS)
                     authorized = select_latest_fact(facts, AUTHORIZED_TAGS)
                     as_of_date = None
@@ -153,6 +246,10 @@ class FilingsWatcher:
                     rate_limiter=self._rate_limiter,
                     fetcher=http.get,
                 )
+                try:
+                    self.backfill_if_empty(sec=sec, cache=cache)
+                except Exception:
+                    LOGGER.warning("Backfill failed", exc_info=True)
                 while not stop_event.is_set():
                     try:
                         self.poll_once(sec=sec, cache=cache)

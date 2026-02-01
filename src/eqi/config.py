@@ -19,6 +19,9 @@ class Settings:
     enable_filing_watcher: bool
     edgar_poll_interval_seconds: float
     edgar_atom_count: int
+    backfill_on_start: bool
+    backfill_days: int
+    backfill_max_events: int
 
 
 def load_settings() -> Settings:
@@ -36,6 +39,14 @@ def load_settings() -> Settings:
     )
     edgar_poll_interval_seconds = float(os.getenv("EQI_EDGAR_POLL_INTERVAL_SECONDS", "1"))
     edgar_atom_count = int(os.getenv("EQI_EDGAR_ATOM_COUNT", "100"))
+    backfill_on_start = os.getenv("EQI_BACKFILL_ON_START", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    backfill_days = int(os.getenv("EQI_BACKFILL_DAYS", "7"))
+    backfill_max_events = int(os.getenv("EQI_BACKFILL_MAX_EVENTS", "2000"))
 
     cache_dir = Path(cache_db_path).parent
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -50,4 +61,7 @@ def load_settings() -> Settings:
         enable_filing_watcher=enable_filing_watcher,
         edgar_poll_interval_seconds=edgar_poll_interval_seconds,
         edgar_atom_count=edgar_atom_count,
+        backfill_on_start=backfill_on_start,
+        backfill_days=backfill_days,
+        backfill_max_events=backfill_max_events,
     )
