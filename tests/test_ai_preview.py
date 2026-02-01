@@ -109,8 +109,10 @@ def test_ai_openai_requires_key(tmp_path: Path) -> None:
     client = TestClient(app)
 
     old_provider = os.environ.get("EQI_AI_PROVIDER")
+    old_allow = os.environ.get("EQI_AI_ALLOW_PUBLIC")
     old_key = os.environ.get("OPENAI_API_KEY")
     os.environ["EQI_AI_PROVIDER"] = "openai"
+    os.environ["EQI_AI_ALLOW_PUBLIC"] = "true"
     os.environ.pop("OPENAI_API_KEY", None)
 
     resp = client.post("/api/v1/ai/ask", json={"ticker": "AAPL", "question": "What happened?"})
@@ -120,6 +122,59 @@ def test_ai_openai_requires_key(tmp_path: Path) -> None:
         os.environ.pop("EQI_AI_PROVIDER", None)
     else:
         os.environ["EQI_AI_PROVIDER"] = old_provider
+    if old_allow is None:
+        os.environ.pop("EQI_AI_ALLOW_PUBLIC", None)
+    else:
+        os.environ["EQI_AI_ALLOW_PUBLIC"] = old_allow
+    if old_key is None:
+        os.environ.pop("OPENAI_API_KEY", None)
+    else:
+        os.environ["OPENAI_API_KEY"] = old_key
+
+    cache.close()
+
+
+def test_ai_openai_guardrail_requires_allow_or_auth(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    settings = Settings(
+        sec_user_agent="test",
+        cache_ttl_seconds=60,
+        tickers_cache_ttl_seconds=60,
+        cache_db_path=db_path,
+        sec_timeout_seconds=5.0,
+        sec_rate_limit_rps=10.0,
+        enable_filing_watcher=False,
+        edgar_poll_interval_seconds=1.0,
+        edgar_atom_count=10,
+        backfill_on_start=False,
+        backfill_days=1,
+        backfill_max_events=100,
+    )
+
+    app = create_app()
+    app.dependency_overrides[get_cache] = lambda: cache
+    app.dependency_overrides[get_settings] = lambda: settings
+    client = TestClient(app)
+
+    old_provider = os.environ.get("EQI_AI_PROVIDER")
+    old_allow = os.environ.get("EQI_AI_ALLOW_PUBLIC")
+    old_key = os.environ.get("OPENAI_API_KEY")
+    os.environ["EQI_AI_PROVIDER"] = "openai"
+    os.environ.pop("EQI_AI_ALLOW_PUBLIC", None)
+    os.environ["OPENAI_API_KEY"] = "sk-test"
+
+    resp = client.post("/api/v1/ai/ask", json={"ticker": "AAPL", "question": "What happened?"})
+    assert resp.status_code == 403
+
+    if old_provider is None:
+        os.environ.pop("EQI_AI_PROVIDER", None)
+    else:
+        os.environ["EQI_AI_PROVIDER"] = old_provider
+    if old_allow is None:
+        os.environ.pop("EQI_AI_ALLOW_PUBLIC", None)
+    else:
+        os.environ["EQI_AI_ALLOW_PUBLIC"] = old_allow
     if old_key is None:
         os.environ.pop("OPENAI_API_KEY", None)
     else:
@@ -175,8 +230,10 @@ def test_ai_openai_can_answer_with_mocked_openai(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(main_mod, "create_response", fake_create_response)
 
     old_provider = os.environ.get("EQI_AI_PROVIDER")
+    old_allow = os.environ.get("EQI_AI_ALLOW_PUBLIC")
     old_key = os.environ.get("OPENAI_API_KEY")
     os.environ["EQI_AI_PROVIDER"] = "openai"
+    os.environ["EQI_AI_ALLOW_PUBLIC"] = "true"
     os.environ["OPENAI_API_KEY"] = "sk-test"
 
     started = client.post("/api/v1/ai/start").json()
@@ -193,6 +250,10 @@ def test_ai_openai_can_answer_with_mocked_openai(monkeypatch: pytest.MonkeyPatch
         os.environ.pop("EQI_AI_PROVIDER", None)
     else:
         os.environ["EQI_AI_PROVIDER"] = old_provider
+    if old_allow is None:
+        os.environ.pop("EQI_AI_ALLOW_PUBLIC", None)
+    else:
+        os.environ["EQI_AI_ALLOW_PUBLIC"] = old_allow
     if old_key is None:
         os.environ.pop("OPENAI_API_KEY", None)
     else:

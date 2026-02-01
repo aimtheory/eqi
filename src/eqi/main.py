@@ -560,6 +560,19 @@ def create_app() -> FastAPI:
     def _ai_start(settings: Settings, cache: CacheStore, provider: str) -> None:
         provider = (provider or "mock").strip().lower()
         if provider == "openai":
+            allow_public = os.getenv("EQI_AI_ALLOW_PUBLIC", "false").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            )
+            if not allow_public and not (settings.auth_enabled or settings.api_auth_enabled):
+                _ai_set_state(
+                    cache,
+                    "error",
+                    error="OpenAI is disabled without auth. Set EQI_AI_ALLOW_PUBLIC=true for local testing.",
+                )
+                return
             # OpenAI is "ready" immediately if a key is configured.
             api_key = os.getenv("OPENAI_API_KEY", "").strip()
             if not api_key:
@@ -611,18 +624,31 @@ def create_app() -> FastAPI:
         auto_start = os.getenv("EQI_AI_AUTO_START", "true").strip().lower() in ("1", "true", "yes", "on")
 
         state = _ai_get_state(cache)
+        if state["state"] == "error":
+            msg = str(state.get("last_error") or "AI is in an error state")
+            # If the only reason is the safety guardrail, treat this as forbidden (not a transient outage).
+            status_code = 403 if "EQI_AI_ALLOW_PUBLIC" in msg or "disabled without auth" in msg.lower() else 503
+            return JSONResponse(
+                status_code=status_code,
+                content={
+                    "status": "error",
+                    "message": msg,
+                    "ai": state,
+                },
+            )
         if state["state"] != "ready":
             if auto_start and state["state"] == "stopped":
                 _ai_set_state(cache, "starting")
                 _ai_start(settings, cache, provider)
                 state = _ai_get_state(cache)
-                # If OpenAI is misconfigured, surface it immediately instead of returning 202 forever.
-                if provider == "openai" and state["state"] == "error":
+                if state["state"] == "error":
+                    msg = str(state.get("last_error") or "AI is not configured")
+                    status_code = 403 if "EQI_AI_ALLOW_PUBLIC" in msg or "disabled without auth" in msg.lower() else 503
                     return JSONResponse(
-                        status_code=503,
+                        status_code=status_code,
                         content={
                             "status": "error",
-                            "message": state.get("last_error") or "OpenAI is not configured",
+                            "message": msg,
                             "ai": state,
                         },
                     )
@@ -690,6 +716,20 @@ def create_app() -> FastAPI:
             )
 
         if provider == "openai":
+            allow_public = os.getenv("EQI_AI_ALLOW_PUBLIC", "false").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            )
+            if not allow_public and not (settings.auth_enabled or settings.api_auth_enabled):
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "status": "error",
+                        "message": "OpenAI is disabled without auth. Set EQI_AI_ALLOW_PUBLIC=true for local testing.",
+                    },
+                )
             api_key = os.getenv("OPENAI_API_KEY", "").strip()
             if not api_key:
                 _ai_set_state(cache, "error", error="OPENAI_API_KEY is not configured")
