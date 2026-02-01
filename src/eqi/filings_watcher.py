@@ -56,18 +56,29 @@ class FilingsWatcher:
 
     def poll_once(self, *, sec: SecClient, cache: CacheStore) -> int:
         url = SEC_LATEST_FILINGS_ATOM_URL.format(count=self._settings.edgar_atom_count)
+        now = int(time.time())
         xml = sec.fetch_text(url, accept="application/atom+xml")
         filings = parse_latest_filings_atom(xml)
         if not filings:
+            cache.set_state("watcher.last_poll_at", now)
+            cache.set_state("watcher.last_poll_seen", 0)
+            cache.set_state("watcher.last_poll_relevant", 0)
+            cache.set_state("watcher.last_poll_inserted", 0)
+            LOGGER.info("EDGAR poll complete (seen=0 relevant=0 inserted=0)")
             return 0
 
         tickers = sec.get_company_tickers()
         ticker_by_cik = {row.get("cik"): row.get("ticker") for row in tickers if row.get("cik")}
 
         inserted_count = 0
+        relevant_count = 0
+        latest_updated_at = None
         for filing in filings:
+            if filing.updated_at:
+                latest_updated_at = max(latest_updated_at or filing.updated_at, filing.updated_at)
             if not is_dilution_relevant_form(filing.form_type):
                 continue
+            relevant_count += 1
 
             ticker = ticker_by_cik.get(filing.cik)
             inserted = cache.insert_filing_event(
@@ -114,6 +125,21 @@ class FilingsWatcher:
                         exc_info=True,
                     )
 
+        cache.set_state("watcher.last_poll_at", now)
+        cache.set_state("watcher.last_poll_seen", int(len(filings)))
+        cache.set_state("watcher.last_poll_relevant", int(relevant_count))
+        cache.set_state("watcher.last_poll_inserted", int(inserted_count))
+        if latest_updated_at:
+            cache.set_state("watcher.last_poll_latest_updated_at", latest_updated_at)
+        if inserted_count > 0:
+            cache.set_state("watcher.last_inserted_at", now)
+
+        LOGGER.info(
+            "EDGAR poll complete (seen=%s relevant=%s inserted=%s)",
+            len(filings),
+            relevant_count,
+            inserted_count,
+        )
         return inserted_count
 
     def run(self, stop_event: threading.Event) -> None:

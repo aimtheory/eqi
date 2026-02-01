@@ -238,6 +238,59 @@
         line-height: 1.35;
       }
 
+      .api-only {
+        display: none;
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px dashed rgba(255, 255, 255, 0.12);
+      }
+
+      body[data-mode="api"] .api-only {
+        display: block;
+      }
+
+      .dashboard-only {
+        display: block;
+      }
+
+      body[data-mode="api"] .dashboard-only {
+        display: none;
+      }
+
+      .tabs {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+
+      .tab {
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid var(--border);
+        color: var(--text);
+        font-weight: 700;
+        padding: 8px 12px;
+        border-radius: 999px;
+        cursor: pointer;
+        font-size: 0.85rem;
+        line-height: 1;
+      }
+
+      .tab[aria-selected="true"] {
+        background: rgba(61, 214, 160, 0.18);
+        border-color: rgba(61, 214, 160, 0.35);
+        color: var(--accent-2);
+      }
+
+      .tab:focus {
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(61, 214, 160, 0.15);
+      }
+
+      .view[hidden] {
+        display: none !important;
+      }
+
       .control {
         display: grid;
         gap: 6px;
@@ -367,6 +420,29 @@
         background: rgba(61, 214, 160, 0.95);
       }
 
+      .banner {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+        margin-top: 10px;
+        padding: 10px 12px;
+        border-radius: 14px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.04);
+        color: var(--muted);
+        font-size: 0.85rem;
+      }
+
+      .banner strong {
+        color: var(--text);
+        font-weight: 700;
+      }
+
+      .banner .mono {
+        color: var(--text);
+      }
+
       @media (max-width: 700px) {
         form {
           grid-template-columns: 1fr;
@@ -394,6 +470,23 @@
     <main>
       <section class="search-card">
         <div class="card-head">
+          <div class="card-title">Mode</div>
+          <div class="tabs" role="tablist" aria-label="EQI mode">
+            <button class="tab" id="tab-dashboard" type="button" role="tab" aria-selected="true" aria-controls="view-dashboard">
+              Dashboard
+            </button>
+            <button class="tab" id="tab-api" type="button" role="tab" aria-selected="false" aria-controls="view-api">
+              API Console
+            </button>
+          </div>
+        </div>
+        <div class="helper" id="mode-help">
+          Dashboard = human-first view. API Console = all raw controls (cursor/catch-up) to mirror API behavior.
+        </div>
+      </section>
+
+      <section class="search-card">
+        <div class="card-head">
           <div class="card-title">Company Snapshot</div>
           <div class="card-actions">
             <a class="link" href="/docs" target="_blank" rel="noreferrer">API Docs</a>
@@ -417,11 +510,13 @@
           <div>
             <div class="card-title">Filing Alerts</div>
             <div class="meta">
-              Preview environments start empty. Use “Poll Now” to ingest once (staging runs continuous polling).
+              <span class="dashboard-only">Live updates from EQI’s local event store (fed by background EDGAR polling on staging).</span>
+              <span class="api-only">Preview environments can start empty. Use “Poll Now” to ingest once (staging runs continuous polling).</span>
             </div>
+            <div class="banner" id="watcher-banner" hidden></div>
           </div>
           <div class="card-actions">
-            <button class="btn-sm" type="button" id="poll-now">Poll Now</button>
+            <button class="btn-sm api-only" type="button" id="poll-now">Poll Now</button>
             <span class="pill mono"><span id="stream-dot" class="status-dot"></span><span id="stream-label">idle</span></span>
           </div>
         </div>
@@ -452,8 +547,9 @@
           </div>
           <div class="card-actions">
             <button class="btn-sm" type="button" id="refresh-recent">Refresh Recent</button>
-            <button class="btn-sm btn-secondary" type="button" id="start-stream">Start Stream</button>
-            <button class="btn-sm btn-secondary" type="button" id="stop-stream" disabled>Stop</button>
+            <button class="btn-sm btn-secondary" type="button" id="start-stream">Resume Live</button>
+            <button class="btn-sm btn-secondary" type="button" id="stop-stream" disabled>Pause</button>
+            <span class="meta" id="filings-status"></span>
           </div>
         </div>
 
@@ -462,15 +558,20 @@
           companyfacts does not provide a single latest common-share value for that entity/class.
         </div>
 
-        <div class="controls">
-          <div class="control">
-            <label for="filings-after-id">After ID (cursor)</label>
-            <input id="filings-after-id" type="number" min="0" value="0" />
+        <div class="api-only" id="api-cursor-controls">
+          <div class="helper">
+            API console: use the internal event <span class="mono">id</span> as a cursor. “Fetch After” returns only events with
+            <span class="mono">id</span> greater than your cursor, so you can resume without duplicates.
           </div>
-          <div class="card-actions">
-            <button class="btn-sm btn-secondary" type="button" id="fetch-after">Fetch After</button>
-            <span class="meta">last_id: <span class="mono" id="filings-last-id">0</span></span>
-            <span class="meta" id="filings-status"></span>
+          <div class="controls">
+            <div class="control">
+              <label for="filings-after-id">After ID (cursor)</label>
+              <input id="filings-after-id" type="number" min="0" value="0" />
+            </div>
+            <div class="card-actions">
+              <button class="btn-sm btn-secondary" type="button" id="fetch-after">Fetch After</button>
+              <span class="meta">last_id: <span class="mono" id="filings-last-id">0</span></span>
+            </div>
           </div>
         </div>
 
@@ -576,6 +677,7 @@
       const filingsLastId = document.getElementById('filings-last-id');
       const filingsStatus = document.getElementById('filings-status');
       const filingsBody = document.getElementById('filings-body');
+      const watcherBanner = document.getElementById('watcher-banner');
 
       const pollNowButton = document.getElementById('poll-now');
       const refreshRecentButton = document.getElementById('refresh-recent');
@@ -691,6 +793,59 @@
 
       function setHotlistStatus(text) {
         hotlistStatus.textContent = text || '';
+      }
+
+      function setWatcherBanner(html) {
+        if (!watcherBanner) return;
+        if (!html) {
+          watcherBanner.hidden = true;
+          watcherBanner.innerHTML = '';
+          return;
+        }
+        watcherBanner.hidden = false;
+        watcherBanner.innerHTML = html;
+      }
+
+      async function refreshWatcherStatus() {
+        try {
+          const response = await fetch('/api/v1/status');
+          if (!response.ok) throw new Error('Failed to fetch status');
+          const data = await response.json();
+          const watcher = data.watcher || {};
+          const store = data.store || {};
+          const enabled = Boolean(watcher.enabled);
+
+          const lastPollAt = watcher.last_poll_at ? formatEpoch(watcher.last_poll_at) : '—';
+          const lastInsertedAt = watcher.last_inserted_at ? formatEpoch(watcher.last_inserted_at) : '—';
+          const latestUpdated = watcher.last_poll_latest_updated_at ? formatIso(watcher.last_poll_latest_updated_at) : null;
+
+          const toNumOrNull = (v) => {
+            const n = Number(v);
+            return Number.isFinite(n) ? n : null;
+          };
+
+          const seen = toNumOrNull(watcher.last_poll_seen);
+          const relevant = toNumOrNull(watcher.last_poll_relevant);
+          const inserted = toNumOrNull(watcher.last_poll_inserted);
+          const total = toNumOrNull(store.total_events);
+          const hint = data.hint || null;
+
+          const bits = [
+            `<strong>Watcher</strong>: <span class="mono">${enabled ? 'ON' : 'OFF'}</span>`,
+            `last poll: <span class="mono">${lastPollAt}</span>`,
+          ];
+          if (latestUpdated) bits.push(`EDGAR updated: <span class="mono">${latestUpdated}</span>`);
+          if (seen !== null) bits.push(`seen: <span class="mono">${seen}</span>`);
+          if (relevant !== null) bits.push(`relevant: <span class="mono">${relevant}</span>`);
+          if (inserted !== null) bits.push(`inserted: <span class="mono">${inserted}</span>`);
+          if (total !== null) bits.push(`store events: <span class="mono">${total}</span>`);
+          bits.push(`last insert: <span class="mono">${lastInsertedAt}</span>`);
+          if (hint) bits.push(`<span>${hint}</span>`);
+
+          setWatcherBanner(bits.join(' · '));
+        } catch (_) {
+          setWatcherBanner(null);
+        }
       }
 
       function updateLastId(value) {
@@ -828,6 +983,7 @@
           if (!response.ok) throw new Error('Poll failed');
           const data = await response.json();
           setFilingsStatus(`inserted: ${data.inserted || 0}`);
+          await refreshWatcherStatus();
           await refreshRecentFilings();
           await refreshHotlist();
         } catch (err) {
@@ -963,8 +1119,74 @@
         fetchTicker(ticker);
       });
 
-      // Initial load: keep it light, but show current state.
-      refreshHotlist();
+      function setMode(mode) {
+        const next = mode === 'api' ? 'api' : 'dashboard';
+        document.body.setAttribute('data-mode', next);
+        tabDashboard.setAttribute('aria-selected', next === 'dashboard' ? 'true' : 'false');
+        tabApi.setAttribute('aria-selected', next === 'api' ? 'true' : 'false');
+        localStorage.setItem('eqi_mode', next);
+
+        if (next === 'dashboard') {
+          // Human-first: auto-load and keep it live.
+          enterDashboard();
+        } else {
+          // API console: stop the live tail so manual cursor operations make sense.
+          stopStream();
+        }
+      }
+
+      const tabDashboard = document.getElementById('tab-dashboard');
+      const tabApi = document.getElementById('tab-api');
+      if (tabDashboard && tabApi) {
+        tabDashboard.addEventListener('click', () => setMode('dashboard'));
+        tabApi.addEventListener('click', () => setMode('api'));
+        setMode(localStorage.getItem('eqi_mode') || 'dashboard');
+      }
+
+      let dashboardBootstrapped = false;
+      let hotlistTimer = null;
+      let statusTimer = null;
+
+      async function enterDashboard() {
+        if (hotlistTimer) {
+          clearInterval(hotlistTimer);
+          hotlistTimer = null;
+        }
+        if (statusTimer) {
+          clearInterval(statusTimer);
+          statusTimer = null;
+        }
+
+        // Fetch current state (cache-backed) first, then tail from last_id.
+        // This avoids streaming a huge backlog from after_id=0.
+        if (!dashboardBootstrapped) {
+          dashboardBootstrapped = true;
+          await refreshWatcherStatus();
+          await refreshHotlist();
+          await refreshRecentFilings();
+          startStream();
+        } else {
+          // Ensure stream stays on when returning to Dashboard.
+          if (!eventSource) {
+            await refreshRecentFilings();
+            startStream();
+          }
+          await refreshWatcherStatus();
+          await refreshHotlist();
+        }
+
+        // Keep hotlist feeling "alive" without user clicks. This reads from EQI's local store.
+        hotlistTimer = setInterval(() => {
+          if (document.body.getAttribute('data-mode') !== 'dashboard') return;
+          refreshHotlist();
+        }, 15000);
+
+        // Surface what the backend is doing (cache-only; no SEC calls).
+        statusTimer = setInterval(() => {
+          if (document.body.getAttribute('data-mode') !== 'dashboard') return;
+          refreshWatcherStatus();
+        }, 5000);
+      }
     </script>
   </body>
 </html>
