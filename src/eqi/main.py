@@ -7,10 +7,12 @@ from pathlib import Path
 import threading
 import time
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
+from fastapi.responses import JSONResponse
 from fastapi.responses import StreamingResponse
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
 
 from eqi.cache import CacheStore
 from eqi.config import Settings, load_settings
@@ -23,6 +25,10 @@ from eqi.service import CompanyService
 import logging
 
 LOGGER = logging.getLogger(__name__)
+
+class AIAskRequest(BaseModel):
+    ticker: str = Field(..., min_length=1, description="Ticker symbol (e.g., AAPL)")
+    question: str = Field(..., min_length=1, max_length=4000, description="User question about filings")
 
 def resolve_template_dir() -> str:
     env_dir = os.getenv("EQI_TEMPLATE_DIR")
@@ -227,6 +233,150 @@ def create_app() -> FastAPI:
             "store": {"total_events": int(total_events)},
             "hint": hint,
         }
+
+    def _ai_get_state(cache: CacheStore) -> dict[str, object]:
+        return {
+            "state": cache.get_state("ai.state") or "stopped",
+            "started_at": cache.get_state("ai.started_at"),
+            "ready_at": cache.get_state("ai.ready_at"),
+            "last_error": cache.get_state("ai.last_error"),
+            "provider": os.getenv("EQI_AI_PROVIDER", "mock"),
+            "auto_start": os.getenv("EQI_AI_AUTO_START", "true").strip().lower() in ("1", "true", "yes", "on"),
+        }
+
+    def _ai_set_state(cache: CacheStore, state: str, *, error: str | None = None) -> None:
+        cache.set_state("ai.state", state)
+        if state == "starting":
+            cache.set_state("ai.started_at", int(time.time()))
+            cache.set_state("ai.last_error", None)
+        if state == "ready":
+            cache.set_state("ai.ready_at", int(time.time()))
+            cache.set_state("ai.last_error", None)
+        if state == "error":
+            cache.set_state("ai.last_error", error or "unknown error")
+
+    def _ai_start_background(settings: Settings) -> None:
+        # Simulated “cold start” for preview environments. A future iteration can
+        # replace this with RunPod startup, behind env flags.
+        delay = float(os.getenv("EQI_AI_MOCK_START_DELAY_SECONDS", "2.5"))
+
+        def boot() -> None:
+            cache = CacheStore(settings.cache_db_path)
+            try:
+                time.sleep(max(0.0, delay))
+                _ai_set_state(cache, "ready")
+            finally:
+                cache.close()
+
+        thread = threading.Thread(target=boot, name="eqi-ai-bootstrap", daemon=True)
+        thread.start()
+        app.state.ai_bootstrap_thread = thread
+
+    @app.get("/api/v1/ai/status")
+    def get_ai_status(cache: CacheStore = Depends(get_cache)) -> dict[str, object]:
+        return _ai_get_state(cache)
+
+    @app.post("/api/v1/ai/start")
+    def start_ai(
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, object]:
+        state = _ai_get_state(cache)
+        if state["state"] in ("starting", "ready"):
+            return state
+        _ai_set_state(cache, "starting")
+        _ai_start_background(settings)
+        return _ai_get_state(cache)
+
+    @app.post("/api/v1/ai/ask")
+    def ask_ai(
+        payload: AIAskRequest = Body(...),
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+    ) -> JSONResponse:
+        ticker = payload.ticker.strip().upper()
+        question = payload.question.strip()
+        provider = os.getenv("EQI_AI_PROVIDER", "mock").strip().lower()
+        auto_start = os.getenv("EQI_AI_AUTO_START", "true").strip().lower() in ("1", "true", "yes", "on")
+
+        state = _ai_get_state(cache)
+        if state["state"] != "ready":
+            if auto_start and state["state"] == "stopped":
+                _ai_set_state(cache, "starting")
+                _ai_start_background(settings)
+                state = _ai_get_state(cache)
+            return JSONResponse(
+                status_code=202,
+                content={
+                    "status": state["state"],
+                    "message": "AI model is starting; please wait and retry.",
+                    "ai": state,
+                },
+            )
+
+        # Mock provider: deterministic, no LLM runtime. Useful for wiring and UX review.
+        if provider != "mock":
+            return JSONResponse(
+                status_code=501,
+                content={
+                    "status": "error",
+                    "message": f"AI provider '{provider}' is not configured in this preview.",
+                },
+            )
+
+        since_epoch = int(time.time()) - (30 * 24 * 60 * 60)
+        events = cache.list_filing_events(
+            since_epoch=since_epoch,
+            limit=20,
+            forms=None,
+            tickers=[ticker],
+        )
+        citations = []
+        seen = set()
+        for e in events:
+            url = e.get("index_url")
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            citations.append(url)
+
+        bullets = []
+        for e in events[:10]:
+            bullets.append(
+                f"- {e.get('form_type') or 'N/A'} filed {e.get('filed_date') or 'N/A'} "
+                f"({e.get('index_url') or 'no link'})"
+            )
+
+        answer_lines = [
+            "Mock answer (no LLM runtime).",
+            "",
+            f"Question: {question}",
+            "",
+            f"Most recent dilution-relevant filings we have cached for {ticker} (last 30d):",
+        ]
+        if bullets:
+            answer_lines.extend(bullets)
+        else:
+            answer_lines.append("- None in local cache window.")
+        answer_lines.extend(
+            [
+                "",
+                "Next step: enable a real AI provider (e.g., RunPod) to answer arbitrary questions using filing text.",
+            ]
+        )
+        answer = "\n".join(answer_lines)
+
+        return JSONResponse(
+            status_code=200,
+            content={
+                "status": "ok",
+                "provider": "mock",
+                "ticker": ticker,
+                "answer": answer,
+                "citations": citations,
+                "events": events[:10],
+            },
+        )
 
     @app.get("/api/v1/filings/after")
     def get_filings_after_id(
