@@ -2,10 +2,13 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: eqi-data
+  annotations:
+    # local-path uses WaitForFirstConsumer; keep PVC and Deployment in the same wave
+    # to avoid ArgoCD waiting on PVC binding before creating the consuming pod.
+    argocd.argoproj.io/sync-wave: "5"
 spec:
   accessModes:
     - ReadWriteOnce
   resources:
     requests:
       storage: 1Gi
-
