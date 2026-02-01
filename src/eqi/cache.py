@@ -72,10 +72,52 @@ class CacheStore:
             )
             """
         )
+        # Auth/account tables live alongside the cache and event store for now.
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                ui_access INTEGER NOT NULL DEFAULT 0,
+                api_access INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                token_hmac TEXT UNIQUE NOT NULL,
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                last_seen_at INTEGER,
+                FOREIGN KEY(user_id) REFERENCES users(id)
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS api_keys (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                key_hmac TEXT UNIQUE NOT NULL,
+                prefix TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                revoked_at INTEGER,
+                last_used_at INTEGER,
+                FOREIGN KEY(user_id) REFERENCES users(id)
+            )
+            """
+        )
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_filing_events_discovered_at ON filing_events(discovered_at DESC)"
         )
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_events_ticker ON filing_events(ticker)")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id)")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id)")
         self._conn.commit()
 
     def get_state(self, key: str) -> Any | None:
@@ -101,6 +143,145 @@ class CacheStore:
             (key, payload_json, now),
         )
         self._conn.commit()
+
+    def create_user(
+        self,
+        *,
+        email: str,
+        password_hash: str,
+        ui_access: bool,
+        api_access: bool,
+    ) -> int:
+        now = int(time.time())
+        email_norm = (email or "").strip().lower()
+        if not email_norm:
+            raise ValueError("email required")
+        if not password_hash:
+            raise ValueError("password_hash required")
+        cur = self._conn.execute(
+            """
+            INSERT INTO users (email, password_hash, ui_access, api_access, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (email_norm, password_hash, int(bool(ui_access)), int(bool(api_access)), now),
+        )
+        self._conn.commit()
+        return int(cur.lastrowid)
+
+    def get_user_by_email(self, email: str) -> dict[str, Any] | None:
+        email_norm = (email or "").strip().lower()
+        if not email_norm:
+            return None
+        row = self._conn.execute(
+            "SELECT * FROM users WHERE email = ?",
+            (email_norm,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def get_user_by_id(self, user_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM users WHERE id = ?",
+            (int(user_id),),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def create_session(self, *, user_id: int, token_hmac: str, ttl_seconds: int) -> None:
+        now = int(time.time())
+        expires_at = now + max(1, int(ttl_seconds))
+        self._conn.execute(
+            """
+            INSERT INTO user_sessions (user_id, token_hmac, created_at, expires_at, last_seen_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (int(user_id), token_hmac, now, expires_at, now),
+        )
+        self._conn.commit()
+
+    def get_user_by_session_token_hmac(self, token_hmac: str) -> dict[str, Any] | None:
+        now = int(time.time())
+        row = self._conn.execute(
+            """
+            SELECT s.expires_at, s.id AS session_id, u.*
+            FROM user_sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.token_hmac = ?
+            """,
+            (token_hmac,),
+        ).fetchone()
+        if not row:
+            return None
+        if int(row["expires_at"]) < now:
+            # Expired session; remove it.
+            self._conn.execute("DELETE FROM user_sessions WHERE id = ?", (int(row["session_id"]),))
+            self._conn.commit()
+            return None
+        self._conn.execute(
+            "UPDATE user_sessions SET last_seen_at = ? WHERE id = ?",
+            (now, int(row["session_id"])),
+        )
+        self._conn.commit()
+        d = dict(row)
+        d.pop("expires_at", None)
+        d.pop("session_id", None)
+        return d
+
+    def delete_session_token_hmac(self, token_hmac: str) -> None:
+        self._conn.execute("DELETE FROM user_sessions WHERE token_hmac = ?", (token_hmac,))
+        self._conn.commit()
+
+    def create_api_key(self, *, user_id: int, key_hmac: str, prefix: str) -> None:
+        now = int(time.time())
+        self._conn.execute(
+            """
+            INSERT INTO api_keys (user_id, key_hmac, prefix, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (int(user_id), key_hmac, prefix, now),
+        )
+        self._conn.commit()
+
+    def list_api_keys(self, *, user_id: int) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            """
+            SELECT prefix, created_at, revoked_at, last_used_at
+            FROM api_keys
+            WHERE user_id = ?
+            ORDER BY created_at DESC, id DESC
+            """,
+            (int(user_id),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def revoke_api_key(self, *, user_id: int, prefix: str) -> None:
+        now = int(time.time())
+        self._conn.execute(
+            """
+            UPDATE api_keys
+            SET revoked_at = ?
+            WHERE user_id = ? AND prefix = ? AND revoked_at IS NULL
+            """,
+            (now, int(user_id), prefix),
+        )
+        self._conn.commit()
+
+    def get_user_by_api_key_hmac(self, key_hmac: str) -> dict[str, Any] | None:
+        now = int(time.time())
+        row = self._conn.execute(
+            """
+            SELECT k.id AS key_id, u.*
+            FROM api_keys k
+            JOIN users u ON u.id = k.user_id
+            WHERE k.key_hmac = ? AND k.revoked_at IS NULL
+            """,
+            (key_hmac,),
+        ).fetchone()
+        if not row:
+            return None
+        self._conn.execute("UPDATE api_keys SET last_used_at = ? WHERE id = ?", (now, int(row["key_id"])))
+        self._conn.commit()
+        d = dict(row)
+        d.pop("key_id", None)
+        return d
 
     def count_filing_events(self) -> int:
         row = self._conn.execute("SELECT COUNT(*) AS cnt FROM filing_events").fetchone()

@@ -30,6 +30,15 @@ All configuration is via environment variables:
 - `EQI_ENABLE_SHARES_ENRICHMENT` (default: `false`; staging enables this)
 - `EQI_SHARES_ENRICH_BATCH_CIKS` (default: `5`)
 - `EQI_SHARES_ENRICH_INTERVAL_SECONDS` (default: `60`)
+- `EQI_AUTH_ENABLED` (default: `false`)
+- `EQI_AUTH_ALLOW_SIGNUP` (default: `false`)
+- `EQI_AUTH_SECRET` (**required** when auth or API auth is enabled; keep secret)
+- `EQI_AUTH_COOKIE_NAME` (default: `eqi_session`)
+- `EQI_AUTH_SESSION_TTL_SECONDS` (default: `604800`)
+- `EQI_AUTH_DEFAULT_UI_ACCESS` (default: `true`)
+- `EQI_AUTH_DEFAULT_API_ACCESS` (default: `false`)
+- `EQI_API_AUTH_ENABLED` (default: `false`)
+- `EQI_API_KEY_HEADER` (default: `X-EQI-API-Key`)
 
 ## Running locally
 ```bash

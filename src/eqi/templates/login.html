@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EQI - {{ 'Sign Up' if mode == 'signup' else 'Sign In' }}</title>
+    <style>
+      :root {
+        --bg0: #050816;
+        --bg1: #0a1638;
+        --card: rgba(255, 255, 255, 0.06);
+        --border: rgba(255, 255, 255, 0.12);
+        --text: rgba(255, 255, 255, 0.92);
+        --muted: rgba(255, 255, 255, 0.68);
+        --accent: #ff7a1a;
+      }
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        margin: 0;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji",
+          "Segoe UI Emoji";
+        color: var(--text);
+        background: radial-gradient(1200px 700px at 15% 15%, rgba(0, 255, 210, 0.12), transparent 60%),
+          radial-gradient(900px 600px at 85% 30%, rgba(255, 122, 26, 0.14), transparent 55%),
+          linear-gradient(180deg, var(--bg0), var(--bg1));
+      }
+      .wrap {
+        min-height: 100%;
+        display: grid;
+        place-items: center;
+        padding: 32px 16px;
+      }
+      .card {
+        width: 100%;
+        max-width: 440px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        border-radius: 16px;
+        padding: 20px;
+        box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 12px;
+      }
+      .brand h1 {
+        font-size: 16px;
+        margin: 0;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .brand a {
+        color: var(--muted);
+        text-decoration: none;
+        font-size: 12px;
+      }
+      h2 {
+        margin: 0 0 10px 0;
+        font-size: 20px;
+      }
+      p {
+        margin: 0 0 14px 0;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.4;
+      }
+      label {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        margin: 12px 0 6px 0;
+      }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(0, 0, 0, 0.15);
+        color: var(--text);
+        padding: 10px 12px;
+        outline: none;
+      }
+      input:focus {
+        border-color: rgba(255, 122, 26, 0.6);
+        box-shadow: 0 0 0 4px rgba(255, 122, 26, 0.12);
+      }
+      .error {
+        border: 1px solid rgba(255, 92, 92, 0.4);
+        background: rgba(255, 92, 92, 0.12);
+        padding: 10px 12px;
+        border-radius: 12px;
+        color: rgba(255, 255, 255, 0.92);
+        font-size: 13px;
+        margin: 10px 0 0 0;
+      }
+      button {
+        margin-top: 14px;
+        width: 100%;
+        border: none;
+        border-radius: 12px;
+        padding: 11px 12px;
+        font-weight: 700;
+        background: linear-gradient(90deg, rgba(255, 122, 26, 0.95), rgba(255, 122, 26, 0.75));
+        color: #081125;
+        cursor: pointer;
+      }
+      .switch {
+        margin-top: 12px;
+        font-size: 12px;
+        color: var(--muted);
+        text-align: center;
+      }
+      .switch a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .fine {
+        margin-top: 12px;
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.55);
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="card">
+        <div class="brand">
+          <h1>EQI</h1>
+          <a href="/">Back</a>
+        </div>
+        {% if mode == 'signup' %}
+        <h2>Create your account</h2>
+        <p>Sign up to access the EQI dashboard. API access can be enabled later via your plan.</p>
+        {% else %}
+        <h2>Sign in</h2>
+        <p>Sign in to access the EQI dashboard.</p>
+        {% endif %}
+        {% if error %}
+        <div class="error">{{ error }}</div>
+        {% endif %}
+
+        <form method="post" action="{{ '/signup' if mode == 'signup' else '/login' }}?next={{ next }}">
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="email" required />
+
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required />
+
+          <button type="submit">{{ 'Create account' if mode == 'signup' else 'Sign in' }}</button>
+        </form>
+
+        <div class="switch">
+          {% if mode == 'signup' %}
+          Already have an account? <a href="/login?next={{ next }}">Sign in</a>
+          {% else %}
+          {% if allow_signup %}
+          New here? <a href="/signup?next={{ next }}">Create an account</a>
+          {% else %}
+          Need an account? Contact support.
+          {% endif %}
+          {% endif %}
+        </div>
+        <div class="fine">EQI is a clean-room service built on public SEC EDGAR data.</div>
+      </div>
+    </div>
+  </body>
+</html>
