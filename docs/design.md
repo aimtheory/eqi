@@ -235,6 +235,7 @@ Caching:
     - `EQI_FILING_DOC_RATE_LIMIT_RPS` (default: `1`)
     - `EQI_FILING_DOC_WORKER_INTERVAL_SECONDS` (default: `1`)
   - Storage location: `EQI_FILING_DOC_CACHE_DIR` (default: `.eqi-data/filings`)
+  - Optional small “seed” backfill (off by default): `EQI_FILING_DOC_INITIAL_BACKFILL_EVENTS` (default: `0`)
 
 Note: the filings watcher is intentionally low-latency (default poll interval is 1 second) and uses the same rate limiter.
 

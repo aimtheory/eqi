@@ -571,6 +571,7 @@ def create_app() -> FastAPI:
                 "doc_rate_limit_rps": float(settings.filing_doc_rate_limit_rps),
                 "worker_interval_seconds": float(settings.filing_doc_worker_interval_seconds),
                 "max_attempts": int(settings.filing_doc_max_attempts),
+                "initial_backfill_events": int(settings.filing_doc_initial_backfill_events),
                 "total": int(total_docs),
                 "by_status": docs_by_status,
             },

@@ -225,6 +225,44 @@ class FilingDocumentWorker:
         if cache.get_state("docs.prefetch.last_event_id") is None:
             cache.set_state("docs.prefetch.last_event_id", cache.max_filing_event_id())
 
+    def _seed_initial_backfill(self, cache: CacheStore) -> int:
+        """Optionally enqueue a small recent window on first boot.
+
+        This is intentionally bounded so we don't accidentally download thousands of filings
+        and burn the SEC fair-access budget.
+        """
+        limit = int(getattr(self._settings, "filing_doc_initial_backfill_events", 0) or 0)
+        if limit <= 0:
+            return 0
+        if cache.get_state("docs.initial_backfill.done_at") is not None:
+            return 0
+
+        enqueued = 0
+        rows = cache.list_filing_events(since_epoch=0, limit=limit)
+        for row in rows:
+            form_type = str(row.get("form_type") or "")
+            if not is_dilution_relevant_form(form_type):
+                continue
+            # Only enqueue missing docs; do not override existing states.
+            if row.get("doc_status") is not None:
+                continue
+            accession = str(row.get("accession") or "").strip()
+            cik = str(row.get("cik") or "").strip()
+            if not accession or not cik:
+                continue
+            paths = filing_doc_paths(self._settings, accession=accession)
+            cache.upsert_filing_document_job(
+                accession=accession,
+                cik=cik,
+                submission_url=submission_txt_url(cik=cik, accession=accession),
+                storage_dir=str(paths.storage_dir),
+            )
+            enqueued += 1
+
+        cache.set_state("docs.initial_backfill.done_at", int(time.time()))
+        cache.set_state("docs.initial_backfill.enqueued", int(enqueued))
+        return enqueued
+
     def _enqueue_new_events(self, cache: CacheStore) -> int:
         last_id = cache.get_state("docs.prefetch.last_event_id") or 0
         try:
@@ -322,6 +360,10 @@ class FilingDocumentWorker:
         cache = CacheStore(self._settings.cache_db_path)
         try:
             self._init_prefetch_cursor(cache)
+            try:
+                self._seed_initial_backfill(cache)
+            except Exception:  # noqa: BLE001
+                LOGGER.warning("Doc initial backfill enqueue failed", exc_info=True)
             with httpx.Client() as http:
                 sec = SecClient(
                     settings=self._settings,
