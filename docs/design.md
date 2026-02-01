@@ -18,7 +18,7 @@ The UI is a convenience layer; the API is the primary interface for downstream t
   - shares authorized
 - Provide a public API that is usable by automated agents (polling + streaming).
 - Respect SEC fair-access constraints: 10 requests/sec per IP and required `User-Agent` contact info.
-- Deterministic behavior (no LLMs at runtime).
+- Deterministic by default; any AI/LLM features are optional and off the critical path.
 
 ## Non-goals
 
@@ -228,7 +228,7 @@ Container images:
 
 ## Deterministic urgency/scoring design (spec-level)
 
-EQI does not use LLMs at runtime.
+EQI does not use LLMs at runtime for core ingestion/scoring.
 
 However, we still want a deterministic "urgency score" based on established trading knowledge and objective signals.
 This will be implemented as a versioned scoring spec in the repo and measured via evidence loops.
@@ -278,6 +278,33 @@ API sorting:
 
 Evidence sources (RAG domain `trading_books`):
 - *Finding Alphas* (PDF, sha256 `acc4db4b...f9bc4`), pages 141-163 (institutional research accessibility + SEC Regulation FD; and capacity-limited ideas).
+
+## Ask-Edgar style Q&A (optional)
+
+EQI includes an optional Q&A capability intended for *human* usage ("Ask about this ticker's recent filings").
+
+Constraints:
+- Must remain **off the deterministic trading execution path**.
+- When enabled, it may use an LLM provider, but it must be easy to disable with env flags and must never block ingestion.
+- Because the app currently has **no auth**, enabling a paid LLM provider on an environment that others can reach can incur unwanted cost.
+  Keep it disabled in production until auth/entitlements are in place.
+
+API:
+- `GET /api/v1/ai/status`
+- `POST /api/v1/ai/start`
+- `POST /api/v1/ai/ask` body: `{ "ticker": "...", "question": "..." }`
+
+Providers:
+- `EQI_AI_PROVIDER=mock` (default): deterministic placeholder answers for wiring/UX.
+- `EQI_AI_PROVIDER=openai`: uses OpenAI Responses API.
+- Future: `EQI_AI_PROVIDER=runpod` (on-demand startup), behind the same interface.
+
+OpenAI config (server-side env vars; never commit keys):
+- `OPENAI_API_KEY` (required)
+- `EQI_OPENAI_MODEL` (default: `gpt-4o-mini`)
+- `EQI_OPENAI_MAX_OUTPUT_TOKENS` (default: `600`)
+- `EQI_OPENAI_TEMPERATURE` (default: `0.2`)
+- `EQI_OPENAI_TIMEOUT_SECONDS` (default: `30`)
 
 ## Known limitations / follow-ups
 

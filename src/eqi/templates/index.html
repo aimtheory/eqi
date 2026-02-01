@@ -116,13 +116,19 @@
         grid-template-columns: 1fr auto;
       }
 
-      input {
+      input,
+      textarea {
         background: #0f1728;
         border: 1px solid var(--border);
         border-radius: 12px;
         padding: 14px 16px;
         font-size: 1rem;
         color: var(--text);
+      }
+
+      textarea {
+        resize: vertical;
+        min-height: 120px;
       }
 
       button {
@@ -255,6 +261,14 @@
 
       body[data-mode="api"] .dashboard-only {
         display: none;
+      }
+
+      .ask-only {
+        display: none;
+      }
+
+      body[data-mode="ask"] .ask-only {
+        display: block;
       }
 
       .tabs {
@@ -490,10 +504,13 @@
             <button class="tab" id="tab-api" type="button" role="tab" aria-selected="false" aria-controls="view-api">
               API Console
             </button>
+            <button class="tab" id="tab-ask" type="button" role="tab" aria-selected="false" aria-controls="view-ask">
+              Ask (Preview)
+            </button>
           </div>
         </div>
         <div class="helper" id="mode-help">
-          Dashboard = human-first view. API Console = all raw controls (cursor/catch-up) to mirror API behavior.
+          Dashboard = human-first view. API Console = raw controls (cursor/catch-up) to mirror API behavior. Ask = AI preview (optional, not in staging yet).
         </div>
       </section>
 
@@ -515,6 +532,41 @@
           <button type="button" data-ticker="TSLA">TSLA</button>
         </div>
         <div id="result" class="result" hidden></div>
+      </section>
+
+      <section class="search-card ask-only">
+        <div class="card-head">
+          <div>
+            <div class="card-title">Ask (AI Preview)</div>
+            <div class="meta">
+              Ask a question about recent dilution-relevant filings. This preview uses a mocked answer; a real model can be started on demand later.
+            </div>
+          </div>
+          <div class="card-actions">
+            <button class="btn-sm btn-secondary" type="button" id="ai-start">Start AI</button>
+            <span class="meta" id="ai-status"></span>
+          </div>
+        </div>
+
+        <div class="controls">
+          <div class="control">
+            <label for="ai-ticker">Ticker</label>
+            <input id="ai-ticker" placeholder="AAPL" />
+          </div>
+        </div>
+
+        <div class="controls">
+          <div class="control" style="flex: 1 1 100%;">
+            <label for="ai-question">Question</label>
+            <textarea id="ai-question" placeholder="What does the latest filing mean for dilution?"></textarea>
+          </div>
+        </div>
+
+        <div class="card-actions">
+          <button class="btn-sm" type="button" id="ai-ask">Ask</button>
+        </div>
+
+        <div id="ai-answer" class="result" hidden></div>
       </section>
 
       <section class="search-card">
@@ -679,6 +731,12 @@
       const form = document.getElementById('search-form');
       const input = document.getElementById('ticker-input');
       const result = document.getElementById('result');
+      const aiTicker = document.getElementById('ai-ticker');
+      const aiQuestion = document.getElementById('ai-question');
+      const aiStartButton = document.getElementById('ai-start');
+      const aiAskButton = document.getElementById('ai-ask');
+      const aiStatus = document.getElementById('ai-status');
+      const aiAnswer = document.getElementById('ai-answer');
 
       const filingsWindow = document.getElementById('filings-window');
       const filingsLimit = document.getElementById('filings-limit');
@@ -805,6 +863,22 @@
 
       function setHotlistStatus(text) {
         hotlistStatus.textContent = text || '';
+      }
+
+      function setAiStatus(text) {
+        if (!aiStatus) return;
+        aiStatus.textContent = text || '';
+      }
+
+      function setAiAnswerText(text) {
+        if (!aiAnswer) return;
+        if (!text) {
+          aiAnswer.hidden = true;
+          aiAnswer.innerHTML = '';
+          return;
+        }
+        aiAnswer.hidden = false;
+        aiAnswer.innerHTML = `<pre class=\"meta\" style=\"white-space: pre-wrap; margin: 0;\">${text}</pre>`;
       }
 
       function setWatcherBanner(html) {
@@ -1018,6 +1092,89 @@
         }
       }
 
+      async function refreshAiStatus() {
+        if (!aiStatus) return null;
+        try {
+          const response = await fetch('/api/v1/ai/status');
+          if (!response.ok) throw new Error('status failed');
+          const data = await response.json();
+          const state = data.state || 'stopped';
+          setAiStatus(`state: ${state}`);
+          return data;
+        } catch (_) {
+          setAiStatus('state: unavailable');
+          return null;
+        }
+      }
+
+      async function startAi() {
+        if (!aiStartButton) return;
+        aiStartButton.disabled = true;
+        setAiStatus('starting…');
+        try {
+          const response = await fetch('/api/v1/ai/start', { method: 'POST' });
+          if (!response.ok) throw new Error('start failed');
+          const data = await response.json();
+          setAiStatus(`state: ${data.state || 'starting'}`);
+        } catch (err) {
+          setAiStatus(err.message || 'start failed');
+        } finally {
+          aiStartButton.disabled = false;
+        }
+      }
+
+      async function askAi() {
+        if (!aiAskButton || !aiTicker || !aiQuestion) return;
+        const ticker = (aiTicker.value || '').trim().toUpperCase();
+        const question = (aiQuestion.value || '').trim();
+        if (!ticker || !question) {
+          setAiStatus('enter ticker + question');
+          return;
+        }
+
+        aiAskButton.disabled = true;
+        setAiStatus('asking…');
+        setAiAnswerText('');
+
+        try {
+          const response = await fetch('/api/v1/ai/ask', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ticker, question }),
+          });
+
+          if (response.status === 202) {
+            setAiStatus('starting model… please wait');
+            // Poll status until ready, then retry once.
+            let ready = false;
+            for (let i = 0; i < 30; i += 1) {
+              const status = await refreshAiStatus();
+              if (status && status.state === 'ready') {
+                ready = true;
+                break;
+              }
+              await new Promise((r) => setTimeout(r, 1000));
+            }
+            if (!ready) {
+              setAiStatus('still starting… try again in a moment');
+              return;
+            }
+            // Retry once when ready.
+            aiAskButton.disabled = false;
+            return askAi();
+          }
+
+          if (!response.ok) throw new Error('ask failed');
+          const data = await response.json();
+          setAiStatus('ok');
+          setAiAnswerText(data.answer || '(no answer)');
+        } catch (err) {
+          setAiStatus(err.message || 'ask failed');
+        } finally {
+          aiAskButton.disabled = false;
+        }
+      }
+
       function stopStream() {
         if (eventSource) {
           eventSource.close();
@@ -1107,13 +1264,16 @@
 
       form.addEventListener('submit', (event) => {
         event.preventDefault();
-        fetchTicker(input.value.trim().toUpperCase());
+        const ticker = input.value.trim().toUpperCase();
+        fetchTicker(ticker);
+        if (aiTicker) aiTicker.value = ticker;
       });
 
       document.querySelectorAll('[data-ticker]').forEach((button) => {
         button.addEventListener('click', () => {
           const ticker = button.getAttribute('data-ticker');
           input.value = ticker;
+          if (aiTicker) aiTicker.value = ticker;
           fetchTicker(ticker);
         });
       });
@@ -1124,6 +1284,8 @@
       startStreamButton.addEventListener('click', startStream);
       stopStreamButton.addEventListener('click', stopStream);
       document.getElementById('refresh-hotlist').addEventListener('click', refreshHotlist);
+      if (aiStartButton) aiStartButton.addEventListener('click', startAi);
+      if (aiAskButton) aiAskButton.addEventListener('click', askAi);
 
       // Streaming uses the params at start time; if filters change, stop so the user can restart with the new scope.
       [filingsTickers, filingsForms].forEach((el) => {
@@ -1141,14 +1303,16 @@
         const ticker = lookup.getAttribute('data-lookup');
         if (!ticker) return;
         input.value = ticker;
+        if (aiTicker) aiTicker.value = ticker;
         fetchTicker(ticker);
       });
 
       function setMode(mode) {
-        const next = mode === 'api' ? 'api' : 'dashboard';
+        const next = mode === 'api' ? 'api' : mode === 'ask' ? 'ask' : 'dashboard';
         document.body.setAttribute('data-mode', next);
         tabDashboard.setAttribute('aria-selected', next === 'dashboard' ? 'true' : 'false');
         tabApi.setAttribute('aria-selected', next === 'api' ? 'true' : 'false');
+        tabAsk.setAttribute('aria-selected', next === 'ask' ? 'true' : 'false');
         localStorage.setItem('eqi_mode', next);
 
         if (next === 'dashboard') {
@@ -1157,14 +1321,17 @@
         } else {
           // API console: stop the live tail so manual cursor operations make sense.
           stopStream();
+          if (next === 'ask') refreshAiStatus();
         }
       }
 
       const tabDashboard = document.getElementById('tab-dashboard');
       const tabApi = document.getElementById('tab-api');
-      if (tabDashboard && tabApi) {
+      const tabAsk = document.getElementById('tab-ask');
+      if (tabDashboard && tabApi && tabAsk) {
         tabDashboard.addEventListener('click', () => setMode('dashboard'));
         tabApi.addEventListener('click', () => setMode('api'));
+        tabAsk.addEventListener('click', () => setMode('ask'));
         setMode(localStorage.getItem('eqi_mode') || 'dashboard');
       }
 

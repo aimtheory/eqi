@@ -42,6 +42,23 @@ spec:
               value: "1"
             - name: EQI_EDGAR_ATOM_COUNT
               value: "100"
+            # Optional human-facing Q&A (Ask-Edgar style). Keep provider as "mock" by default.
+            - name: EQI_AI_PROVIDER
+              value: "mock"
+            - name: EQI_AI_AUTO_START
+              value: "true"
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: eqi-openai
+                  key: OPENAI_API_KEY
+                  optional: true
+            - name: EQI_OPENAI_MODEL
+              value: "gpt-4o-mini"
+            - name: EQI_OPENAI_MAX_OUTPUT_TOKENS
+              value: "600"
+            - name: EQI_OPENAI_TEMPERATURE
+              value: "0.2"
           resources:
             requests:
               cpu: "100m"
