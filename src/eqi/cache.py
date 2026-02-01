@@ -315,6 +315,22 @@ class CacheStore:
             return 0
         return int(row["cnt"] or 0)
 
+    def count_filing_documents(self) -> int:
+        row = self._conn.execute("SELECT COUNT(*) AS cnt FROM filing_documents").fetchone()
+        if not row:
+            return 0
+        return int(row["cnt"] or 0)
+
+    def count_filing_documents_by_status(self) -> dict[str, int]:
+        rows = self._conn.execute(
+            "SELECT status, COUNT(*) AS cnt FROM filing_documents GROUP BY status ORDER BY status ASC"
+        ).fetchall()
+        out: dict[str, int] = {}
+        for r in rows:
+            status = str(r["status"] or "")
+            out[status] = int(r["cnt"] or 0)
+        return out
+
     def max_filing_event_id(self) -> int:
         row = self._conn.execute("SELECT MAX(id) AS max_id FROM filing_events").fetchone()
         if not row or row["max_id"] is None:

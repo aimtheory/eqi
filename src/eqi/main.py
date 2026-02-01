@@ -491,6 +491,8 @@ def create_app() -> FastAPI:
     ) -> dict[str, object]:
         # app_state is a durable, local cache-only status record (no SEC calls).
         total_events = cache.count_filing_events()
+        total_docs = cache.count_filing_documents()
+        docs_by_status = cache.count_filing_documents_by_status()
         backfill_in_progress = cache.get_state("backfill.in_progress")
         backfill_started_at = cache.get_state("backfill.started_at")
         backfill_finished_at = cache.get_state("backfill.finished_at")
@@ -562,6 +564,15 @@ def create_app() -> FastAPI:
                 "total_ciks_processed": enrich_total_ciks_processed,
                 "total_rows_updated": enrich_total_rows_updated,
                 "remaining_ciks": enrich_remaining_ciks,
+            },
+            "filing_docs": {
+                "enabled": bool(settings.enable_filing_doc_cache),
+                "cache_dir": settings.filing_doc_cache_dir,
+                "doc_rate_limit_rps": float(settings.filing_doc_rate_limit_rps),
+                "worker_interval_seconds": float(settings.filing_doc_worker_interval_seconds),
+                "max_attempts": int(settings.filing_doc_max_attempts),
+                "total": int(total_docs),
+                "by_status": docs_by_status,
             },
             "store": {"total_events": int(total_events)},
             "hint": hint,
