@@ -11,3 +11,8 @@ images:
   - name: eqi
     newName: gitea.aimtheory.com/enterprise/eqi
     newTag: latest
+
+patches:
+  # Seed preview environments so the UI/API are testable even when EDGAR's current feed
+  # has 0 dilution-relevant forms at the moment a PR is opened.
+  - path: patches/enable-backfill.yaml
