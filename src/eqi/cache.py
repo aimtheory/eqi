@@ -72,6 +72,28 @@ class CacheStore:
             )
             """
         )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS filing_documents (
+                accession TEXT PRIMARY KEY,
+                cik TEXT NOT NULL,
+                status TEXT NOT NULL,
+                submission_url TEXT NOT NULL,
+                storage_dir TEXT NOT NULL,
+                raw_path TEXT,
+                text_path TEXT,
+                primary_doc_type TEXT,
+                primary_doc_filename TEXT,
+                fetched_at INTEGER,
+                size_bytes INTEGER,
+                sha256 TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_retry_at INTEGER,
+                last_error TEXT,
+                updated_at INTEGER NOT NULL
+            )
+            """
+        )
         # Auth/account tables live alongside the cache and event store for now.
         self._conn.execute(
             """
@@ -116,6 +138,10 @@ class CacheStore:
             "CREATE INDEX IF NOT EXISTS idx_filing_events_discovered_at ON filing_events(discovered_at DESC)"
         )
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_events_ticker ON filing_events(ticker)")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_documents_status ON filing_documents(status)")
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_filing_documents_next_retry_at ON filing_documents(next_retry_at)"
+        )
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id)")
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id)")
         self._conn.commit()
@@ -288,6 +314,250 @@ class CacheStore:
         if not row:
             return 0
         return int(row["cnt"] or 0)
+
+    def count_filing_documents(self) -> int:
+        row = self._conn.execute("SELECT COUNT(*) AS cnt FROM filing_documents").fetchone()
+        if not row:
+            return 0
+        return int(row["cnt"] or 0)
+
+    def count_filing_documents_by_status(self) -> dict[str, int]:
+        rows = self._conn.execute(
+            "SELECT status, COUNT(*) AS cnt FROM filing_documents GROUP BY status ORDER BY status ASC"
+        ).fetchall()
+        out: dict[str, int] = {}
+        for r in rows:
+            status = str(r["status"] or "")
+            out[status] = int(r["cnt"] or 0)
+        return out
+
+    def max_filing_event_id(self) -> int:
+        row = self._conn.execute("SELECT MAX(id) AS max_id FROM filing_events").fetchone()
+        if not row or row["max_id"] is None:
+            return 0
+        return int(row["max_id"] or 0)
+
+    def get_filing_event_by_id(self, filing_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM filing_events WHERE id = ?", (int(filing_id),)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["company_name"] = _normalize_company_name(d.get("company_name"))
+        return d
+
+    def get_filing_event_by_accession(self, accession: str) -> dict[str, Any] | None:
+        accession = (accession or "").strip()
+        if not accession:
+            return None
+        row = self._conn.execute("SELECT * FROM filing_events WHERE accession = ?", (accession,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["company_name"] = _normalize_company_name(d.get("company_name"))
+        return d
+
+    def get_filing_document(self, accession: str) -> dict[str, Any] | None:
+        accession = (accession or "").strip()
+        if not accession:
+            return None
+        row = self._conn.execute("SELECT * FROM filing_documents WHERE accession = ?", (accession,)).fetchone()
+        return dict(row) if row else None
+
+    def upsert_filing_document_job(
+        self,
+        *,
+        accession: str,
+        cik: str,
+        submission_url: str,
+        storage_dir: str,
+    ) -> None:
+        now = int(time.time())
+        self._conn.execute(
+            """
+            INSERT INTO filing_documents (
+                accession,
+                cik,
+                status,
+                submission_url,
+                storage_dir,
+                attempts,
+                updated_at
+            )
+            VALUES (?, ?, 'pending', ?, ?, 0, ?)
+            ON CONFLICT(accession) DO UPDATE SET
+                cik = excluded.cik,
+                submission_url = excluded.submission_url,
+                storage_dir = excluded.storage_dir,
+                updated_at = excluded.updated_at
+            """,
+            (
+                accession,
+                cik,
+                submission_url,
+                storage_dir,
+                now,
+            ),
+        )
+        self._conn.commit()
+
+    def claim_next_filing_document_job(self, *, max_attempts: int) -> dict[str, Any] | None:
+        """Atomically claim a pending doc job for processing.
+
+        The job remains in 'fetching' status until a worker marks it ready/error.
+        """
+        now = int(time.time())
+        row = self._conn.execute(
+            """
+            SELECT accession, attempts, next_retry_at
+            FROM filing_documents
+            WHERE
+                status = 'pending'
+                AND (next_retry_at IS NULL OR next_retry_at <= ?)
+                AND attempts < ?
+            ORDER BY
+                next_retry_at IS NOT NULL ASC,
+                COALESCE(next_retry_at, 0) ASC,
+                updated_at ASC,
+                accession ASC
+            LIMIT 1
+            """,
+            (now, int(max_attempts)),
+        ).fetchone()
+        if not row:
+            return None
+        accession = str(row["accession"])
+        # Claim by switching to fetching and incrementing attempts.
+        cur = self._conn.execute(
+            """
+            UPDATE filing_documents
+            SET
+                status = 'fetching',
+                attempts = attempts + 1,
+                updated_at = ?
+            WHERE accession = ? AND status = 'pending'
+            """,
+            (now, accession),
+        )
+        self._conn.commit()
+        if cur.rowcount == 0:
+            return None
+        claimed = self.get_filing_document(accession)
+        return claimed
+
+    def claim_filing_document_job(self, *, accession: str, max_attempts: int) -> dict[str, Any] | None:
+        """Claim a specific accession if it is eligible for processing."""
+        accession = (accession or "").strip()
+        if not accession:
+            return None
+        now = int(time.time())
+        row = self._conn.execute(
+            """
+            SELECT attempts, next_retry_at
+            FROM filing_documents
+            WHERE accession = ?
+            """,
+            (accession,),
+        ).fetchone()
+        if not row:
+            return None
+        attempts = int(row["attempts"] or 0)
+        next_retry_at = row["next_retry_at"]
+        if attempts >= int(max_attempts):
+            return None
+        if next_retry_at is not None and int(next_retry_at) > now:
+            return None
+        cur = self._conn.execute(
+            """
+            UPDATE filing_documents
+            SET
+                status = 'fetching',
+                attempts = attempts + 1,
+                updated_at = ?
+            WHERE accession = ? AND status = 'pending'
+            """,
+            (now, accession),
+        )
+        self._conn.commit()
+        if cur.rowcount == 0:
+            return None
+        return self.get_filing_document(accession)
+
+    def mark_filing_document_ready(
+        self,
+        accession: str,
+        *,
+        raw_path: str,
+        text_path: str | None,
+        primary_doc_type: str | None,
+        primary_doc_filename: str | None,
+        fetched_at: int,
+        size_bytes: int,
+        sha256: str,
+    ) -> None:
+        now = int(time.time())
+        self._conn.execute(
+            """
+            UPDATE filing_documents
+            SET
+                status = 'ready',
+                raw_path = ?,
+                text_path = ?,
+                primary_doc_type = ?,
+                primary_doc_filename = ?,
+                fetched_at = ?,
+                size_bytes = ?,
+                sha256 = ?,
+                next_retry_at = NULL,
+                last_error = NULL,
+                updated_at = ?
+            WHERE accession = ?
+            """,
+            (
+                raw_path,
+                text_path,
+                primary_doc_type,
+                primary_doc_filename,
+                int(fetched_at),
+                int(size_bytes),
+                sha256,
+                now,
+                accession,
+            ),
+        )
+        self._conn.commit()
+
+    def mark_filing_document_error(self, accession: str, *, error: str, backoff_seconds: int) -> None:
+        now = int(time.time())
+        next_retry_at = now + max(1, int(backoff_seconds))
+        self._conn.execute(
+            """
+            UPDATE filing_documents
+            SET
+                status = 'pending',
+                next_retry_at = ?,
+                last_error = ?,
+                updated_at = ?
+            WHERE accession = ?
+            """,
+            (int(next_retry_at), error[:1000], now, accession),
+        )
+        self._conn.commit()
+
+    def mark_filing_document_failed(self, accession: str, *, error: str) -> None:
+        now = int(time.time())
+        self._conn.execute(
+            """
+            UPDATE filing_documents
+            SET
+                status = 'error',
+                next_retry_at = NULL,
+                last_error = ?,
+                updated_at = ?
+            WHERE accession = ?
+            """,
+            (error[:1000], now, accession),
+        )
+        self._conn.commit()
 
     def count_ciks_needing_shares_enrichment(self) -> int:
         """Return the number of distinct issuers (CIKs) that still lack share facts.
@@ -480,22 +750,25 @@ class CacheStore:
         forms: list[str] | None = None,
         tickers: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        where = ["discovered_at >= ?"]
+        where = ["e.discovered_at >= ?"]
         params: list[Any] = [since_epoch]
         if forms:
             # Support both exact matches and "prefix family" queries (e.g., S-1 matches S-1/A).
             # If the caller supplies a LIKE wildcard, honor it as-is.
             like_terms = [f if any(ch in f for ch in ("%","_")) else f"{f}%" for f in forms]
-            where.append("(" + " OR ".join(["form_type LIKE ?"] * len(like_terms)) + ")")
+            where.append("(" + " OR ".join(["e.form_type LIKE ?"] * len(like_terms)) + ")")
             params.extend(like_terms)
         if tickers:
-            where.append("ticker IN ({})".format(",".join(["?"] * len(tickers))))
+            where.append("e.ticker IN ({})".format(",".join(["?"] * len(tickers))))
             params.extend(tickers)
 
         query = (
-            "SELECT * FROM filing_events WHERE "
+            "SELECT e.*, d.status AS doc_status, d.fetched_at AS doc_fetched_at "
+            "FROM filing_events e "
+            "LEFT JOIN filing_documents d ON d.accession = e.accession "
+            "WHERE "
             + " AND ".join(where)
-            + " ORDER BY discovered_at DESC, id DESC LIMIT ?"
+            + " ORDER BY e.discovered_at DESC, e.id DESC LIMIT ?"
         )
         params.append(limit)
         rows = self._conn.execute(query, params).fetchall()
@@ -514,17 +787,24 @@ class CacheStore:
         forms: list[str] | None = None,
         tickers: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        where = ["id > ?"]
+        where = ["e.id > ?"]
         params: list[Any] = [after_id]
         if forms:
             like_terms = [f if any(ch in f for ch in ("%","_")) else f"{f}%" for f in forms]
-            where.append("(" + " OR ".join(["form_type LIKE ?"] * len(like_terms)) + ")")
+            where.append("(" + " OR ".join(["e.form_type LIKE ?"] * len(like_terms)) + ")")
             params.extend(like_terms)
         if tickers:
-            where.append("ticker IN ({})".format(",".join(["?"] * len(tickers))))
+            where.append("e.ticker IN ({})".format(",".join(["?"] * len(tickers))))
             params.extend(tickers)
 
-        query = "SELECT * FROM filing_events WHERE " + " AND ".join(where) + " ORDER BY id ASC LIMIT ?"
+        query = (
+            "SELECT e.*, d.status AS doc_status, d.fetched_at AS doc_fetched_at "
+            "FROM filing_events e "
+            "LEFT JOIN filing_documents d ON d.accession = e.accession "
+            "WHERE "
+            + " AND ".join(where)
+            + " ORDER BY e.id ASC LIMIT ?"
+        )
         params.append(limit)
         rows = self._conn.execute(query, params).fetchall()
         out = []
@@ -611,11 +891,15 @@ class CacheStore:
                 r.shares_authorized,
                 r.as_of_date,
                 r.tag_used_outstanding,
-                r.tag_used_authorized
+                r.tag_used_authorized,
+                d.status AS last_doc_status,
+                d.fetched_at AS last_doc_fetched_at
             FROM agg a
             JOIN ranked r
                 ON r.ticker = a.ticker
                AND r.rn = 1
+            LEFT JOIN filing_documents d
+                ON d.accession = r.accession
             ORDER BY a.last_discovered_at DESC, a.last_id DESC, a.ticker ASC
             LIMIT ?
         """

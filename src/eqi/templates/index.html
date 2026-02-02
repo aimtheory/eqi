@@ -980,7 +980,16 @@
 
       function renderFilingRow(e) {
         const ticker = e.ticker || '';
-        const link = e.index_url ? `<a class="link" href="${e.index_url}" target="_blank" rel="noreferrer">index</a>` : '';
+        const links = [];
+        if (e.index_url) {
+          links.push(`<a class="link" href="${e.index_url}" target="_blank" rel="noreferrer">index</a>`);
+        }
+        if (e.id) {
+          const docStatus = (e.doc_status || '').toLowerCase();
+          const label = docStatus === 'ready' ? 'doc' : (docStatus ? `doc:${docStatus}` : 'doc');
+          links.push(`<a class="link" href="/filings/${e.id}" target="_blank" rel="noreferrer">${label}</a>`);
+        }
+        const link = links.join(' · ');
         const so = e.shares_outstanding;
         const sa = e.shares_authorized;
         const headroom = (typeof so === 'number' && typeof sa === 'number') ? sa - so : null;
@@ -1217,9 +1226,16 @@
 
       function formatHotlistRow(item) {
         const ticker = item.ticker || '';
-        const link = item.last_index_url
-          ? `<a class="link" href="${item.last_index_url}" target="_blank" rel="noreferrer">index</a>`
-          : '';
+        const links = [];
+        if (item.last_index_url) {
+          links.push(`<a class="link" href="${item.last_index_url}" target="_blank" rel="noreferrer">index</a>`);
+        }
+        if (item.last_id) {
+          const docStatus = (item.last_doc_status || '').toLowerCase();
+          const label = docStatus === 'ready' ? 'doc' : (docStatus ? `doc:${docStatus}` : 'doc');
+          links.push(`<a class="link" href="/filings/${item.last_id}" target="_blank" rel="noreferrer">${label}</a>`);
+        }
+        const link = links.join(' · ');
         const headroomShares = item.headroom_shares;
         const headroomRatio = item.headroom_ratio;
         const headroomLabel =

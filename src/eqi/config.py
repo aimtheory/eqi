@@ -25,6 +25,12 @@ class Settings:
     enable_shares_enrichment: bool = False
     shares_enrichment_batch_ciks: int = 5
     shares_enrichment_interval_seconds: float = 60.0
+    enable_filing_doc_cache: bool = False
+    filing_doc_cache_dir: str = ".eqi-data/filings"
+    filing_doc_worker_interval_seconds: float = 1.0
+    filing_doc_rate_limit_rps: float = 1.0
+    filing_doc_max_attempts: int = 3
+    filing_doc_initial_backfill_events: int = 0
     auth_enabled: bool = False
     auth_allow_signup: bool = False
     auth_secret: str = ""
@@ -67,6 +73,17 @@ def load_settings() -> Settings:
     )
     shares_enrichment_batch_ciks = int(os.getenv("EQI_SHARES_ENRICH_BATCH_CIKS", "5"))
     shares_enrichment_interval_seconds = float(os.getenv("EQI_SHARES_ENRICH_INTERVAL_SECONDS", "60"))
+    enable_filing_doc_cache = os.getenv("EQI_ENABLE_FILING_DOC_CACHE", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    filing_doc_cache_dir = os.getenv("EQI_FILING_DOC_CACHE_DIR", ".eqi-data/filings")
+    filing_doc_worker_interval_seconds = float(os.getenv("EQI_FILING_DOC_WORKER_INTERVAL_SECONDS", "1"))
+    filing_doc_rate_limit_rps = float(os.getenv("EQI_FILING_DOC_RATE_LIMIT_RPS", "1"))
+    filing_doc_max_attempts = int(os.getenv("EQI_FILING_DOC_MAX_ATTEMPTS", "3"))
+    filing_doc_initial_backfill_events = int(os.getenv("EQI_FILING_DOC_INITIAL_BACKFILL_EVENTS", "0"))
     auth_enabled = os.getenv("EQI_AUTH_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
     auth_allow_signup = os.getenv("EQI_AUTH_ALLOW_SIGNUP", "false").strip().lower() in (
         "1",
@@ -97,6 +114,7 @@ def load_settings() -> Settings:
 
     cache_dir = Path(cache_db_path).parent
     cache_dir.mkdir(parents=True, exist_ok=True)
+    Path(filing_doc_cache_dir).mkdir(parents=True, exist_ok=True)
 
     return Settings(
         sec_user_agent=sec_user_agent,
@@ -114,6 +132,12 @@ def load_settings() -> Settings:
         enable_shares_enrichment=enable_shares_enrichment,
         shares_enrichment_batch_ciks=shares_enrichment_batch_ciks,
         shares_enrichment_interval_seconds=shares_enrichment_interval_seconds,
+        enable_filing_doc_cache=enable_filing_doc_cache,
+        filing_doc_cache_dir=filing_doc_cache_dir,
+        filing_doc_worker_interval_seconds=filing_doc_worker_interval_seconds,
+        filing_doc_rate_limit_rps=filing_doc_rate_limit_rps,
+        filing_doc_max_attempts=filing_doc_max_attempts,
+        filing_doc_initial_backfill_events=filing_doc_initial_backfill_events,
         auth_enabled=auth_enabled,
         auth_allow_signup=auth_allow_signup,
         auth_secret=auth_secret,
