@@ -9,6 +9,16 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
+    - host: eqi.aimtheory.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: eqi
+                port:
+                  name: http
     - host: staging.eqi.aimtheory.com
       http:
         paths:

@@ -74,8 +74,9 @@ Notes:
   - [Cloud architecture (Kubernetes + ArgoCD)](launch/cloud-architecture.md)
 
 ## Kubernetes (staging)
-The repo includes `k8s/overlays/staging` for ArgoCD deployment. The ingress host is:
-- `staging.eqi.aimtheory.com` (Traefik ingress)
+The repo includes `k8s/overlays/staging` for ArgoCD deployment. The ingress hosts are:
+- `eqi.aimtheory.com` (primary)
+- `staging.eqi.aimtheory.com` (staging alias)
 
 NodePort fallback (if ingress/DNS is unavailable):
 - `http://192.168.0.10:30090`
