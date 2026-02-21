@@ -15,16 +15,19 @@ jobs:
       - name: Push main branch to GitHub
         env:
           MIRROR_GITHUB_TOKEN: ${{ secrets.MIRROR_GITHUB_TOKEN }}
-          MIRROR_GITHUB_ORG: ${{ secrets.MIRROR_GITHUB_ORG }}
           GITEA_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
 
-          : "${MIRROR_GITHUB_TOKEN:?Expected MIRROR_GITHUB_TOKEN secret}"
-          : "${MIRROR_GITHUB_ORG:?Expected MIRROR_GITHUB_ORG secret}"
+          if [[ -z "${MIRROR_GITHUB_TOKEN:-}" ]]; then
 
+            echo "MIRROR_GITHUB_TOKEN not configured; skipping GitHub mirror."
+
+            exit 0
+
+          fi
           repo="${GITEA_REPO##*/}"
-          remote="https://x-access-token:${MIRROR_GITHUB_TOKEN}@github.com/${MIRROR_GITHUB_ORG}/${repo}.git"
+          remote="https://x-access-token:${MIRROR_GITHUB_TOKEN}@github.com/aimtheory/${repo}.git"
 
           git remote remove github >/dev/null 2>&1 || true
           git remote add github "$remote"
