@@ -4,9 +4,17 @@ import json
 import re
 import sqlite3
 import time
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 _STATE_SUFFIX_RE = re.compile(r"\s*[\\/]{1}([A-Z]{2})[\\/]{1}\s*$")
+_SQLITE_BUSY_TIMEOUT_MS = 5000
+_SQLITE_WRITE_RETRY_DELAYS_SECONDS = (0.05, 0.1, 0.2, 0.4, 0.8)
+_T = TypeVar("_T")
+
+
+def _is_locked_operational_error(exc: sqlite3.OperationalError) -> bool:
+    msg = str(exc).lower()
+    return "database is locked" in msg or "database schema is locked" in msg
 
 
 def _normalize_company_name(value: Any) -> Any:
@@ -24,11 +32,35 @@ def _normalize_company_name(value: Any) -> Any:
 
 class CacheStore:
     def __init__(self, db_path: str) -> None:
-        self._conn = sqlite3.connect(db_path, check_same_thread=False)
+        self._conn = sqlite3.connect(
+            db_path,
+            check_same_thread=False,
+            timeout=max(5.0, _SQLITE_BUSY_TIMEOUT_MS / 1000.0),
+        )
         self._conn.row_factory = sqlite3.Row
         # Allow concurrent readers while the background watcher writes.
         self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
+        self._conn.execute("PRAGMA synchronous=NORMAL")
         self._init_schema()
+
+    def _retry_locked_write(self, op: Callable[[], _T]) -> _T:
+        for attempt in range(len(_SQLITE_WRITE_RETRY_DELAYS_SECONDS) + 1):
+            try:
+                return op()
+            except sqlite3.OperationalError as exc:
+                self._conn.rollback()
+                if not _is_locked_operational_error(exc) or attempt >= len(_SQLITE_WRITE_RETRY_DELAYS_SECONDS):
+                    raise
+                time.sleep(_SQLITE_WRITE_RETRY_DELAYS_SECONDS[attempt])
+
+    def _write(self, sql: str, params: tuple[Any, ...] = ()) -> sqlite3.Cursor:
+        def op() -> sqlite3.Cursor:
+            cur = self._conn.execute(sql, params)
+            self._conn.commit()
+            return cur
+
+        return self._retry_locked_write(op)
 
     def _init_schema(self) -> None:
         self._conn.execute(
@@ -158,7 +190,7 @@ class CacheStore:
     def set_state(self, key: str, value: Any) -> None:
         now = int(time.time())
         payload_json = json.dumps(value)
-        self._conn.execute(
+        self._write(
             """
             INSERT INTO app_state (state_key, state_value_json, updated_at)
             VALUES (?, ?, ?)
@@ -168,7 +200,6 @@ class CacheStore:
             """,
             (key, payload_json, now),
         )
-        self._conn.commit()
 
     def create_user(
         self,
@@ -184,15 +215,14 @@ class CacheStore:
             raise ValueError("email required")
         if not password_hash:
             raise ValueError("password_hash required")
-        cur = self._conn.execute(
+        cur = self._write(
             """
             INSERT INTO users (email, password_hash, ui_access, api_access, created_at)
             VALUES (?, ?, ?, ?, ?)
             """,
             (email_norm, password_hash, int(bool(ui_access)), int(bool(api_access)), now),
         )
-        self._conn.commit()
-        return int(cur.lastrowid)
+        return int(cur.lastrowid or 0)
 
     def get_user_by_email(self, email: str) -> dict[str, Any] | None:
         email_norm = (email or "").strip().lower()
@@ -214,14 +244,13 @@ class CacheStore:
     def create_session(self, *, user_id: int, token_hmac: str, ttl_seconds: int) -> None:
         now = int(time.time())
         expires_at = now + max(1, int(ttl_seconds))
-        self._conn.execute(
+        self._write(
             """
             INSERT INTO user_sessions (user_id, token_hmac, created_at, expires_at, last_seen_at)
             VALUES (?, ?, ?, ?, ?)
             """,
             (int(user_id), token_hmac, now, expires_at, now),
         )
-        self._conn.commit()
 
     def get_user_by_session_token_hmac(self, token_hmac: str) -> dict[str, Any] | None:
         now = int(time.time())
@@ -238,33 +267,29 @@ class CacheStore:
             return None
         if int(row["expires_at"]) < now:
             # Expired session; remove it.
-            self._conn.execute("DELETE FROM user_sessions WHERE id = ?", (int(row["session_id"]),))
-            self._conn.commit()
+            self._write("DELETE FROM user_sessions WHERE id = ?", (int(row["session_id"]),))
             return None
-        self._conn.execute(
+        self._write(
             "UPDATE user_sessions SET last_seen_at = ? WHERE id = ?",
             (now, int(row["session_id"])),
         )
-        self._conn.commit()
         d = dict(row)
         d.pop("expires_at", None)
         d.pop("session_id", None)
         return d
 
     def delete_session_token_hmac(self, token_hmac: str) -> None:
-        self._conn.execute("DELETE FROM user_sessions WHERE token_hmac = ?", (token_hmac,))
-        self._conn.commit()
+        self._write("DELETE FROM user_sessions WHERE token_hmac = ?", (token_hmac,))
 
     def create_api_key(self, *, user_id: int, key_hmac: str, prefix: str) -> None:
         now = int(time.time())
-        self._conn.execute(
+        self._write(
             """
             INSERT INTO api_keys (user_id, key_hmac, prefix, created_at)
             VALUES (?, ?, ?, ?)
             """,
             (int(user_id), key_hmac, prefix, now),
         )
-        self._conn.commit()
 
     def list_api_keys(self, *, user_id: int) -> list[dict[str, Any]]:
         rows = self._conn.execute(
@@ -280,7 +305,7 @@ class CacheStore:
 
     def revoke_api_key(self, *, user_id: int, prefix: str) -> None:
         now = int(time.time())
-        self._conn.execute(
+        self._write(
             """
             UPDATE api_keys
             SET revoked_at = ?
@@ -288,7 +313,6 @@ class CacheStore:
             """,
             (now, int(user_id), prefix),
         )
-        self._conn.commit()
 
     def get_user_by_api_key_hmac(self, key_hmac: str) -> dict[str, Any] | None:
         now = int(time.time())
@@ -303,8 +327,7 @@ class CacheStore:
         ).fetchone()
         if not row:
             return None
-        self._conn.execute("UPDATE api_keys SET last_used_at = ? WHERE id = ?", (now, int(row["key_id"])))
-        self._conn.commit()
+        self._write("UPDATE api_keys SET last_used_at = ? WHERE id = ?", (now, int(row["key_id"])))
         d = dict(row)
         d.pop("key_id", None)
         return d
@@ -372,7 +395,7 @@ class CacheStore:
         storage_dir: str,
     ) -> None:
         now = int(time.time())
-        self._conn.execute(
+        self._write(
             """
             INSERT INTO filing_documents (
                 accession,
@@ -398,7 +421,6 @@ class CacheStore:
                 now,
             ),
         )
-        self._conn.commit()
 
     def claim_next_filing_document_job(self, *, max_attempts: int) -> dict[str, Any] | None:
         """Atomically claim a pending doc job for processing.
@@ -406,43 +428,49 @@ class CacheStore:
         The job remains in 'fetching' status until a worker marks it ready/error.
         """
         now = int(time.time())
-        row = self._conn.execute(
-            """
-            SELECT accession, attempts, next_retry_at
-            FROM filing_documents
-            WHERE
-                status = 'pending'
-                AND (next_retry_at IS NULL OR next_retry_at <= ?)
-                AND attempts < ?
-            ORDER BY
-                next_retry_at IS NOT NULL ASC,
-                COALESCE(next_retry_at, 0) ASC,
-                updated_at ASC,
-                accession ASC
-            LIMIT 1
-            """,
-            (now, int(max_attempts)),
-        ).fetchone()
-        if not row:
-            return None
-        accession = str(row["accession"])
-        # Claim by switching to fetching and incrementing attempts.
-        cur = self._conn.execute(
-            """
-            UPDATE filing_documents
-            SET
-                status = 'fetching',
-                attempts = attempts + 1,
-                updated_at = ?
-            WHERE accession = ? AND status = 'pending'
-            """,
-            (now, accession),
-        )
-        self._conn.commit()
-        if cur.rowcount == 0:
-            return None
-        claimed = self.get_filing_document(accession)
-        return claimed
+
+        def op() -> dict[str, Any] | None:
+            self._conn.execute("BEGIN IMMEDIATE")
+            row = self._conn.execute(
+                """
+                SELECT accession
+                FROM filing_documents
+                WHERE
+                    status = 'pending'
+                    AND (next_retry_at IS NULL OR next_retry_at <= ?)
+                    AND attempts < ?
+                ORDER BY
+                    next_retry_at IS NOT NULL ASC,
+                    COALESCE(next_retry_at, 0) ASC,
+                    updated_at ASC,
+                    accession ASC
+                LIMIT 1
+                """,
+                (now, int(max_attempts)),
+            ).fetchone()
+            if not row:
+                self._conn.commit()
+                return None
+            accession = str(row["accession"])
+            cur = self._conn.execute(
+                """
+                UPDATE filing_documents
+                SET
+                    status = 'fetching',
+                    attempts = attempts + 1,
+                    updated_at = ?
+                WHERE accession = ? AND status = 'pending'
+                """,
+                (now, accession),
+            )
+            if cur.rowcount == 0:
+                self._conn.commit()
+                return None
+            claimed = self._conn.execute("SELECT * FROM filing_documents WHERE accession = ?", (accession,)).fetchone()
+            self._conn.commit()
+            return dict(claimed) if claimed else None
+
+        return self._retry_locked_write(op)
 
     def claim_filing_document_job(self, *, accession: str, max_attempts: int) -> dict[str, Any] | None:
         """Claim a specific accession if it is eligible for processing."""
@@ -450,37 +478,32 @@ class CacheStore:
         if not accession:
             return None
         now = int(time.time())
-        row = self._conn.execute(
-            """
-            SELECT attempts, next_retry_at
-            FROM filing_documents
-            WHERE accession = ?
-            """,
-            (accession,),
-        ).fetchone()
-        if not row:
-            return None
-        attempts = int(row["attempts"] or 0)
-        next_retry_at = row["next_retry_at"]
-        if attempts >= int(max_attempts):
-            return None
-        if next_retry_at is not None and int(next_retry_at) > now:
-            return None
-        cur = self._conn.execute(
-            """
-            UPDATE filing_documents
-            SET
-                status = 'fetching',
-                attempts = attempts + 1,
-                updated_at = ?
-            WHERE accession = ? AND status = 'pending'
-            """,
-            (now, accession),
-        )
-        self._conn.commit()
-        if cur.rowcount == 0:
-            return None
-        return self.get_filing_document(accession)
+
+        def op() -> dict[str, Any] | None:
+            self._conn.execute("BEGIN IMMEDIATE")
+            cur = self._conn.execute(
+                """
+                UPDATE filing_documents
+                SET
+                    status = 'fetching',
+                    attempts = attempts + 1,
+                    updated_at = ?
+                WHERE
+                    accession = ?
+                    AND status = 'pending'
+                    AND attempts < ?
+                    AND (next_retry_at IS NULL OR next_retry_at <= ?)
+                """,
+                (now, accession, int(max_attempts), now),
+            )
+            if cur.rowcount == 0:
+                self._conn.commit()
+                return None
+            claimed = self._conn.execute("SELECT * FROM filing_documents WHERE accession = ?", (accession,)).fetchone()
+            self._conn.commit()
+            return dict(claimed) if claimed else None
+
+        return self._retry_locked_write(op)
 
     def mark_filing_document_ready(
         self,
@@ -495,7 +518,7 @@ class CacheStore:
         sha256: str,
     ) -> None:
         now = int(time.time())
-        self._conn.execute(
+        self._write(
             """
             UPDATE filing_documents
             SET
@@ -524,12 +547,11 @@ class CacheStore:
                 accession,
             ),
         )
-        self._conn.commit()
 
     def mark_filing_document_error(self, accession: str, *, error: str, backoff_seconds: int) -> None:
         now = int(time.time())
         next_retry_at = now + max(1, int(backoff_seconds))
-        self._conn.execute(
+        self._write(
             """
             UPDATE filing_documents
             SET
@@ -541,11 +563,10 @@ class CacheStore:
             """,
             (int(next_retry_at), error[:1000], now, accession),
         )
-        self._conn.commit()
 
     def mark_filing_document_failed(self, accession: str, *, error: str) -> None:
         now = int(time.time())
-        self._conn.execute(
+        self._write(
             """
             UPDATE filing_documents
             SET
@@ -557,7 +578,6 @@ class CacheStore:
             """,
             (error[:1000], now, accession),
         )
-        self._conn.commit()
 
     def count_ciks_needing_shares_enrichment(self) -> int:
         """Return the number of distinct issuers (CIKs) that still lack share facts.
@@ -613,7 +633,7 @@ class CacheStore:
         tag_used_authorized: str | None,
     ) -> int:
         """Fill missing share fields for all events of a given issuer."""
-        cur = self._conn.execute(
+        cur = self._write(
             """
             UPDATE filing_events
             SET
@@ -636,7 +656,6 @@ class CacheStore:
                 cik,
             ),
         )
-        self._conn.commit()
         return int(cur.rowcount or 0)
 
     def get_json(self, key: str) -> Any | None:
@@ -648,8 +667,7 @@ class CacheStore:
         if not row:
             return None
         if row["expires_at"] < now:
-            self._conn.execute("DELETE FROM cache_entries WHERE cache_key = ?", (key,))
-            self._conn.commit()
+            self._write("DELETE FROM cache_entries WHERE cache_key = ?", (key,))
             return None
         return json.loads(row["payload_json"])
 
@@ -657,7 +675,7 @@ class CacheStore:
         now = int(time.time())
         expires_at = now + ttl_seconds
         payload_json = json.dumps(payload)
-        self._conn.execute(
+        self._write(
             """
             INSERT INTO cache_entries (cache_key, payload_json, fetched_at, expires_at)
             VALUES (?, ?, ?, ?)
@@ -668,7 +686,6 @@ class CacheStore:
             """,
             (key, payload_json, now, expires_at),
         )
-        self._conn.commit()
 
     def insert_filing_event(self, event: dict[str, Any]) -> int | None:
         """Insert a filing event if it doesn't already exist.
@@ -676,7 +693,7 @@ class CacheStore:
         Returns the new row id if inserted, otherwise None.
         """
         now = int(time.time())
-        cur = self._conn.execute(
+        cur = self._write(
             """
             INSERT OR IGNORE INTO filing_events (
                 accession,
@@ -705,10 +722,9 @@ class CacheStore:
                 now,
             ),
         )
-        self._conn.commit()
         if cur.rowcount == 0:
             return None
-        return int(cur.lastrowid)
+        return int(cur.lastrowid or 0)
 
     def update_filing_event_shares(
         self,
@@ -720,7 +736,7 @@ class CacheStore:
         tag_used_outstanding: str | None,
         tag_used_authorized: str | None,
     ) -> None:
-        self._conn.execute(
+        self._write(
             """
             UPDATE filing_events
             SET
@@ -740,7 +756,6 @@ class CacheStore:
                 accession,
             ),
         )
-        self._conn.commit()
 
     def list_filing_events(
         self,
