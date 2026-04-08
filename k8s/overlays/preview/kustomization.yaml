@@ -9,7 +9,7 @@ commonLabels:
 
 images:
   - name: eqi
-    newName: gitea.aimtheory.com/enterprise/eqi
+    newName: gitea.aimtheory.com/quantifai/eqi
     newTag: latest
 
 patches:
