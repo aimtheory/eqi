@@ -6,6 +6,7 @@ import sqlite3
 import time
 from typing import Any, Callable, TypeVar
 
+
 _STATE_SUFFIX_RE = re.compile(r"\s*[\\/]{1}([A-Z]{2})[\\/]{1}\s*$")
 _SQLITE_BUSY_TIMEOUT_MS = 5000
 _SQLITE_WRITE_RETRY_DELAYS_SECONDS = (0.05, 0.1, 0.2, 0.4, 0.8)
@@ -64,6 +65,9 @@ class CacheStore:
         return self._retry_locked_write(op)
 
     def _init_schema(self) -> None:
+        from importlib import import_module
+
+        import_module("eqi.dilution_schema").DilutionSchema._init_schema_on_conn(self._conn)
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS cache_entries (

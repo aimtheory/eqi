@@ -1,0 +1,831 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from typing import Any, Callable, TypeVar
+
+_SQLITE_BUSY_TIMEOUT_MS = 5000
+_SQLITE_WRITE_RETRY_DELAYS_SECONDS = (0.05, 0.1, 0.2, 0.4, 0.8)
+_T = TypeVar("_T")
+
+
+def _is_locked_operational_error(exc: sqlite3.OperationalError) -> bool:
+    msg = str(exc).lower()
+    return "database is locked" in msg or "database schema is locked" in msg
+
+
+class DilutionSchema:
+    def __init__(self, db_path: str) -> None:
+        self._conn = sqlite3.connect(
+            db_path,
+            check_same_thread=False,
+            timeout=max(5.0, _SQLITE_BUSY_TIMEOUT_MS / 1000.0),
+        )
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
+        self._conn.execute("PRAGMA synchronous=NORMAL")
+        self._init_schema()
+
+    @staticmethod
+    def _init_schema_on_conn(conn: sqlite3.Connection) -> None:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS dilution_scores (
+                score_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cik TEXT NOT NULL,
+                ticker TEXT,
+                version INTEGER NOT NULL DEFAULT 1,
+                effective_from INTEGER NOT NULL,
+                effective_until INTEGER,
+                superseded_by INTEGER,
+                offering_ability REAL,
+                dilution_pct REAL,
+                offering_frequency REAL,
+                cash_need REAL,
+                warrant_exercise_risk REAL,
+                composite_score REAL,
+                rating TEXT,
+                score_version_id TEXT NOT NULL,
+                weights_json TEXT NOT NULL,
+                raw_inputs_json TEXT,
+                created_at INTEGER NOT NULL,
+                UNIQUE(cik, version)
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS issuer_state (
+                state_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cik TEXT NOT NULL,
+                ticker TEXT,
+                version INTEGER NOT NULL DEFAULT 1,
+                effective_from INTEGER NOT NULL,
+                effective_until INTEGER,
+                superseded_by INTEGER,
+                shares_outstanding REAL,
+                shares_authorized REAL,
+                float_shares REAL,
+                cash_on_hand REAL,
+                burn_rate REAL,
+                cash_runway_months REAL,
+                active_offering_id INTEGER,
+                active_registration_id INTEGER,
+                outstanding_warrants_count INTEGER,
+                created_at INTEGER NOT NULL,
+                UNIQUE(cik, version)
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS offerings (
+                offering_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cik TEXT NOT NULL,
+                ticker TEXT,
+                accession TEXT NOT NULL,
+                form_type TEXT NOT NULL,
+                filed_date TEXT,
+                status TEXT NOT NULL,
+                shares_offered REAL,
+                price_per_share REAL,
+                gross_proceeds REAL,
+                net_proceeds REAL,
+                prior_offering_id INTEGER,
+                extracted_facts_json TEXT,
+                confidence REAL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS registrations (
+                registration_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cik TEXT NOT NULL,
+                ticker TEXT,
+                accession TEXT NOT NULL,
+                form_type TEXT NOT NULL,
+                filed_date TEXT,
+                status TEXT NOT NULL,
+                total_shares_registered REAL,
+                shares_remaining REAL,
+                effective_date TEXT,
+                expiration_date TEXT,
+                extracted_facts_json TEXT,
+                confidence REAL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS warrants (
+                warrant_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cik TEXT NOT NULL,
+                ticker TEXT,
+                accession TEXT NOT NULL,
+                issued_date TEXT,
+                status TEXT NOT NULL,
+                shares_underlying REAL,
+                exercise_price REAL,
+                expiration_date TEXT,
+                intrinsic_value REAL,
+                extracted_facts_json TEXT,
+                confidence REAL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS convertibles (
+                convertible_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cik TEXT NOT NULL,
+                ticker TEXT,
+                accession TEXT NOT NULL,
+                issued_date TEXT,
+                principal_amount REAL,
+                conversion_price REAL,
+                conversion_ratio REAL,
+                maturity_date TEXT,
+                extracted_facts_json TEXT,
+                confidence REAL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_dilution_scores_cik ON dilution_scores(cik, version)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_dilution_scores_pit ON dilution_scores(cik, effective_from, effective_until)"
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_issuer_state_cik ON issuer_state(cik, version)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_issuer_state_pit ON issuer_state(cik, effective_from, effective_until)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_offerings_cik ON offerings(cik)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_offerings_accession ON offerings(accession)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_registrations_cik ON registrations(cik)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_registrations_accession ON registrations(accession)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_warrants_cik ON warrants(cik)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_convertibles_cik ON convertibles(cik)")
+        conn.commit()
+
+    def _init_schema(self) -> None:
+        self._init_schema_on_conn(self._conn)
+
+    def _retry_locked_write(self, op: Callable[[], _T]) -> _T:
+        for attempt in range(len(_SQLITE_WRITE_RETRY_DELAYS_SECONDS) + 1):
+            try:
+                return op()
+            except sqlite3.OperationalError as exc:
+                self._conn.rollback()
+                if not _is_locked_operational_error(exc) or attempt >= len(_SQLITE_WRITE_RETRY_DELAYS_SECONDS):
+                    raise
+                time.sleep(_SQLITE_WRITE_RETRY_DELAYS_SECONDS[attempt])
+        raise RuntimeError("unreachable")
+
+    def _write(self, sql: str, params: tuple[Any, ...] = ()) -> sqlite3.Cursor:
+        def op() -> sqlite3.Cursor:
+            cur = self._conn.execute(sql, params)
+            self._conn.commit()
+            return cur
+
+        return self._retry_locked_write(op)
+
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
+        return dict(row) if row else None
+
+    @staticmethod
+    def _normalize_cik(cik: str | None) -> str:
+        return (cik or "").strip()
+
+    @staticmethod
+    def _json_or_none(value: Any) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            return value
+        return json.dumps(value)
+
+    @staticmethod
+    def _composite_score(sub_scores: dict[str, Any], weights_json: str | None) -> float | None:
+        explicit = sub_scores.get("composite_score")
+        if isinstance(explicit, (int, float)):
+            return float(explicit)
+
+        scores = {
+            key: sub_scores.get(key)
+            for key in ("offering_ability", "dilution_pct", "offering_frequency", "cash_need", "warrant_exercise_risk")
+            if sub_scores.get(key) is not None
+        }
+        if not scores:
+            return None
+
+        try:
+            weights = json.loads(weights_json) if weights_json else {}
+        except json.JSONDecodeError:
+            weights = {}
+        if isinstance(weights, dict) and weights:
+            weighted_total = 0.0
+            weight_sum = 0.0
+            for key, score in scores.items():
+                weight = weights.get(key, 0)
+                if isinstance(score, (int, float)) and isinstance(weight, (int, float)) and float(weight) > 0:
+                    score_value = float(score)
+                    weight_value = float(weight)
+                    weighted_total += score_value * weight_value
+                    weight_sum += weight_value
+            if weight_sum > 0:
+                return weighted_total / weight_sum
+
+        numeric_values = [float(v) for v in scores.values() if isinstance(v, (int, float))]
+        if not numeric_values:
+            return None
+        return sum(numeric_values) / len(numeric_values)
+
+    def insert_dilution_score(
+        self,
+        cik: str,
+        ticker: str | None,
+        sub_scores: dict[str, Any] | None,
+        rating: str | None,
+        score_version_id: str,
+        weights_json: str,
+        raw_inputs_json: str | None,
+    ) -> int | None:
+        cik_norm = self._normalize_cik(cik)
+        if not cik_norm or not score_version_id or not weights_json:
+            return None
+        sub_scores = sub_scores or {}
+
+        def op() -> int | None:
+            now = int(time.time())
+            self._conn.execute("BEGIN IMMEDIATE")
+            current = self._conn.execute(
+                """
+                SELECT *
+                FROM dilution_scores
+                WHERE cik = ? AND effective_until IS NULL
+                ORDER BY version DESC, score_id DESC
+                LIMIT 1
+                """,
+                (cik_norm,),
+            ).fetchone()
+            if current:
+                version = int(current["version"] or 1) + 1
+                effective_from = now
+            else:
+                prev = self._conn.execute(
+                    "SELECT COALESCE(MAX(version), 0) AS max_version FROM dilution_scores WHERE cik = ?",
+                    (cik_norm,),
+                ).fetchone()
+                version = int(prev["max_version"] or 0) + 1 if prev else 1
+                effective_from = int(sub_scores.get("effective_from") or now)
+
+            cur = self._conn.execute(
+                """
+                INSERT INTO dilution_scores (
+                    cik,
+                    ticker,
+                    version,
+                    effective_from,
+                    effective_until,
+                    superseded_by,
+                    offering_ability,
+                    dilution_pct,
+                    offering_frequency,
+                    cash_need,
+                    warrant_exercise_risk,
+                    composite_score,
+                    rating,
+                    score_version_id,
+                    weights_json,
+                    raw_inputs_json,
+                    created_at
+                )
+                VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cik_norm,
+                    ticker,
+                    version,
+                    effective_from,
+                    sub_scores.get("offering_ability"),
+                    sub_scores.get("dilution_pct"),
+                    sub_scores.get("offering_frequency"),
+                    sub_scores.get("cash_need"),
+                    sub_scores.get("warrant_exercise_risk"),
+                    self._composite_score(sub_scores, weights_json),
+                    rating,
+                    score_version_id,
+                    weights_json,
+                    self._json_or_none(raw_inputs_json),
+                    now,
+                ),
+            )
+            new_id = int(cur.lastrowid or 0)
+            if current:
+                self._conn.execute(
+                    "UPDATE dilution_scores SET effective_until = ?, superseded_by = ? WHERE score_id = ?",
+                    (effective_from, new_id, int(current["score_id"])),
+                )
+            self._conn.commit()
+            return new_id
+
+        return self._retry_locked_write(op)
+
+    def get_dilution_score_by_id(self, score_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM dilution_scores WHERE score_id = ?", (int(score_id),)).fetchone()
+        return self._row_to_dict(row)
+
+    def get_latest_dilution_score(self, cik: str) -> dict[str, Any] | None:
+        cik_norm = self._normalize_cik(cik)
+        if not cik_norm:
+            return None
+        row = self._conn.execute(
+            """
+            SELECT *
+            FROM dilution_scores
+            WHERE cik = ? AND effective_until IS NULL
+            ORDER BY version DESC, score_id DESC
+            LIMIT 1
+            """,
+            (cik_norm,),
+        ).fetchone()
+        return self._row_to_dict(row)
+
+    def get_dilution_score_pit(self, cik: str, as_of_timestamp: int) -> dict[str, Any] | None:
+        cik_norm = self._normalize_cik(cik)
+        if not cik_norm:
+            return None
+        row = self._conn.execute(
+            """
+            SELECT *
+            FROM dilution_scores
+            WHERE cik = ?
+              AND effective_from <= ?
+              AND (effective_until IS NULL OR effective_until > ?)
+            ORDER BY version DESC, score_id DESC
+            LIMIT 1
+            """,
+            (cik_norm, int(as_of_timestamp), int(as_of_timestamp)),
+        ).fetchone()
+        return self._row_to_dict(row)
+
+    def list_dilution_scores(self, cik: str, limit: int) -> list[dict[str, Any]]:
+        cik_norm = self._normalize_cik(cik)
+        if not cik_norm:
+            return []
+        rows = self._conn.execute(
+            """
+            SELECT *
+            FROM dilution_scores
+            WHERE cik = ? AND effective_until IS NULL
+            ORDER BY version DESC, score_id DESC
+            LIMIT ?
+            """,
+            (cik_norm, int(limit)),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def insert_issuer_state(self, cik: str, ticker: str | None, state_data: dict[str, Any] | None) -> int | None:
+        cik_norm = self._normalize_cik(cik)
+        if not cik_norm:
+            return None
+        state_data = state_data or {}
+
+        def op() -> int | None:
+            now = int(time.time())
+            self._conn.execute("BEGIN IMMEDIATE")
+            current = self._conn.execute(
+                """
+                SELECT *
+                FROM issuer_state
+                WHERE cik = ? AND effective_until IS NULL
+                ORDER BY version DESC, state_id DESC
+                LIMIT 1
+                """,
+                (cik_norm,),
+            ).fetchone()
+            if current:
+                version = int(current["version"] or 1) + 1
+                effective_from = now
+            else:
+                prev = self._conn.execute(
+                    "SELECT COALESCE(MAX(version), 0) AS max_version FROM issuer_state WHERE cik = ?",
+                    (cik_norm,),
+                ).fetchone()
+                version = int(prev["max_version"] or 0) + 1 if prev else 1
+                effective_from = int(state_data.get("effective_from") or now)
+
+            cur = self._conn.execute(
+                """
+                INSERT INTO issuer_state (
+                    cik,
+                    ticker,
+                    version,
+                    effective_from,
+                    effective_until,
+                    superseded_by,
+                    shares_outstanding,
+                    shares_authorized,
+                    float_shares,
+                    cash_on_hand,
+                    burn_rate,
+                    cash_runway_months,
+                    active_offering_id,
+                    active_registration_id,
+                    outstanding_warrants_count,
+                    created_at
+                )
+                VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cik_norm,
+                    ticker,
+                    version,
+                    effective_from,
+                    state_data.get("shares_outstanding"),
+                    state_data.get("shares_authorized"),
+                    state_data.get("float_shares"),
+                    state_data.get("cash_on_hand"),
+                    state_data.get("burn_rate"),
+                    state_data.get("cash_runway_months"),
+                    state_data.get("active_offering_id"),
+                    state_data.get("active_registration_id"),
+                    state_data.get("outstanding_warrants_count"),
+                    now,
+                ),
+            )
+            new_id = int(cur.lastrowid or 0)
+            if current:
+                self._conn.execute(
+                    "UPDATE issuer_state SET effective_until = ?, superseded_by = ? WHERE state_id = ?",
+                    (effective_from, new_id, int(current["state_id"])),
+                )
+            self._conn.commit()
+            return new_id
+
+        return self._retry_locked_write(op)
+
+    def get_issuer_state_by_id(self, state_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM issuer_state WHERE state_id = ?", (int(state_id),)).fetchone()
+        return self._row_to_dict(row)
+
+    def get_latest_issuer_state(self, cik: str) -> dict[str, Any] | None:
+        cik_norm = self._normalize_cik(cik)
+        if not cik_norm:
+            return None
+        row = self._conn.execute(
+            """
+            SELECT *
+            FROM issuer_state
+            WHERE cik = ? AND effective_until IS NULL
+            ORDER BY version DESC, state_id DESC
+            LIMIT 1
+            """,
+            (cik_norm,),
+        ).fetchone()
+        return self._row_to_dict(row)
+
+    def get_issuer_state_pit(self, cik: str, as_of_timestamp: int) -> dict[str, Any] | None:
+        cik_norm = self._normalize_cik(cik)
+        if not cik_norm:
+            return None
+        row = self._conn.execute(
+            """
+            SELECT *
+            FROM issuer_state
+            WHERE cik = ?
+              AND effective_from <= ?
+              AND (effective_until IS NULL OR effective_until > ?)
+            ORDER BY version DESC, state_id DESC
+            LIMIT 1
+            """,
+            (cik_norm, int(as_of_timestamp), int(as_of_timestamp)),
+        ).fetchone()
+        return self._row_to_dict(row)
+
+    def insert_offering(
+        self,
+        cik: str,
+        ticker: str | None,
+        accession: str,
+        form_type: str,
+        filed_date: str | None = None,
+        status: str | None = None,
+        *,
+        shares_offered: float | None = None,
+        price_per_share: float | None = None,
+        gross_proceeds: float | None = None,
+        net_proceeds: float | None = None,
+        prior_offering_id: int | None = None,
+        extracted_facts_json: str | None = None,
+        confidence: float | None = None,
+    ) -> int | None:
+        cik_norm = self._normalize_cik(cik)
+        accession_norm = (accession or "").strip()
+        form_type_norm = (form_type or "").strip()
+        status_norm = (status or "").strip()
+        if not cik_norm or not accession_norm or not form_type_norm or not status_norm:
+            return None
+        now = int(time.time())
+        cur = self._write(
+            """
+            INSERT INTO offerings (
+                cik,
+                ticker,
+                accession,
+                form_type,
+                filed_date,
+                status,
+                shares_offered,
+                price_per_share,
+                gross_proceeds,
+                net_proceeds,
+                prior_offering_id,
+                extracted_facts_json,
+                confidence,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cik_norm,
+                ticker,
+                accession_norm,
+                form_type_norm,
+                filed_date,
+                status_norm,
+                shares_offered,
+                price_per_share,
+                gross_proceeds,
+                net_proceeds,
+                prior_offering_id,
+                self._json_or_none(extracted_facts_json),
+                confidence,
+                now,
+                now,
+            ),
+        )
+        return int(cur.lastrowid or 0)
+
+    def get_offering_by_id(self, offering_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM offerings WHERE offering_id = ?", (int(offering_id),)).fetchone()
+        return self._row_to_dict(row)
+
+    def list_offerings(self, cik: str) -> list[dict[str, Any]]:
+        cik_norm = self._normalize_cik(cik)
+        if not cik_norm:
+            return []
+        rows = self._conn.execute(
+            "SELECT * FROM offerings WHERE cik = ? ORDER BY created_at DESC, offering_id DESC",
+            (cik_norm,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def update_offering_status(self, offering_id: int, status: str) -> None:
+        status_norm = (status or "").strip()
+        if not status_norm:
+            return
+        now = int(time.time())
+        self._write(
+            "UPDATE offerings SET status = ?, updated_at = ? WHERE offering_id = ?",
+            (status_norm, now, int(offering_id)),
+        )
+
+    def insert_registration(
+        self,
+        cik: str,
+        ticker: str | None,
+        accession: str,
+        form_type: str,
+        filed_date: str | None = None,
+        status: str | None = None,
+        *,
+        total_shares_registered: float | None = None,
+        shares_remaining: float | None = None,
+        effective_date: str | None = None,
+        expiration_date: str | None = None,
+        extracted_facts_json: str | None = None,
+        confidence: float | None = None,
+    ) -> int | None:
+        cik_norm = self._normalize_cik(cik)
+        accession_norm = (accession or "").strip()
+        form_type_norm = (form_type or "").strip()
+        status_norm = (status or "").strip()
+        if not cik_norm or not accession_norm or not form_type_norm or not status_norm:
+            return None
+        now = int(time.time())
+        cur = self._write(
+            """
+            INSERT INTO registrations (
+                cik,
+                ticker,
+                accession,
+                form_type,
+                filed_date,
+                status,
+                total_shares_registered,
+                shares_remaining,
+                effective_date,
+                expiration_date,
+                extracted_facts_json,
+                confidence,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cik_norm,
+                ticker,
+                accession_norm,
+                form_type_norm,
+                filed_date,
+                status_norm,
+                total_shares_registered,
+                shares_remaining,
+                effective_date,
+                expiration_date,
+                self._json_or_none(extracted_facts_json),
+                confidence,
+                now,
+                now,
+            ),
+        )
+        return int(cur.lastrowid or 0)
+
+    def get_registration_by_id(self, registration_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM registrations WHERE registration_id = ?",
+            (int(registration_id),),
+        ).fetchone()
+        return self._row_to_dict(row)
+
+    def list_registrations(self, cik: str) -> list[dict[str, Any]]:
+        cik_norm = self._normalize_cik(cik)
+        if not cik_norm:
+            return []
+        rows = self._conn.execute(
+            "SELECT * FROM registrations WHERE cik = ? ORDER BY created_at DESC, registration_id DESC",
+            (cik_norm,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def update_registration_shares_remaining(self, registration_id: int, shares_remaining: float | None) -> None:
+        now = int(time.time())
+        self._write(
+            "UPDATE registrations SET shares_remaining = ?, updated_at = ? WHERE registration_id = ?",
+            (shares_remaining, now, int(registration_id)),
+        )
+
+    def insert_warrant(
+        self,
+        cik: str,
+        ticker: str | None,
+        accession: str,
+        issued_date: str | None = None,
+        status: str | None = None,
+        *,
+        shares_underlying: float | None = None,
+        exercise_price: float | None = None,
+        expiration_date: str | None = None,
+        intrinsic_value: float | None = None,
+        extracted_facts_json: str | None = None,
+        confidence: float | None = None,
+    ) -> int | None:
+        cik_norm = self._normalize_cik(cik)
+        accession_norm = (accession or "").strip()
+        status_norm = (status or "").strip()
+        if not cik_norm or not accession_norm or not status_norm:
+            return None
+        now = int(time.time())
+        cur = self._write(
+            """
+            INSERT INTO warrants (
+                cik,
+                ticker,
+                accession,
+                issued_date,
+                status,
+                shares_underlying,
+                exercise_price,
+                expiration_date,
+                intrinsic_value,
+                extracted_facts_json,
+                confidence,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cik_norm,
+                ticker,
+                accession_norm,
+                issued_date,
+                status_norm,
+                shares_underlying,
+                exercise_price,
+                expiration_date,
+                intrinsic_value,
+                self._json_or_none(extracted_facts_json),
+                confidence,
+                now,
+                now,
+            ),
+        )
+        return int(cur.lastrowid or 0)
+
+    def get_warrant_by_id(self, warrant_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM warrants WHERE warrant_id = ?", (int(warrant_id),)).fetchone()
+        return self._row_to_dict(row)
+
+    def list_warrants(self, cik: str) -> list[dict[str, Any]]:
+        cik_norm = self._normalize_cik(cik)
+        if not cik_norm:
+            return []
+        rows = self._conn.execute(
+            "SELECT * FROM warrants WHERE cik = ? ORDER BY created_at DESC, warrant_id DESC",
+            (cik_norm,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def insert_convertible(
+        self,
+        cik: str,
+        ticker: str | None,
+        accession: str,
+        issued_date: str | None = None,
+        *,
+        principal_amount: float | None = None,
+        conversion_price: float | None = None,
+        conversion_ratio: float | None = None,
+        maturity_date: str | None = None,
+        extracted_facts_json: str | None = None,
+        confidence: float | None = None,
+    ) -> int | None:
+        cik_norm = self._normalize_cik(cik)
+        accession_norm = (accession or "").strip()
+        if not cik_norm or not accession_norm:
+            return None
+        now = int(time.time())
+        cur = self._write(
+            """
+            INSERT INTO convertibles (
+                cik,
+                ticker,
+                accession,
+                issued_date,
+                principal_amount,
+                conversion_price,
+                conversion_ratio,
+                maturity_date,
+                extracted_facts_json,
+                confidence,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cik_norm,
+                ticker,
+                accession_norm,
+                issued_date,
+                principal_amount,
+                conversion_price,
+                conversion_ratio,
+                maturity_date,
+                self._json_or_none(extracted_facts_json),
+                confidence,
+                now,
+                now,
+            ),
+        )
+        return int(cur.lastrowid or 0)
+
+    def get_convertible_by_id(self, convertible_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM convertibles WHERE convertible_id = ?", (int(convertible_id),)).fetchone()
+        return self._row_to_dict(row)
+
+    def list_convertibles(self, cik: str) -> list[dict[str, Any]]:
+        cik_norm = self._normalize_cik(cik)
+        if not cik_norm:
+            return []
+        rows = self._conn.execute(
+            "SELECT * FROM convertibles WHERE cik = ? ORDER BY created_at DESC, convertible_id DESC",
+            (cik_norm,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def close(self) -> None:
+        self._conn.close()
