@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from eqi.dilution_schema import DilutionSchema
+from eqi.price_feed import PriceFeed, calculate_warrant_moneyness
 
 
 _RATING_UNKNOWN = "Unknown"
@@ -42,8 +43,9 @@ class DilutionScoringEngine:
         }
     }
 
-    def __init__(self, schema: DilutionSchema) -> None:
+    def __init__(self, schema: DilutionSchema, price_feed: PriceFeed | None = None) -> None:
         self._schema = schema
+        self._price_feed = price_feed
 
     @staticmethod
     def _normalize_cik(cik: str | None) -> str:
@@ -281,10 +283,17 @@ class DilutionScoringEngine:
             "details": {"cash_on_hand": cash_on_hand, "burn_rate": burn_rate, "months_remaining": months_remaining},
         }
 
-    def score_warrant_exercise_risk(self, cik: str, *, price: float | None = None) -> dict[str, Any]:
+    def score_warrant_exercise_risk(self, cik: str, *, ticker: str | None = None, price: float | None = None, price_date: str | None = None) -> dict[str, Any]:
         warrants = self._schema.list_warrants(cik)
         if not warrants:
-            return {"score": 0.0, "rating": _RATING_LOW, "details": {"near_expiration_count": 0, "itm_ratio": None}}
+            return {"score": 0.0, "rating": _RATING_LOW, "details": {"near_expiration_count": 0, "itm_ratio": None, "price_source": "none"}}
+
+        price_source = "provided" if price is not None else "none"
+        ticker_norm = self._normalize_ticker(ticker)
+        if price is None and self._price_feed is not None and ticker_norm:
+            price = self._price_feed.get_price(ticker_norm, price_date)
+            if price is not None:
+                price_source = "feed"
 
         if price is None:
             now = datetime.now(tz=timezone.utc).date()
@@ -305,19 +314,23 @@ class DilutionScoringEngine:
             else:
                 score = 40.0
                 rating = _RATING_LOW
-            return {"score": score, "rating": rating, "details": {"near_expiration_count": near_expiration, "itm_ratio": None}}
+            return {"score": score, "rating": rating, "details": {"near_expiration_count": near_expiration, "itm_ratio": None, "price_source": price_source}}
 
         in_the_money = 0.0
         total = 0.0
+        weighted_moneyness = 0.0
         for row in warrants:
             strike = self._maybe_float(row.get("exercise_price"))
             shares = self._maybe_float(row.get("shares_underlying"))
             if strike is None or shares is None or shares <= 0:
                 continue
             total += shares
+            moneyness = calculate_warrant_moneyness(float(price), strike)
+            weighted_moneyness += moneyness * shares
             if float(price) > strike:
                 in_the_money += shares
         itm_ratio = (in_the_money / total * 100.0) if total > 0 else 0.0
+        avg_moneyness = (weighted_moneyness / total) if total > 0 else 0.0
         if itm_ratio > 25:
             score = 100.0
         elif itm_ratio > 0:
@@ -327,7 +340,7 @@ class DilutionScoringEngine:
         return {
             "score": score,
             "rating": self._rating_for_warrant_risk(itm_ratio=itm_ratio),
-            "details": {"itm_ratio": itm_ratio, "warrants_total": total},
+            "details": {"itm_ratio": itm_ratio, "avg_moneyness": avg_moneyness, "market_price": float(price), "price_source": price_source, "warrants_total": total},
         }
 
     def compute_dilution_rating(self, cik: str, ticker: str | None, score_version_id: str | None) -> dict[str, Any]:
@@ -340,7 +353,7 @@ class DilutionScoringEngine:
         dilution_pct = self.score_dilution_pct(cik_norm)
         offering_frequency = self.score_offering_frequency(cik_norm)
         cash_need = self.score_cash_need(cik_norm)
-        warrant_exercise = self.score_warrant_exercise_risk(cik_norm)
+        warrant_exercise = self.score_warrant_exercise_risk(cik_norm, ticker=ticker_norm)
 
         sub_scores = {
             "offering_ability": offering_ability,

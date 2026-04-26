@@ -3,6 +3,7 @@ from pathlib import Path
 
 from eqi.dilution_schema import DilutionSchema
 from eqi.dilution_scoring import DilutionScoringEngine
+from eqi.price_feed import MockPriceFeed
 
 
 def _schema(tmp_path: Path) -> DilutionSchema:
@@ -127,6 +128,39 @@ def test_warrant_exercise_risk_without_price_and_with_price(tmp_path: Path) -> N
 
         with_price = engine.score_warrant_exercise_risk("0000123456", price=5.0)
         assert with_price["rating"] == "High"
+    finally:
+        schema.close()
+
+
+def test_warrant_exercise_risk_uses_price_feed_when_price_not_provided(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_warrant(schema, accession="0001", ticker="ACME", exercise_price=1.0, shares_underlying=100.0)
+        engine = DilutionScoringEngine(schema, price_feed=MockPriceFeed({"ACME": 5.0}))
+
+        score = engine.score_warrant_exercise_risk("0000123456", ticker="acme")
+
+        assert score["rating"] == "High"
+        assert score["details"]["price_source"] == "feed"
+        assert score["details"]["market_price"] == 5.0
+        assert score["details"]["avg_moneyness"] == 4.0
+    finally:
+        schema.close()
+
+
+def test_compute_dilution_rating_uses_price_feed_for_warrant_subscore(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_issuer(schema, shares_outstanding=100.0, cash_on_hand=10.0, burn_rate=5.0)
+        _seed_warrant(schema, accession="0001", ticker="ACME", exercise_price=1.0, shares_underlying=100.0)
+        engine = DilutionScoringEngine(schema, price_feed=MockPriceFeed({"ACME": 5.0}))
+
+        result = engine.compute_dilution_rating("0000123456", "acme", "v1.0")
+
+        warrant_score = result["sub_scores"]["warrant_exercise"]
+        assert warrant_score["score"] == 100.0
+        assert warrant_score["details"]["price_source"] == "feed"
+        assert schema.get_latest_dilution_score("0000123456") is not None
     finally:
         schema.close()
 

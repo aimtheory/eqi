@@ -51,6 +51,10 @@ class Settings:
     api_key_header: str = "X-EQI-API-Key"
     enable_extraction: bool = False
     extraction_confidence_threshold: float = 0.7
+    price_feed_provider: str = "none"
+    polygon_api_key: str = ""
+    polygon_base_url: str = "https://api.polygon.io"
+    price_feed_timeout_seconds: float = 10.0
 
 
 def load_settings() -> Settings:
@@ -136,9 +140,15 @@ def load_settings() -> Settings:
     api_key_header = os.getenv("EQI_API_KEY_HEADER", "X-EQI-API-Key")
     enable_extraction = os.getenv("EQI_ENABLE_EXTRACTION", "false").strip().lower() in ("1", "true", "yes", "on")
     extraction_confidence_threshold = float(os.getenv("EQI_EXTRACTION_CONFIDENCE_THRESHOLD", "0.7"))
+    price_feed_provider = os.getenv("EQI_PRICE_FEED_PROVIDER", "none").strip().lower() or "none"
+    polygon_api_key = os.getenv("EQI_POLYGON_API_KEY", "")
+    polygon_base_url = os.getenv("EQI_POLYGON_BASE_URL", "https://api.polygon.io")
+    price_feed_timeout_seconds = float(os.getenv("EQI_PRICE_FEED_TIMEOUT_SECONDS", "10"))
 
     if (auth_enabled or api_auth_enabled) and not auth_secret:
         raise ValueError("EQI_AUTH_SECRET is required when EQI_AUTH_ENABLED or EQI_API_AUTH_ENABLED is true")
+    if price_feed_provider == "polygon" and not polygon_api_key:
+        raise ValueError("EQI_POLYGON_API_KEY is required when EQI_PRICE_FEED_PROVIDER=polygon")
 
     cache_dir = Path(cache_db_path).parent
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -186,4 +196,8 @@ def load_settings() -> Settings:
         api_key_header=api_key_header,
         enable_extraction=enable_extraction,
         extraction_confidence_threshold=extraction_confidence_threshold,
+        price_feed_provider=price_feed_provider,
+        polygon_api_key=polygon_api_key,
+        polygon_base_url=polygon_base_url,
+        price_feed_timeout_seconds=price_feed_timeout_seconds,
     )
