@@ -4,6 +4,7 @@ import gzip
 import json
 import logging
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -14,93 +15,141 @@ from eqi.dilution_schema import DilutionSchema
 LOGGER = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
 class RetentionPolicy:
-    def __init__(self, cache: CacheStore, schema: DilutionSchema, settings: Settings) -> None:
-        self._cache = cache
-        self._schema = schema
-        self._settings = settings
+    hot_days: int
+    warm_days: int
+    grace_days: int
+    compression_enabled: bool
+    storage_budget_gb: float | None
 
-    def run_cleanup(self) -> dict[str, Any]:
-        """Run full retention cleanup cycle."""
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "RetentionPolicy":
+        return cls(
+            hot_days=int(settings.retention_hot_days),
+            warm_days=int(settings.retention_warm_days),
+            grace_days=int(settings.retention_grace_days),
+            compression_enabled=bool(settings.compression_enabled),
+            storage_budget_gb=settings.storage_budget_gb,
+        )
+
+    def cleanup_old_documents(self, cache: CacheStore, schema: DilutionSchema, settings: Settings) -> dict[str, Any]:
         now = int(time.time())
-        max_age = self._settings.retention_warm_days * 86400
-        grace = self._settings.retention_grace_days * 86400
-        threshold = now - max_age
-        grace_threshold = now - grace
-
-        # Find old documents
-        old_docs = self._cache.list_filing_documents_older_than(threshold)
+        hot_cutoff = now - int(self.hot_days * 86400)
+        warm_cutoff = now - int(self.warm_days * 86400)
+        grace_cutoff = now - int((self.hot_days + self.grace_days) * 86400)
+        docs = cache.list_filing_documents_older_than(hot_cutoff)
 
         deleted = 0
+        soft_deleted = 0
         compressed = 0
-        space_saved = 0
+        space_saved_bytes = 0
 
-        for doc in old_docs:
-            accession = doc["accession"]
-            text_path = doc.get("text_path")
-            raw_path = doc.get("raw_path")
-            fetched_at = doc.get("fetched_at", 0)
-            size_bytes = doc.get("size_bytes", 0)
+        for doc in docs:
+            accession = str(doc.get("accession") or "")
+            fetched_at = int(doc.get("fetched_at") or 0)
+            status = str(doc.get("status") or "")
+            updated_at = int(doc.get("updated_at") or fetched_at or 0)
+            raw_path = Path(str(doc.get("raw_path") or "")) if doc.get("raw_path") else None
+            text_path = Path(str(doc.get("text_path") or "")) if doc.get("text_path") else None
 
-            # Check if in grace period (already soft-deleted)
-            if fetched_at < threshold - grace:
-                # Permanent deletion
-                self._delete_document(accession, text_path, raw_path)
-                deleted += 1
-                space_saved += size_bytes
-            elif fetched_at < threshold:
-                # Soft-delete: mark for deletion
-                self._soft_delete_document(accession)
+            if status == "pending_deletion" and updated_at < grace_cutoff:
+                for path in (raw_path, text_path):
+                    if path and path.exists():
+                        space_saved_bytes += path.stat().st_size
+                        path.unlink(missing_ok=True)
+                if accession:
+                    cache.delete_filing_document(accession)
+                    audit_deletion(accession, "permanent removal after grace period")
+                    deleted += 1
+                continue
 
-            # Compress warm documents
-            if self._settings.compression_enabled and text_path and fetched_at < threshold + grace:
-                if self._compress_document(text_path):
-                    compressed += 1
+            if fetched_at < warm_cutoff and status != "pending_deletion":
+                cache.update_filing_document_status(accession, "pending_deletion")
+                audit_deletion(accession, "soft delete during grace period")
+                soft_deleted += 1
 
-        self._audit_cleanup(deleted, compressed, space_saved)
+            if self.compression_enabled and fetched_at < hot_cutoff:
+                for path in (raw_path, text_path):
+                    if path and path.exists() and path.suffix != ".gz":
+                        saved = _compress_document(path)
+                        if saved > 0:
+                            compressed += 1
+                            space_saved_bytes += saved
+                            new_path = path.with_name(path.name + ".gz")
+                            if path == raw_path:
+                                raw_path = new_path
+                            else:
+                                text_path = new_path
+                cache.update_filing_document_files(
+                    accession,
+                    raw_path=str(raw_path) if raw_path else None,
+                    text_path=str(text_path) if text_path else None,
+                )
 
+        _apply_storage_budget(cache, settings)
         return {
             "deleted": deleted,
+            "soft_deleted": soft_deleted,
             "compressed": compressed,
-            "space_saved_bytes": space_saved,
-            "threshold_date": threshold,
+            "space_saved_bytes": space_saved_bytes,
         }
 
-    def _delete_document(self, accession: str, text_path: str | None, raw_path: str | None) -> None:
-        """Permanently delete document files."""
-        for path in [text_path, raw_path]:
-            if path:
-                try:
-                    Path(path).unlink(missing_ok=True)
-                except OSError:
-                    pass
-        LOGGER.info("Deleted document: %s", accession)
+    def compress_documents(self, cache: CacheStore, schema: DilutionSchema, settings: Settings) -> dict[str, Any]:
+        return self.cleanup_old_documents(cache, schema, settings)
 
-    def _soft_delete_document(self, accession: str) -> None:
-        """Mark document for deletion (grace period)."""
-        self._cache.update_filing_document_status(accession, "pending_deletion")
-        LOGGER.info("Soft-deleted document: %s", accession)
 
-    def _compress_document(self, text_path: str) -> bool:
-        """Compress a document file. Returns True if compressed."""
-        path = Path(text_path)
-        if not path.exists() or path.suffix == ".gz":
-            return False
-        try:
-            data = path.read_bytes()
-            compressed = gzip.compress(data)
-            path.with_suffix(path.suffix + ".gz").write_bytes(compressed)
-            path.unlink()
-            return True
-        except OSError:
-            return False
+def audit_deletion(accession: str, reason: str) -> None:
+    entry = {"accession": accession, "reason": reason, "deleted_at": int(time.time())}
+    LOGGER.info("retention deletion: %s", json.dumps(entry, sort_keys=True))
 
-    def _audit_cleanup(self, deleted: int, compressed: int, space_saved: int) -> None:
-        """Log cleanup audit entry."""
-        entry = {
-            "deleted": deleted,
-            "compressed": compressed,
-            "space_saved_bytes": space_saved,
-            "timestamp": int(time.time()),
-        }
-        LOGGER.info("Retention cleanup: %s", json.dumps(entry))
+
+def _compress_document(path: Path) -> int:
+    data = path.read_bytes()
+    compressed = gzip.compress(data)
+    target = path.with_name(path.name + ".gz")
+    target.write_bytes(compressed)
+    path.unlink(missing_ok=True)
+    return max(0, len(data) - len(compressed))
+
+
+def _apply_storage_budget(cache: CacheStore, settings: Settings) -> None:
+    if settings.storage_budget_gb is None:
+        return
+    budget_bytes = int(settings.storage_budget_gb * (1024**3))
+    docs = cache.list_filing_documents()
+    total = 0
+    for doc in docs:
+        for key in ("raw_path", "text_path"):
+            value = doc.get(key)
+            if not value:
+                continue
+            path = Path(str(value))
+            if path.exists():
+                total += path.stat().st_size
+    if total <= budget_bytes:
+        return
+    for doc in sorted(docs, key=lambda row: int(row.get("fetched_at") or 0)):
+        accession = str(doc.get("accession") or "")
+        if not accession:
+            continue
+        if total <= budget_bytes:
+            break
+        for key in ("raw_path", "text_path"):
+            value = doc.get(key)
+            if not value:
+                continue
+            path = Path(str(value))
+            if path.exists():
+                total -= path.stat().st_size
+                path.unlink(missing_ok=True)
+        cache.delete_filing_document(accession)
+        audit_deletion(accession, "storage budget enforcement")
+
+
+def cleanup_old_documents(cache: CacheStore, schema: DilutionSchema, settings: Settings) -> dict[str, Any]:
+    return RetentionPolicy.from_settings(settings).cleanup_old_documents(cache, schema, settings)
+
+
+def compress_documents(cache: CacheStore, schema: DilutionSchema, settings: Settings) -> dict[str, Any]:
+    return RetentionPolicy.from_settings(settings).compress_documents(cache, schema, settings)

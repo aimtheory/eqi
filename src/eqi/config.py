@@ -35,6 +35,11 @@ class Settings:
     filing_doc_rate_limit_rps: float = 1.0
     filing_doc_max_attempts: int = 3
     filing_doc_initial_backfill_events: int = 0
+    retention_hot_days: int = 30
+    retention_warm_days: int = 365
+    retention_grace_days: int = 30
+    compression_enabled: bool = True
+    storage_budget_gb: float | None = None
     auth_enabled: bool = False
     auth_allow_signup: bool = False
     auth_secret: str = ""
@@ -94,6 +99,17 @@ def load_settings() -> Settings:
     filing_doc_rate_limit_rps = float(os.getenv("EQI_FILING_DOC_RATE_LIMIT_RPS", "1"))
     filing_doc_max_attempts = int(os.getenv("EQI_FILING_DOC_MAX_ATTEMPTS", "3"))
     filing_doc_initial_backfill_events = int(os.getenv("EQI_FILING_DOC_INITIAL_BACKFILL_EVENTS", "0"))
+    retention_hot_days = int(os.getenv("EQI_RETENTION_HOT_DAYS", "30"))
+    retention_warm_days = int(os.getenv("EQI_RETENTION_WARM_DAYS", "365"))
+    retention_grace_days = int(os.getenv("EQI_RETENTION_GRACE_DAYS", "30"))
+    compression_enabled = os.getenv("EQI_COMPRESSION_ENABLED", "true").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    storage_budget_gb_raw = os.getenv("EQI_STORAGE_BUDGET_GB", "").strip()
+    storage_budget_gb = float(storage_budget_gb_raw) if storage_budget_gb_raw else None
     auth_enabled = os.getenv("EQI_AUTH_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
     auth_allow_signup = os.getenv("EQI_AUTH_ALLOW_SIGNUP", "false").strip().lower() in (
         "1",
@@ -154,6 +170,11 @@ def load_settings() -> Settings:
         filing_doc_rate_limit_rps=filing_doc_rate_limit_rps,
         filing_doc_max_attempts=filing_doc_max_attempts,
         filing_doc_initial_backfill_events=filing_doc_initial_backfill_events,
+        retention_hot_days=retention_hot_days,
+        retention_warm_days=retention_warm_days,
+        retention_grace_days=retention_grace_days,
+        compression_enabled=compression_enabled,
+        storage_budget_gb=storage_budget_gb,
         auth_enabled=auth_enabled,
         auth_allow_signup=auth_allow_signup,
         auth_secret=auth_secret,

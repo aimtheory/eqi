@@ -551,6 +551,54 @@ class CacheStore:
         row = self._conn.execute("SELECT * FROM filing_documents WHERE accession = ?", (accession,)).fetchone()
         return dict(row) if row else None
 
+    def list_filing_documents(self) -> list[dict[str, Any]]:
+        rows = self._conn.execute("SELECT * FROM filing_documents ORDER BY fetched_at ASC, accession ASC").fetchall()
+        return [dict(row) for row in rows]
+
+    def list_filing_documents_older_than(self, threshold: int) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            """
+            SELECT *
+            FROM filing_documents
+            WHERE fetched_at IS NOT NULL AND fetched_at < ?
+            ORDER BY fetched_at ASC, accession ASC
+            """,
+            (int(threshold),),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def update_filing_document_status(self, accession: str, status: str) -> None:
+        now = int(time.time())
+        self._write(
+            """
+            UPDATE filing_documents
+            SET status = ?, updated_at = ?
+            WHERE accession = ?
+            """,
+            (status, now, accession),
+        )
+
+    def update_filing_document_files(
+        self,
+        accession: str,
+        *,
+        raw_path: str | None,
+        text_path: str | None,
+        size_bytes: int | None = None,
+    ) -> None:
+        now = int(time.time())
+        self._write(
+            """
+            UPDATE filing_documents
+            SET raw_path = ?, text_path = ?, size_bytes = COALESCE(?, size_bytes), updated_at = ?
+            WHERE accession = ?
+            """,
+            (raw_path, text_path, size_bytes, now, accession),
+        )
+
+    def delete_filing_document(self, accession: str) -> None:
+        self._write("DELETE FROM filing_documents WHERE accession = ?", (accession,))
+
     def upsert_filing_document_job(
         self,
         *,

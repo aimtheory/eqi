@@ -21,6 +21,7 @@ from eqi.cache import CacheStore
 from eqi.ai_openai import OpenAIConfig, OpenAIError, create_response
 from eqi.config import Settings, load_settings
 from eqi.backfill_pipeline import BackfillPipeline
+from eqi.retention import cleanup_old_documents
 from eqi.filing_docs import (
     FilingDocumentWorker,
     fetch_and_cache_filing_document,
@@ -754,6 +755,16 @@ def create_app() -> FastAPI:
         end_date = payload.end_date or settings.backfill_end_date or datetime.now(timezone.utc).date().isoformat()
         result = pipeline.resume_backfill() if payload.resume else pipeline.backfill_range(start_date, end_date)
         return {"ok": True, "result": result.__dict__}
+
+    @app.post("/api/v1/admin/retention/cleanup")
+    def trigger_retention_cleanup(
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        cache: CacheStore = Depends(get_cache),
+        schema: DilutionSchema = Depends(get_dilution_schema),
+        settings: Settings = Depends(get_settings),
+    ) -> dict[str, object]:
+        result = cleanup_old_documents(cache=cache, schema=schema, settings=settings)
+        return {"ok": True, "result": result}
 
     def _ai_get_state(cache: CacheStore) -> dict[str, object]:
         return {

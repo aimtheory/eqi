@@ -1,48 +1,21 @@
-# EQI Storage and Retention Policy
-
-## Overview
-
-This document defines the storage lifecycle for SEC filing documents cached by EQI.
+# Storage and Retention Policy for Cached Filing Documents
 
 ## Tiers
 
-| Tier | Age | Storage | Compression | Access Pattern |
-|------|-----|---------|-------------|----------------|
-| **Hot** | 0-30 days | Local PVC/SSD | None | Immediate |
-| **Warm** | 30-365 days | Local PVC | gzip | Within minutes |
-| **Cold** | > 365 days | S3/Object storage | gzip | On-demand restore |
+- **Hot (SSD):** filings from the last 30 days.
+- **Warm (PVC):** filings from 30 to 365 days.
+- **Cold (S3/object storage):** filings older than 365 days.
 
-## Cleanup Rules
+## Rules
 
-1. **Documents older than 365 days** are candidates for deletion
-2. **Grace period**: 30-day soft-delete before permanent removal
-3. **Compressed documents** in warm tier are kept unless storage budget exceeded
-4. **Audit trail**: all deletions logged with reason and timestamp
+- Warm and cold tiers are compressed with gzip.
+- Identical exhibits should be deduplicated across filings when possible.
+- Deletions must be audited with accession, reason, and timestamp.
+- Soft-delete before permanent removal uses a 30-day grace period.
 
-## Storage Budget
+## Operational behavior
 
-- Default: no limit
-- When budget is set, cleanup prioritizes oldest documents first
-- Alert at 80% of budget
-
-## Deduplication
-
-- Identical exhibits across filings are stored once
-- SHA-256 hash used for deduplication key
-
-## Audit Trail
-
-```json
-{
-  "deleted_at": "2026-04-26T17:45:00Z",
-  "accession": "000-26-000001",
-  "reason": "retention_policy",
-  "age_days": 400,
-  "size_bytes": 1024000
-}
-```
-
-## Recovery
-
-- Soft-deleted documents recoverable for 30 days
-- Cold tier documents restorable from S3
+- The cleanup job removes expired cached documents.
+- Soft-deleted documents remain available during the grace window.
+- Permanent deletion removes document files and the cache record.
+- Storage budget enforcement may remove the oldest cached documents first.
