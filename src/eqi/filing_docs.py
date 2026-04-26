@@ -19,6 +19,28 @@ from eqi.rate_limiter import TokenBucketRateLimiter
 from eqi.sec_client import SecClient
 
 
+def _fact_map_from_result(result: object) -> dict[str, object]:
+    if hasattr(result, "facts"):
+        facts = getattr(result, "facts", [])
+        mapped: dict[str, object] = {}
+        for fact in facts:
+            field = getattr(fact, "field", None)
+            value = getattr(fact, "value", None)
+            if field:
+                mapped[str(field)] = value
+        mapped["overall_confidence"] = getattr(result, "overall_confidence", None)
+        mapped["extraction_method"] = getattr(result, "extraction_method", None)
+        return mapped
+    return {}
+
+
+def _filing_date_from_cache(cache: CacheStore, accession: str) -> str | None:
+    event = cache.get_filing_event_by_accession(accession)
+    filed_date = event.get("filed_date") if event else None
+    filed_text = str(filed_date).strip() if filed_date is not None else ""
+    return filed_text or None
+
+
 LOGGER = logging.getLogger(__name__)
 
 _DOCUMENT_BLOCK_RE = re.compile(r"<DOCUMENT>(.*?)</DOCUMENT>", re.IGNORECASE | re.DOTALL)
@@ -210,7 +232,35 @@ def fetch_and_cache_filing_document(
         try:
             pipeline = ExtractionPipeline(confidence_threshold=float(settings.extraction_confidence_threshold))
             result = pipeline.extract(accession=accession, form_type=form_type or "", text=plaintext)
-            cache.update_filing_event_extracted_facts(accession, serialize_extraction_result(result))
+            serialized = serialize_extraction_result(result)
+            cache.update_filing_event_extracted_facts(accession, serialized)
+
+            try:
+                from eqi.dilution_schema import DilutionSchema
+                from eqi.state_machine import OfferingStateMachine, RegistrationStateMachine, WarrantStateMachine
+
+                schema = DilutionSchema(settings.cache_db_path)
+                try:
+                    fact_map = _fact_map_from_result(result)
+                    offering_sm = OfferingStateMachine(schema)
+                    registration_sm = RegistrationStateMachine(schema)
+                    warrant_sm = WarrantStateMachine(schema)
+                    form_upper = (form_type or "").strip().upper()
+
+                    filed_date = _filing_date_from_cache(cache, accession)
+
+                    if form_upper in {"S-1", "S-1/A", "RW", "424B1", "424B3", "424B4", "424B5", "8-K"}:
+                        offering_sm.process_filing(cik=cik, accession=accession, form_type=form_type or "", filed_date=filed_date, extracted_facts=fact_map)
+
+                    if form_upper in {"S-3", "S-3/A", "8-K", "424B1", "424B3", "424B4", "424B5"}:
+                        registration_sm.process_filing(cik=cik, accession=accession, form_type=form_type or "", filed_date=filed_date, extracted_facts=fact_map)
+
+                    if any(key in fact_map for key in ("warrant_exercise_price", "warrant_expiration", "shares_underlying", "warrants_amount", "exercise_price")):
+                        warrant_sm.process_issuance(cik=cik, accession=accession, warrant_data=fact_map)
+                finally:
+                    schema.close()
+            except Exception:  # noqa: BLE001
+                LOGGER.warning("Filing state machine update failed (accession=%s)", accession, exc_info=True)
         except Exception:  # noqa: BLE001
             LOGGER.warning("Filing document extraction failed (accession=%s)", accession, exc_info=True)
 
