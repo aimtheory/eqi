@@ -13,6 +13,7 @@ import httpx
 
 from eqi.cache import CacheStore
 from eqi.config import Settings
+from eqi.extraction import ExtractionPipeline, serialize_extraction_result
 from eqi.filings_watcher import is_dilution_relevant_form
 from eqi.rate_limiter import TokenBucketRateLimiter
 from eqi.sec_client import SecClient
@@ -204,6 +205,14 @@ def fetch_and_cache_filing_document(
         size_bytes=size_bytes,
         sha256=digest,
     )
+
+    if settings.enable_extraction and plaintext:
+        try:
+            pipeline = ExtractionPipeline(confidence_threshold=float(settings.extraction_confidence_threshold))
+            result = pipeline.extract(accession=accession, form_type=form_type or "", text=plaintext)
+            cache.update_filing_event_extracted_facts(accession, serialize_extraction_result(result))
+        except Exception:  # noqa: BLE001
+            LOGGER.warning("Filing document extraction failed (accession=%s)", accession, exc_info=True)
 
 
 class FilingDocumentWorker:

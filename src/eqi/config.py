@@ -40,6 +40,8 @@ class Settings:
     auth_default_api_access: bool = False
     api_auth_enabled: bool = False
     api_key_header: str = "X-EQI-API-Key"
+    enable_extraction: bool = False
+    extraction_confidence_threshold: float = 0.7
 
 
 def load_settings() -> Settings:
@@ -108,6 +110,8 @@ def load_settings() -> Settings:
     )
     api_auth_enabled = os.getenv("EQI_API_AUTH_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
     api_key_header = os.getenv("EQI_API_KEY_HEADER", "X-EQI-API-Key")
+    enable_extraction = os.getenv("EQI_ENABLE_EXTRACTION", "false").strip().lower() in ("1", "true", "yes", "on")
+    extraction_confidence_threshold = float(os.getenv("EQI_EXTRACTION_CONFIDENCE_THRESHOLD", "0.7"))
 
     if (auth_enabled or api_auth_enabled) and not auth_secret:
         raise ValueError("EQI_AUTH_SECRET is required when EQI_AUTH_ENABLED or EQI_API_AUTH_ENABLED is true")
@@ -147,4 +151,6 @@ def load_settings() -> Settings:
         auth_default_api_access=auth_default_api_access,
         api_auth_enabled=api_auth_enabled,
         api_key_header=api_key_header,
+        enable_extraction=enable_extraction,
+        extraction_confidence_threshold=extraction_confidence_threshold,
     )

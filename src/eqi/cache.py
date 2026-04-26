@@ -106,6 +106,7 @@ class CacheStore:
                 as_of_date TEXT,
                 tag_used_outstanding TEXT,
                 tag_used_authorized TEXT,
+                extracted_facts_json TEXT,
                 version INTEGER NOT NULL DEFAULT 1,
                 effective_from INTEGER NOT NULL,
                 effective_until INTEGER,
@@ -187,6 +188,7 @@ class CacheStore:
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id)")
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id)")
         self._migrate_filing_events_schema_if_needed()
+        self._migrate_filing_events_extracted_facts_column_if_needed()
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_filing_events_pit ON filing_events(cik, effective_from, effective_until)"
         )
@@ -224,6 +226,7 @@ class CacheStore:
                 as_of_date TEXT,
                 tag_used_outstanding TEXT,
                 tag_used_authorized TEXT,
+                extracted_facts_json TEXT,
                 version INTEGER NOT NULL DEFAULT 1,
                 effective_from INTEGER NOT NULL,
                 effective_until INTEGER,
@@ -251,6 +254,7 @@ class CacheStore:
                 as_of_date,
                 tag_used_outstanding,
                 tag_used_authorized,
+                extracted_facts_json,
                 version,
                 effective_from,
                 effective_until,
@@ -273,6 +277,7 @@ class CacheStore:
                 as_of_date,
                 tag_used_outstanding,
                 tag_used_authorized,
+                NULL,
                 1,
                 discovered_at,
                 NULL,
@@ -948,12 +953,13 @@ class CacheStore:
                     as_of_date,
                     tag_used_outstanding,
                     tag_used_authorized,
+                    extracted_facts_json,
                     version,
                     effective_from,
                     effective_until,
                     superseded_by
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
                 """,
                 (
                     accession,
@@ -971,6 +977,7 @@ class CacheStore:
                     event.get("as_of_date"),
                     event.get("tag_used_outstanding"),
                     event.get("tag_used_authorized"),
+                    event.get("extracted_facts_json"),
                     version,
                     effective_from,
                 ),
@@ -1008,6 +1015,7 @@ class CacheStore:
         copy["as_of_date"] = event.get("as_of_date")
         copy["tag_used_outstanding"] = event.get("tag_used_outstanding")
         copy["tag_used_authorized"] = event.get("tag_used_authorized")
+        copy["extracted_facts_json"] = event.get("extracted_facts_json")
         return self.insert_filing_event_version(copy)
 
     def update_filing_event_shares(
@@ -1028,6 +1036,40 @@ class CacheStore:
                 "as_of_date": as_of_date,
                 "tag_used_outstanding": tag_used_outstanding,
                 "tag_used_authorized": tag_used_authorized,
+            }
+        )
+
+    def _migrate_filing_events_extracted_facts_column_if_needed(self) -> None:
+        cols = self._filing_events_columns()
+        if not cols or "extracted_facts_json" in cols:
+            return
+        self._conn.execute("ALTER TABLE filing_events ADD COLUMN extracted_facts_json TEXT")
+
+    def insert_filing_event_extracted_facts_version(self, event: dict[str, Any]) -> int | None:
+        accession = (event.get("accession") or "").strip()
+        if not accession:
+            return None
+        current = self._conn.execute(
+            """
+            SELECT *
+            FROM filing_events
+            WHERE accession = ? AND effective_until IS NULL
+            ORDER BY version DESC, id DESC
+            LIMIT 1
+            """,
+            (accession,),
+        ).fetchone()
+        if not current:
+            return None
+        copy = dict(current)
+        copy["extracted_facts_json"] = event.get("extracted_facts_json")
+        return self.insert_filing_event_version(copy)
+
+    def update_filing_event_extracted_facts(self, accession: str, extracted_facts_json: str | None) -> None:
+        self.insert_filing_event_extracted_facts_version(
+            {
+                "accession": accession,
+                "extracted_facts_json": extracted_facts_json,
             }
         )
 

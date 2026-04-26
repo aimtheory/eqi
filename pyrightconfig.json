@@ -1,0 +1,14 @@
+{
+  "include": ["src", "tests"],
+  "extraPaths": ["src"],
+  "executionEnvironments": [
+    {
+      "root": ".",
+      "extraPaths": ["src"]
+    }
+  ],
+  "venvPath": ".",
+  "venv": ".venv",
+  "reportMissingImports": true,
+  "typeCheckingMode": "standard"
+}
