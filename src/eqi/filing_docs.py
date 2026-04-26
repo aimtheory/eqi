@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import threading
 import time
+from typing import Protocol
 
 import httpx
 
@@ -17,6 +18,10 @@ from eqi.extraction import ExtractionPipeline, serialize_extraction_result
 from eqi.filings_watcher import is_dilution_relevant_form
 from eqi.rate_limiter import TokenBucketRateLimiter
 from eqi.sec_client import SecClient
+
+
+class _TextFetcher(Protocol):
+    def fetch_text(self, url: str, *, accept: str) -> str: ...
 
 
 def _fact_map_from_result(result: object) -> dict[str, object]:
@@ -185,7 +190,7 @@ def compute_backoff_seconds(attempt: int) -> int:
 def fetch_and_cache_filing_document(
     *,
     settings: Settings,
-    sec: SecClient,
+    sec: _TextFetcher,
     cache: CacheStore,
     accession: str,
     cik: str,

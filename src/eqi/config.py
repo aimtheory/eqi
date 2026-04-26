@@ -22,6 +22,10 @@ class Settings:
     backfill_on_start: bool
     backfill_days: int
     backfill_max_events: int
+    backfill_batch_size: int = 100
+    backfill_rate_limit_rps: float = 5.0
+    backfill_start_date: str = "2021-01-01"
+    backfill_end_date: str | None = None
     enable_shares_enrichment: bool = False
     shares_enrichment_batch_ciks: int = 5
     shares_enrichment_interval_seconds: float = 60.0
@@ -67,6 +71,10 @@ def load_settings() -> Settings:
     )
     backfill_days = int(os.getenv("EQI_BACKFILL_DAYS", "7"))
     backfill_max_events = int(os.getenv("EQI_BACKFILL_MAX_EVENTS", "2000"))
+    backfill_batch_size = int(os.getenv("EQI_BACKFILL_BATCH_SIZE", "100"))
+    backfill_rate_limit_rps = float(os.getenv("EQI_BACKFILL_RATE_LIMIT_RPS", "5"))
+    backfill_start_date = os.getenv("EQI_BACKFILL_START_DATE", "2021-01-01")
+    backfill_end_date = os.getenv("EQI_BACKFILL_END_DATE", "") or None
     enable_shares_enrichment = os.getenv("EQI_ENABLE_SHARES_ENRICHMENT", "false").strip().lower() in (
         "1",
         "true",
@@ -133,6 +141,10 @@ def load_settings() -> Settings:
         backfill_on_start=backfill_on_start,
         backfill_days=backfill_days,
         backfill_max_events=backfill_max_events,
+        backfill_batch_size=backfill_batch_size,
+        backfill_rate_limit_rps=backfill_rate_limit_rps,
+        backfill_start_date=backfill_start_date,
+        backfill_end_date=backfill_end_date,
         enable_shares_enrichment=enable_shares_enrichment,
         shares_enrichment_batch_ciks=shares_enrichment_batch_ciks,
         shares_enrichment_interval_seconds=shares_enrichment_interval_seconds,

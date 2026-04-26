@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import threading
 import time
-from typing import Generator
+from typing import Any, Generator
 from urllib.parse import quote
 import httpx
 from fastapi import Body, Depends, FastAPI, Form, HTTPException, Query, Request, Response
@@ -20,6 +20,7 @@ from eqi.auth import hmac_hex, hash_password, new_token, verify_password
 from eqi.cache import CacheStore
 from eqi.ai_openai import OpenAIConfig, OpenAIError, create_response
 from eqi.config import Settings, load_settings
+from eqi.backfill_pipeline import BackfillPipeline
 from eqi.filing_docs import (
     FilingDocumentWorker,
     fetch_and_cache_filing_document,
@@ -40,6 +41,12 @@ class AIAskRequest(BaseModel):
     ticker: str = Field(..., min_length=1, description="Ticker symbol (e.g., AAPL)")
     question: str = Field(..., min_length=1, max_length=4000, description="User question about filings")
 
+
+class BackfillRequest(BaseModel):
+    start_date: str | None = Field(default=None, description="Inclusive ISO start date")
+    end_date: str | None = Field(default=None, description="Inclusive ISO end date")
+    resume: bool = Field(default=False, description="Resume from the stored checkpoint")
+
 def resolve_template_dir() -> str:
     env_dir = os.getenv("EQI_TEMPLATE_DIR")
     candidates = [
@@ -55,7 +62,7 @@ def resolve_template_dir() -> str:
     return str(Path(__file__).parent / "templates")
 
 
-TEMPLATES = Jinja2Templates(directory=resolve_template_dir())
+TEMPLATES: Any = Jinja2Templates(directory=resolve_template_dir())
 
 
 def get_settings() -> Settings:
@@ -96,6 +103,14 @@ def get_dilution_schema(settings: Settings = Depends(get_settings)) -> Generator
         yield schema
     finally:
         schema.close()
+
+
+def get_backfill_pipeline(
+    cache: CacheStore = Depends(get_cache),
+    schema: DilutionSchema = Depends(get_dilution_schema),
+    settings: Settings = Depends(get_settings),
+) -> BackfillPipeline:
+    return BackfillPipeline(cache=cache, schema=schema, settings=settings)
 
 
 def create_app() -> FastAPI:
@@ -166,9 +181,9 @@ def create_app() -> FastAPI:
             return _redirect_to_login(next_path="/")
         if settings.auth_enabled and user and not bool(user.get("ui_access")):
             return TEMPLATES.TemplateResponse(
+                request,
                 "login.html",
                 {
-                    "request": request,
                     "mode": "login",
                     "error": "UI access is not enabled for this account.",
                     "next": "/",
@@ -177,8 +192,9 @@ def create_app() -> FastAPI:
                 status_code=403,
             )
         return TEMPLATES.TemplateResponse(
+            request,
             "index.html",
-            {"request": request, "user": user, "auth_enabled": bool(settings.auth_enabled)},
+            {"user": user, "auth_enabled": bool(settings.auth_enabled)},
         )
 
     @app.get("/filings/{filing_id}", response_class=HTMLResponse)
@@ -197,12 +213,9 @@ def create_app() -> FastAPI:
         if not event:
             raise HTTPException(status_code=404, detail="Filing not found")
         return TEMPLATES.TemplateResponse(
+            request,
             "filing.html",
-            {
-                "request": request,
-                "filing": event,
-                "auth_enabled": bool(settings.auth_enabled),
-            },
+            {"filing": event, "auth_enabled": bool(settings.auth_enabled)},
         )
 
     @app.get("/login", response_class=HTMLResponse)
@@ -218,14 +231,9 @@ def create_app() -> FastAPI:
         if settings.auth_enabled and user:
             return RedirectResponse(url=next or "/", status_code=302)
         return TEMPLATES.TemplateResponse(
+            request,
             "login.html",
-            {
-                "request": request,
-                "mode": "login",
-                "error": None,
-                "next": next or "/",
-                "allow_signup": bool(settings.auth_allow_signup),
-            },
+            {"mode": "login", "error": None, "next": next or "/", "allow_signup": bool(settings.auth_allow_signup)},
         )
 
     @app.post("/login")
@@ -242,14 +250,9 @@ def create_app() -> FastAPI:
         user = cache.get_user_by_email(email)
         if not user or not verify_password(password, str(user.get("password_hash") or "")):
             return TEMPLATES.TemplateResponse(
+                request,
                 "login.html",
-                {
-                    "request": request,
-                    "mode": "login",
-                    "error": "Invalid email or password.",
-                    "next": next or "/",
-                    "allow_signup": bool(settings.auth_allow_signup),
-                },
+                {"mode": "login", "error": "Invalid email or password.", "next": next or "/", "allow_signup": bool(settings.auth_allow_signup)},
                 status_code=401,
             )
 
@@ -281,8 +284,9 @@ def create_app() -> FastAPI:
         if not settings.auth_allow_signup:
             raise HTTPException(status_code=404, detail="Signup disabled")
         return TEMPLATES.TemplateResponse(
+            request,
             "login.html",
-            {"request": request, "mode": "signup", "error": None, "next": next or "/", "allow_signup": True},
+            {"mode": "signup", "error": None, "next": next or "/", "allow_signup": True},
         )
 
     @app.post("/signup")
@@ -300,14 +304,16 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="Signup disabled")
         if cache.get_user_by_email(email):
             return TEMPLATES.TemplateResponse(
+                request,
                 "login.html",
-                {"request": request, "mode": "signup", "error": "Email already registered.", "next": next or "/", "allow_signup": True},
+                {"mode": "signup", "error": "Email already registered.", "next": next or "/", "allow_signup": True},
                 status_code=400,
             )
         if len(password) < 8:
             return TEMPLATES.TemplateResponse(
+                request,
                 "login.html",
-                {"request": request, "mode": "signup", "error": "Password must be at least 8 characters.", "next": next or "/", "allow_signup": True},
+                {"mode": "signup", "error": "Password must be at least 8 characters.", "next": next or "/", "allow_signup": True},
                 status_code=400,
             )
         user_id = cache.create_user(
@@ -370,10 +376,11 @@ def create_app() -> FastAPI:
         user = _get_session_user(request, settings=settings, cache=cache)
         if not user:
             return _redirect_to_login(next_path="/account")
-        keys = cache.list_api_keys(user_id=int(user["id"]))
+        keys = cache.list_api_keys(user_id=int(str(user["id"])))
         return TEMPLATES.TemplateResponse(
+            request,
             "account.html",
-            {"request": request, "user": user, "keys": keys, "api_key_header": settings.api_key_header},
+            {"user": user, "keys": keys, "api_key_header": settings.api_key_header},
         )
 
     @app.get("/api/v1/me")
@@ -394,7 +401,7 @@ def create_app() -> FastAPI:
         raw = f"eqi_{new_token(nbytes=24)}"
         prefix = raw[:12]
         cache.create_api_key(
-            user_id=int(user["id"]),
+            user_id=int(str(user["id"])),
             key_hmac=hmac_hex(settings.auth_secret, raw),
             prefix=prefix,
         )
@@ -406,7 +413,7 @@ def create_app() -> FastAPI:
         cache: CacheStore = Depends(get_cache),
         user: dict[str, object] = Depends(require_session_user),
     ) -> dict[str, object]:
-        cache.revoke_api_key(user_id=int(user["id"]), prefix=prefix)
+        cache.revoke_api_key(user_id=int(str(user["id"])), prefix=prefix)
         return {"status": "ok"}
 
     @app.get("/api/v1/companies/{ticker}")
@@ -735,6 +742,18 @@ def create_app() -> FastAPI:
             "store": {"total_events": int(total_events)},
             "hint": hint,
         }
+
+    @app.post("/api/v1/admin/backfill")
+    def trigger_backfill(
+        payload: BackfillRequest = Body(default_factory=BackfillRequest),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        pipeline: BackfillPipeline = Depends(get_backfill_pipeline),
+        settings: Settings = Depends(get_settings),
+    ) -> dict[str, object]:
+        start_date = payload.start_date or settings.backfill_start_date
+        end_date = payload.end_date or settings.backfill_end_date or datetime.now(timezone.utc).date().isoformat()
+        result = pipeline.resume_backfill() if payload.resume else pipeline.backfill_range(start_date, end_date)
+        return {"ok": True, "result": result.__dict__}
 
     def _ai_get_state(cache: CacheStore) -> dict[str, object]:
         return {
