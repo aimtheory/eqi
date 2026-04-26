@@ -1,0 +1,250 @@
+openapi: 3.1.0
+info:
+  title: EQI API
+  description: Equity Capital Indexer - SEC EDGAR dilution intelligence API
+  version: 1.0.0
+  contact:
+    email: support@quantifai.aimtheory.com
+
+servers:
+  - url: https://eqi.quantifai.aimtheory.com/api/v1
+    description: Production
+  - url: https://staging.eqi.quantifai.aimtheory.com/api/v1
+    description: Staging
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /dilution/{ticker}/history:
+    get:
+      summary: Get dilution rating for a specific date
+      parameters:
+        - name: ticker
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: as_of
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Dilution rating found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DilutionScore'
+        '404':
+          description: No rating found for date
+        '400':
+          description: Invalid as_of format
+
+  /dilution/{ticker}/current:
+    get:
+      summary: Get current dilution rating
+      parameters:
+        - name: ticker
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Current dilution rating
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DilutionScore'
+
+  /issuer/{ticker}/state:
+    get:
+      summary: Get issuer state snapshot
+      parameters:
+        - name: ticker
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: as_of
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Issuer state found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerState'
+
+  /offerings/{ticker}:
+    get:
+      summary: Get offerings for ticker
+      parameters:
+        - name: ticker
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: as_of
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Offerings list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Offering'
+
+  /registrations/{ticker}:
+    get:
+      summary: Get registrations for ticker
+      parameters:
+        - name: ticker
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: as_of
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Registrations list
+
+  /warrants/{ticker}:
+    get:
+      summary: Get warrants for ticker
+      parameters:
+        - name: ticker
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: as_of
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Warrants list
+
+  /convertibles/{ticker}:
+    get:
+      summary: Get convertibles for ticker
+      parameters:
+        - name: ticker
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: as_of
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Convertibles list
+
+  /filings/recent:
+    get:
+      summary: Get recent filings
+      responses:
+        '200':
+          description: Recent filings
+
+  /hotlist:
+    get:
+      summary: Get hotlist of tickers by filing activity
+      responses:
+        '200':
+          description: Hotlist
+
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: ok
+
+    DilutionScore:
+      type: object
+      properties:
+        score_id:
+          type: integer
+        ticker:
+          type: string
+        rating:
+          type: string
+          enum: [High, Medium, Low, Unknown]
+        composite_score:
+          type: number
+        offering_ability:
+          type: number
+        dilution_pct:
+          type: number
+        offering_frequency:
+          type: number
+        cash_need:
+          type: number
+        warrant_exercise_risk:
+          type: number
+        score_version_id:
+          type: string
+        effective_from:
+          type: integer
+
+    IssuerState:
+      type: object
+      properties:
+        state_id:
+          type: integer
+        ticker:
+          type: string
+        shares_outstanding:
+          type: number
+        shares_authorized:
+          type: number
+        cash_on_hand:
+          type: number
+        burn_rate:
+          type: number
+
+    Offering:
+      type: object
+      properties:
+        offering_id:
+          type: integer
+        ticker:
+          type: string
+        status:
+          type: string
+          enum: [FILED, AMENDED, EFFECTIVE, COMPLETED, WITHDRAWN]
+        shares_offered:
+          type: number
+        price_per_share:
+          type: number
