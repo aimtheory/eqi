@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import threading
 import time
+from typing import Generator
 from urllib.parse import quote
 import httpx
 from fastapi import Body, Depends, FastAPI, Form, HTTPException, Query, Request, Response
@@ -13,6 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
+from eqi.dilution_schema import DilutionSchema
 from eqi.auth import hmac_hex, hash_password, new_token, verify_password
 from eqi.cache import CacheStore
 from eqi.ai_openai import OpenAIConfig, OpenAIError, create_response
@@ -63,7 +66,7 @@ def get_rate_limiter(rps: float) -> TokenBucketRateLimiter:
     return TokenBucketRateLimiter(rate_per_sec=rps, capacity=rps)
 
 
-def get_cache(settings: Settings = Depends(get_settings)) -> CacheStore:
+def get_cache(settings: Settings = Depends(get_settings)) -> Generator[CacheStore, None, None]:
     cache = CacheStore(settings.cache_db_path)
     try:
         yield cache
@@ -85,6 +88,14 @@ def get_filings_watcher(settings: Settings = Depends(get_settings)) -> FilingsWa
 
 def get_company_service(sec_client: SecClient = Depends(get_sec_client)) -> CompanyService:
     return CompanyService(sec_client)
+
+
+def get_dilution_schema(settings: Settings = Depends(get_settings)) -> Generator[DilutionSchema, None, None]:
+    schema = DilutionSchema(settings.cache_db_path)
+    try:
+        yield schema
+    finally:
+        schema.close()
 
 
 def create_app() -> FastAPI:
@@ -425,6 +436,152 @@ def create_app() -> FastAPI:
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail="SEC data fetch failed") from exc
         return {"query": query, "limit": limit, "offset": offset, "results": results}
+
+    def _parse_as_of(as_of: str | None) -> tuple[str | None, int | None]:
+        raw = (as_of or "").strip()
+        if not raw:
+            return None, None
+        try:
+            if len(raw) == 10 and raw[4] == "-" and raw[7] == "-":
+                dt = datetime.strptime(raw, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            else:
+                dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+            return dt.strftime("%Y-%m-%d"), int(dt.timestamp())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid as_of format; use YYYY-MM-DD or ISO8601") from exc
+
+    def _cik_to_ticker_cache_key(ticker: str) -> str:
+        return ticker.strip().upper()
+
+    def _get_cik_by_ticker(ticker: str, cache: CacheStore) -> str | None:
+        norm = _cik_to_ticker_cache_key(ticker)
+        if not norm:
+            return None
+        rows = cache.list_filing_events(since_epoch=0, limit=1, forms=None, tickers=[norm])
+        if rows:
+            cik = str(rows[0].get("cik") or "").strip()
+            if cik:
+                return cik
+        return None
+
+    @app.get("/api/v1/dilution/{ticker}/history")
+    def get_dilution_history(
+        ticker: str,
+        as_of: str = Query(...),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        cache: CacheStore = Depends(get_cache),
+        schema: DilutionSchema = Depends(get_dilution_schema),
+    ) -> dict[str, object]:
+        _, as_of_ts = _parse_as_of(as_of)
+        if as_of_ts is None:
+            raise HTTPException(status_code=400, detail="as_of is required")
+        cik = _get_cik_by_ticker(ticker, cache)
+        if not cik:
+            raise HTTPException(status_code=404, detail="Ticker not found")
+        score = schema.get_dilution_score_pit(cik, as_of_ts)
+        if not score:
+            raise HTTPException(status_code=404, detail="No dilution score found for the requested date")
+        return score
+
+    @app.get("/api/v1/dilution/{ticker}/current")
+    def get_dilution_current(
+        ticker: str,
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        cache: CacheStore = Depends(get_cache),
+        schema: DilutionSchema = Depends(get_dilution_schema),
+    ) -> dict[str, object]:
+        cik = _get_cik_by_ticker(ticker, cache)
+        if not cik:
+            raise HTTPException(status_code=404, detail="Ticker not found")
+        score = schema.get_latest_dilution_score(cik)
+        if not score:
+            raise HTTPException(status_code=404, detail="No dilution score found")
+        return score
+
+    @app.get("/api/v1/issuer/{ticker}/state")
+    def get_issuer_state_history(
+        ticker: str,
+        as_of: str = Query(...),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        cache: CacheStore = Depends(get_cache),
+        schema: DilutionSchema = Depends(get_dilution_schema),
+    ) -> dict[str, object]:
+        _, as_of_ts = _parse_as_of(as_of)
+        if as_of_ts is None:
+            raise HTTPException(status_code=400, detail="as_of is required")
+        cik = _get_cik_by_ticker(ticker, cache)
+        if not cik:
+            raise HTTPException(status_code=404, detail="Ticker not found")
+        state = schema.get_issuer_state_pit(cik, as_of_ts)
+        if not state:
+            raise HTTPException(status_code=404, detail="No issuer state found for the requested date")
+        return state
+
+    @app.get("/api/v1/offerings/{ticker}")
+    def get_offerings_history(
+        ticker: str,
+        as_of: str = Query(...),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        cache: CacheStore = Depends(get_cache),
+        schema: DilutionSchema = Depends(get_dilution_schema),
+    ) -> dict[str, object]:
+        as_of_date, _ = _parse_as_of(as_of)
+        if as_of_date is None:
+            raise HTTPException(status_code=400, detail="as_of is required")
+        cik = _get_cik_by_ticker(ticker, cache)
+        if not cik:
+            raise HTTPException(status_code=404, detail="Ticker not found")
+        return {"ticker": ticker.upper(), "as_of": as_of_date, "offerings": schema.list_offerings_pit(cik, as_of_date)}
+
+    @app.get("/api/v1/registrations/{ticker}")
+    def get_registrations_history(
+        ticker: str,
+        as_of: str = Query(...),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        cache: CacheStore = Depends(get_cache),
+        schema: DilutionSchema = Depends(get_dilution_schema),
+    ) -> dict[str, object]:
+        as_of_date, _ = _parse_as_of(as_of)
+        if as_of_date is None:
+            raise HTTPException(status_code=400, detail="as_of is required")
+        cik = _get_cik_by_ticker(ticker, cache)
+        if not cik:
+            raise HTTPException(status_code=404, detail="Ticker not found")
+        return {"ticker": ticker.upper(), "as_of": as_of_date, "registrations": schema.list_registrations_pit(cik, as_of_date)}
+
+    @app.get("/api/v1/warrants/{ticker}")
+    def get_warrants_history(
+        ticker: str,
+        as_of: str = Query(...),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        cache: CacheStore = Depends(get_cache),
+        schema: DilutionSchema = Depends(get_dilution_schema),
+    ) -> dict[str, object]:
+        as_of_date, _ = _parse_as_of(as_of)
+        if as_of_date is None:
+            raise HTTPException(status_code=400, detail="as_of is required")
+        cik = _get_cik_by_ticker(ticker, cache)
+        if not cik:
+            raise HTTPException(status_code=404, detail="Ticker not found")
+        return {"ticker": ticker.upper(), "as_of": as_of_date, "warrants": schema.list_warrants_pit(cik, as_of_date)}
+
+    @app.get("/api/v1/convertibles/{ticker}")
+    def get_convertibles_history(
+        ticker: str,
+        as_of: str = Query(...),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        cache: CacheStore = Depends(get_cache),
+        schema: DilutionSchema = Depends(get_dilution_schema),
+    ) -> dict[str, object]:
+        as_of_date, _ = _parse_as_of(as_of)
+        if as_of_date is None:
+            raise HTTPException(status_code=400, detail="as_of is required")
+        cik = _get_cik_by_ticker(ticker, cache)
+        if not cik:
+            raise HTTPException(status_code=404, detail="Ticker not found")
+        return {"ticker": ticker.upper(), "as_of": as_of_date, "convertibles": schema.list_convertibles_pit(cik, as_of_date)}
 
     def parse_window_seconds(value: str) -> int:
         raw = (value or "").strip().lower()

@@ -394,6 +394,76 @@ class DilutionSchema:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def list_offerings_pit(self, cik: str, as_of_date: str) -> list[dict[str, Any]]:
+        cik_norm = self._normalize_cik(cik)
+        as_of_norm = (as_of_date or "").strip()
+        if not cik_norm or not as_of_norm:
+            return []
+        rows = self._conn.execute(
+            """
+            SELECT *
+            FROM offerings
+            WHERE cik = ?
+              AND filed_date <= ?
+              AND status != 'WITHDRAWN'
+            ORDER BY filed_date DESC, updated_at DESC, offering_id DESC
+            """,
+            (cik_norm, as_of_norm),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_registrations_pit(self, cik: str, as_of_date: str) -> list[dict[str, Any]]:
+        cik_norm = self._normalize_cik(cik)
+        as_of_norm = (as_of_date or "").strip()
+        if not cik_norm or not as_of_norm:
+            return []
+        rows = self._conn.execute(
+            """
+            SELECT *
+            FROM registrations
+            WHERE cik = ?
+              AND filed_date <= ?
+              AND status != 'WITHDRAWN'
+            ORDER BY filed_date DESC, updated_at DESC, registration_id DESC
+            """,
+            (cik_norm, as_of_norm),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_warrants_pit(self, cik: str, as_of_date: str) -> list[dict[str, Any]]:
+        cik_norm = self._normalize_cik(cik)
+        as_of_norm = (as_of_date or "").strip()
+        if not cik_norm or not as_of_norm:
+            return []
+        rows = self._conn.execute(
+            """
+            SELECT *
+            FROM warrants
+            WHERE cik = ?
+              AND issued_date <= ?
+            ORDER BY issued_date DESC, updated_at DESC, warrant_id DESC
+            """,
+            (cik_norm, as_of_norm),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_convertibles_pit(self, cik: str, as_of_date: str) -> list[dict[str, Any]]:
+        cik_norm = self._normalize_cik(cik)
+        as_of_norm = (as_of_date or "").strip()
+        if not cik_norm or not as_of_norm:
+            return []
+        rows = self._conn.execute(
+            """
+            SELECT *
+            FROM convertibles
+            WHERE cik = ?
+              AND issued_date <= ?
+            ORDER BY issued_date DESC, updated_at DESC, convertible_id DESC
+            """,
+            (cik_norm, as_of_norm),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     def insert_issuer_state(self, cik: str, ticker: str | None, state_data: dict[str, Any] | None) -> int | None:
         cik_norm = self._normalize_cik(cik)
         if not cik_norm:

@@ -1,0 +1,169 @@
+from pathlib import Path
+import time
+from datetime import datetime, timezone
+
+from fastapi.testclient import TestClient
+
+from eqi.cache import CacheStore
+from eqi.dilution_schema import DilutionSchema
+from eqi.main import create_app, get_cache
+
+
+def _seed_cache(cache: CacheStore) -> None:
+    cache.insert_filing_event(
+        {
+            "accession": "0000000000-25-000100",
+            "cik": "0000123456",
+            "ticker": "ACME",
+            "form_type": "S-1",
+            "filed_date": "2026-01-10",
+            "updated_at": "2026-01-10T12:00:00Z",
+            "index_url": "https://example.com/acme-s1",
+            "company_name": "ACME CORP",
+            "title": "S-1 Registration Statement",
+        }
+    )
+
+
+def _seed_schema(schema: DilutionSchema) -> tuple[int, int]:
+    first_id = schema.insert_dilution_score(
+        "0000123456",
+        "ACME",
+        {"offering_ability": 10, "dilution_pct": 20, "offering_frequency": 30, "cash_need": 40, "warrant_exercise_risk": 50},
+        "High",
+        "v1",
+        '{"offering_ability":1,"dilution_pct":1,"offering_frequency":1,"cash_need":1,"warrant_exercise_risk":1}',
+        None,
+    )
+    assert first_id is not None
+    time.sleep(1.1)
+    second_id = schema.insert_dilution_score(
+        "0000123456",
+        "ACME",
+        {"offering_ability": 11, "dilution_pct": 21, "offering_frequency": 31, "cash_need": 41, "warrant_exercise_risk": 51},
+        "Medium",
+        "v2",
+        '{"offering_ability":1,"dilution_pct":1,"offering_frequency":1,"cash_need":1,"warrant_exercise_risk":1}',
+        None,
+    )
+    assert second_id is not None
+    return first_id, second_id
+
+
+def test_pit_history_returns_correct_version(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    schema = DilutionSchema(str(tmp_path / "eqi.sqlite"))
+    try:
+        _seed_cache(cache)
+        first_id, _second_id = _seed_schema(schema)
+        first = schema.get_dilution_score_by_id(first_id)
+        assert first is not None
+        first_as_of = datetime.fromtimestamp(int(first["effective_from"]) + 0.5, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+
+        time.sleep(1.1)
+        schema.insert_dilution_score(
+            "0000123456",
+            "ACME",
+            {"offering_ability": 12, "dilution_pct": 22, "offering_frequency": 32, "cash_need": 42, "warrant_exercise_risk": 52},
+            "Low",
+            "v3",
+            '{"offering_ability":1,"dilution_pct":1,"offering_frequency":1,"cash_need":1,"warrant_exercise_risk":1}',
+            None,
+        )
+
+        app = create_app()
+        app.dependency_overrides[get_cache] = lambda: cache
+        app.dependency_overrides[create_app.__globals__["get_dilution_schema"]] = lambda: schema
+        client = TestClient(app)
+
+        response = client.get(f"/api/v1/dilution/ACME/history?as_of={first_as_of}")
+        assert response.status_code == 200
+        assert response.json()["score_id"] == first_id
+    finally:
+        cache.close()
+        schema.close()
+
+
+def test_pit_missing_data_returns_404(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    schema = DilutionSchema(str(tmp_path / "eqi.sqlite"))
+    try:
+        _seed_cache(cache)
+        app = create_app()
+        app.dependency_overrides[get_cache] = lambda: cache
+        app.dependency_overrides[create_app.__globals__["get_dilution_schema"]] = lambda: schema
+        client = TestClient(app)
+
+        response = client.get("/api/v1/dilution/ACME/history?as_of=2020-01-01")
+        assert response.status_code == 404
+    finally:
+        cache.close()
+        schema.close()
+
+
+def test_invalid_as_of_returns_400(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    schema = DilutionSchema(str(tmp_path / "eqi.sqlite"))
+    try:
+        _seed_cache(cache)
+        app = create_app()
+        app.dependency_overrides[get_cache] = lambda: cache
+        app.dependency_overrides[create_app.__globals__["get_dilution_schema"]] = lambda: schema
+        client = TestClient(app)
+
+        response = client.get("/api/v1/dilution/ACME/history?as_of=not-a-date")
+        assert response.status_code == 400
+    finally:
+        cache.close()
+        schema.close()
+
+
+def test_current_endpoint_returns_latest_version(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    schema = DilutionSchema(str(tmp_path / "eqi.sqlite"))
+    try:
+        _seed_cache(cache)
+        _first_id, second_id = _seed_schema(schema)
+        app = create_app()
+        app.dependency_overrides[get_cache] = lambda: cache
+        app.dependency_overrides[create_app.__globals__["get_dilution_schema"]] = lambda: schema
+        client = TestClient(app)
+
+        response = client.get("/api/v1/dilution/ACME/current")
+        assert response.status_code == 200
+        assert response.json()["score_id"] == second_id
+    finally:
+        cache.close()
+        schema.close()
+
+
+def test_inventory_pit_queries(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    try:
+        _seed_cache(cache)
+        schema.insert_offering("0000123456", "ACME", "0001", "S-1", "2026-01-05", "FILED")
+        schema.insert_offering("0000123456", "ACME", "0002", "S-1/A", "2026-02-05", "WITHDRAWN")
+        schema.insert_registration("0000123456", "ACME", "0003", "S-3", "2026-01-06", "ACTIVE")
+        schema.insert_warrant("0000123456", "ACME", "0004", "2026-01-07", "ACTIVE")
+        schema.insert_convertible("0000123456", "ACME", "0005", "2026-01-08", principal_amount=5.0)
+
+        app = create_app()
+        app.dependency_overrides[get_cache] = lambda: cache
+        app.dependency_overrides[create_app.__globals__["get_dilution_schema"]] = lambda: schema
+        client = TestClient(app)
+
+        offerings = client.get("/api/v1/offerings/ACME?as_of=2026-01-31")
+        registrations = client.get("/api/v1/registrations/ACME?as_of=2026-01-31")
+        warrants = client.get("/api/v1/warrants/ACME?as_of=2026-01-31")
+        convertibles = client.get("/api/v1/convertibles/ACME?as_of=2026-01-31")
+
+        assert offerings.status_code == registrations.status_code == warrants.status_code == convertibles.status_code == 200
+        assert len(offerings.json()["offerings"]) == 1
+        assert len(registrations.json()["registrations"]) == 1
+        assert len(warrants.json()["warrants"]) == 1
+        assert len(convertibles.json()["convertibles"]) == 1
+    finally:
+        cache.close()
+        schema.close()
