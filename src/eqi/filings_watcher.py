@@ -11,6 +11,7 @@ from eqi.cache import CacheStore
 from eqi.config import Settings
 from eqi.daily_index import master_idx_url, parse_master_idx
 from eqi.edgar_feed import parse_latest_filings_atom
+from eqi.dilution_schema import DilutionSchema
 from eqi.rate_limiter import TokenBucketRateLimiter
 from eqi.sec_client import (
     AUTHORIZED_TAGS,
@@ -55,6 +56,13 @@ class FilingsWatcher:
     def __init__(self, settings: Settings, rate_limiter: TokenBucketRateLimiter) -> None:
         self._settings = settings
         self._rate_limiter = rate_limiter
+
+    @staticmethod
+    def recompute_dilution_score(*, schema: DilutionSchema, cik: str, ticker: str | None) -> dict[str, object] | None:
+        from eqi.dilution_scoring import DilutionScoringEngine
+
+        engine = DilutionScoringEngine(schema)
+        return engine.compute_dilution_rating(cik=cik, ticker=ticker, score_version_id="v1.0")
 
     def enrich_missing_shares(self, *, sec: SecClient, cache: CacheStore) -> int:
         """Best-effort enrichment for historical events missing share facts.

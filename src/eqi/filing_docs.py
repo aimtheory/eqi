@@ -207,6 +207,7 @@ def fetch_and_cache_filing_document(
 
     event = cache.get_filing_event_by_accession(accession)
     form_type = str(event.get("form_type")) if event else None
+    event_ticker = str(event.get("ticker")) if event and event.get("ticker") else None
 
     paths = filing_doc_paths(settings, accession=accession)
     _safe_write_text(paths.raw_path, raw)
@@ -257,6 +258,10 @@ def fetch_and_cache_filing_document(
 
                     if any(key in fact_map for key in ("warrant_exercise_price", "warrant_expiration", "shares_underlying", "warrants_amount", "exercise_price")):
                         warrant_sm.process_issuance(cik=cik, accession=accession, warrant_data=fact_map)
+
+                    from eqi.filings_watcher import FilingsWatcher
+
+                    FilingsWatcher.recompute_dilution_score(schema=schema, cik=cik, ticker=event_ticker)
                 finally:
                     schema.close()
             except Exception:  # noqa: BLE001

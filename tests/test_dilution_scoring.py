@@ -1,0 +1,188 @@
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from eqi.dilution_schema import DilutionSchema
+from eqi.dilution_scoring import DilutionScoringEngine
+
+
+def _schema(tmp_path: Path) -> DilutionSchema:
+    return DilutionSchema(str(tmp_path / "eqi.sqlite"))
+
+
+def _seed_issuer(schema: DilutionSchema, *, cik: str = "0000123456", ticker: str = "ACME", shares_outstanding: float = 100.0, cash_on_hand: float = 100.0, burn_rate: float = 10.0) -> None:
+    schema.insert_issuer_state(
+        cik,
+        ticker,
+        {
+            "shares_outstanding": shares_outstanding,
+            "cash_on_hand": cash_on_hand,
+            "burn_rate": burn_rate,
+        },
+    )
+
+
+def _seed_offering(schema: DilutionSchema, *, cik: str = "0000123456", ticker: str = "ACME", accession: str, form_type: str = "S-1", status: str = "FILED", shares_offered: float = 10.0, created_at: int | None = None) -> int:
+    offering_id = schema.insert_offering(cik, ticker, accession, form_type, "2026-01-01", status, shares_offered=shares_offered)
+    assert offering_id is not None
+    if created_at is not None:
+        schema._conn.execute("UPDATE offerings SET created_at = ?, updated_at = ? WHERE offering_id = ?", (created_at, created_at, offering_id))
+        schema._conn.commit()
+    return offering_id
+
+
+def _seed_registration(schema: DilutionSchema, *, cik: str = "0000123456", ticker: str = "ACME", accession: str, status: str = "ACTIVE", shares_remaining: float = 1000.0) -> int:
+    reg_id = schema.insert_registration(
+        cik,
+        ticker,
+        accession,
+        "S-3",
+        "2026-01-01",
+        status,
+        total_shares_registered=shares_remaining,
+        shares_remaining=shares_remaining,
+    )
+    assert reg_id is not None
+    return reg_id
+
+
+def _seed_warrant(schema: DilutionSchema, *, cik: str = "0000123456", ticker: str = "ACME", accession: str, exercise_price: float = 1.0, expiration_date: str = "2026-12-31", shares_underlying: float = 100.0) -> int:
+    warrant_id = schema.insert_warrant(
+        cik,
+        ticker,
+        accession,
+        "2026-01-01",
+        "OUTSTANDING",
+        shares_underlying=shares_underlying,
+        exercise_price=exercise_price,
+        expiration_date=expiration_date,
+    )
+    assert warrant_id is not None
+    return warrant_id
+
+
+def test_offering_ability_score(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_registration(schema, accession="0001", shares_remaining=12_000_000.0)
+        _seed_offering(schema, accession="0002", form_type="424B5")
+        _seed_offering(schema, accession="0003", form_type="S-1")
+        engine = DilutionScoringEngine(schema)
+        score = engine.score_offering_ability("0000123456")
+        assert score["score"] == 100.0
+        assert score["rating"] == "High"
+    finally:
+        schema.close()
+
+
+def test_dilution_pct_score_and_boundaries(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_issuer(schema, shares_outstanding=100.0)
+        _seed_offering(schema, accession="0001", shares_offered=55.0)
+        engine = DilutionScoringEngine(schema)
+        score = engine.score_dilution_pct("0000123456")
+        assert score["rating"] == "High"
+        assert round(float(score["score"]), 6) == 55.0
+    finally:
+        schema.close()
+
+
+def test_offering_frequency_score(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        now = int(datetime.now(tz=timezone.utc).timestamp())
+        _seed_offering(schema, accession="0001", created_at=now - 5)
+        _seed_offering(schema, accession="0002", created_at=now - 10)
+        _seed_offering(schema, accession="0003", created_at=now - 15)
+        engine = DilutionScoringEngine(schema)
+        score = engine.score_offering_frequency("0000123456")
+        assert score["score"] == 100.0
+        assert score["rating"] == "High"
+    finally:
+        schema.close()
+
+
+def test_cash_need_score_missing_and_high(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        engine = DilutionScoringEngine(schema)
+        missing = engine.score_cash_need("0000123456")
+        assert missing["rating"] == "Unknown"
+
+        _seed_issuer(schema, cash_on_hand=10.0, burn_rate=5.0)
+        score = engine.score_cash_need("0000123456")
+        assert score["score"] == 100.0
+        assert score["rating"] == "High"
+    finally:
+        schema.close()
+
+
+def test_warrant_exercise_risk_without_price_and_with_price(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_warrant(schema, accession="0001", expiration_date="2026-05-01")
+        engine = DilutionScoringEngine(schema)
+        no_price = engine.score_warrant_exercise_risk("0000123456")
+        assert no_price["rating"] == "Medium"
+
+        with_price = engine.score_warrant_exercise_risk("0000123456", price=5.0)
+        assert with_price["rating"] == "High"
+    finally:
+        schema.close()
+
+
+def test_composite_rating_and_versioning(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_issuer(schema, shares_outstanding=100.0, cash_on_hand=10.0, burn_rate=5.0)
+        _seed_offering(schema, accession="0001", form_type="S-1", shares_offered=60.0)
+        _seed_offering(schema, accession="0002", form_type="424B5", shares_offered=10.0)
+        _seed_registration(schema, accession="0003", shares_remaining=11_000_000.0)
+        _seed_warrant(schema, accession="0004", expiration_date=(datetime.now(tz=timezone.utc) + timedelta(days=30)).date().isoformat())
+
+        engine = DilutionScoringEngine(schema)
+        v1 = engine.compute_dilution_rating("0000123456", "ACME", "v1.0")
+        v2 = engine.compute_dilution_rating("0000123456", "ACME", "v2.0")
+
+        assert v1["score_version_id"] == "v1.0"
+        assert v2["score_version_id"] == "v2.0"
+        assert v1["rating"] in {"High", "Medium", "Low", "Unknown"}
+        assert v2["rating"] in {"High", "Medium", "Low", "Unknown"}
+        assert v1["composite_score"] != v2["composite_score"]
+        assert schema.get_latest_dilution_score("0000123456") is not None
+    finally:
+        schema.close()
+
+
+def test_missing_data_is_graceful_and_deterministic(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        engine = DilutionScoringEngine(schema)
+        first = engine.compute_dilution_rating("0000123456", "ACME", "v1.0")
+        second = engine.compute_dilution_rating("0000123456", "ACME", "v1.0")
+        first_cmp = dict(first)
+        second_cmp = dict(second)
+        first_cmp.pop("score_id", None)
+        second_cmp.pop("score_id", None)
+        assert first_cmp == second_cmp
+        assert first["rating"] == "Unknown"
+    finally:
+        schema.close()
+
+
+def test_inserted_score_versions_are_versioned(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_issuer(schema)
+        _seed_offering(schema, accession="0001", shares_offered=10.0)
+        engine = DilutionScoringEngine(schema)
+        first = engine.compute_dilution_rating("0000123456", "ACME", "v1.0")
+        second = engine.compute_dilution_rating("0000123456", "ACME", "v1.0")
+        assert first["score_id"] is not None
+        assert second["score_id"] is not None
+        latest = schema.get_latest_dilution_score("0000123456")
+        assert latest is not None
+        assert latest["score_version_id"] == "v1.0"
+        assert latest["effective_until"] is None
+    finally:
+        schema.close()
