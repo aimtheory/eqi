@@ -62,6 +62,7 @@ def test_hotlist_returns_grouped_tickers_with_headroom(tmp_path: Path) -> None:
         tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
         tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
     )
+    assert cache.get_latest_filing_event_by_accession("0000000000-25-000001")["version"] == 2
     cache.insert_filing_event(
         {
             "accession": "0000000000-25-000002",

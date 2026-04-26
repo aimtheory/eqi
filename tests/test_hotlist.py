@@ -42,6 +42,7 @@ def test_hotlist_groups_by_ticker_and_returns_latest_event(tmp_path: Path) -> No
         tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
         tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
     )
+    assert cache.get_latest_filing_event_by_accession("0000000000-25-000002")["version"] == 2
 
     # BETA has an amended S-1, which should match a "S-1" form family query.
     cache.insert_filing_event(
@@ -75,4 +76,3 @@ def test_hotlist_groups_by_ticker_and_returns_latest_event(tmp_path: Path) -> No
     # list_filing_events should treat "S-1" as a prefix match, so it includes S-1/A.
     filings = cache.list_filing_events(since_epoch=0, limit=10, forms=["S-1"])
     assert any(row["form_type"] == "S-1/A" for row in filings)
-

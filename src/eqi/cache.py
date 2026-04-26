@@ -53,6 +53,7 @@ class CacheStore:
                 if not _is_locked_operational_error(exc) or attempt >= len(_SQLITE_WRITE_RETRY_DELAYS_SECONDS):
                     raise
                 time.sleep(_SQLITE_WRITE_RETRY_DELAYS_SECONDS[attempt])
+        raise RuntimeError("unreachable")
 
     def _write(self, sql: str, params: tuple[Any, ...] = ()) -> sqlite3.Cursor:
         def op() -> sqlite3.Cursor:
@@ -86,7 +87,7 @@ class CacheStore:
             """
             CREATE TABLE IF NOT EXISTS filing_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                accession TEXT UNIQUE NOT NULL,
+                accession TEXT NOT NULL,
                 cik TEXT NOT NULL,
                 ticker TEXT,
                 form_type TEXT NOT NULL,
@@ -100,7 +101,12 @@ class CacheStore:
                 shares_authorized REAL,
                 as_of_date TEXT,
                 tag_used_outstanding TEXT,
-                tag_used_authorized TEXT
+                tag_used_authorized TEXT,
+                version INTEGER NOT NULL DEFAULT 1,
+                effective_from INTEGER NOT NULL,
+                effective_until INTEGER,
+                superseded_by INTEGER,
+                UNIQUE(accession, version)
             )
             """
         )
@@ -176,7 +182,103 @@ class CacheStore:
         )
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id)")
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id)")
+        self._migrate_filing_events_schema_if_needed()
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_filing_events_pit ON filing_events(cik, effective_from, effective_until)"
+        )
         self._conn.commit()
+
+    def _filing_events_columns(self) -> set[str]:
+        rows = self._conn.execute("PRAGMA table_info(filing_events)").fetchall()
+        return {str(row["name"]) for row in rows if row and row["name"]}
+
+    def _migrate_filing_events_schema_if_needed(self) -> None:
+        cols = self._filing_events_columns()
+        if not cols:
+            return
+        required = {"version", "effective_from", "effective_until", "superseded_by"}
+        if required.issubset(cols):
+            return
+
+        self._conn.execute("DROP TABLE IF EXISTS filing_events_v2")
+        self._conn.execute(
+            """
+            CREATE TABLE filing_events_v2 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                accession TEXT NOT NULL,
+                cik TEXT NOT NULL,
+                ticker TEXT,
+                form_type TEXT NOT NULL,
+                filed_date TEXT,
+                updated_at TEXT,
+                index_url TEXT,
+                company_name TEXT,
+                title TEXT,
+                discovered_at INTEGER NOT NULL,
+                shares_outstanding REAL,
+                shares_authorized REAL,
+                as_of_date TEXT,
+                tag_used_outstanding TEXT,
+                tag_used_authorized TEXT,
+                version INTEGER NOT NULL DEFAULT 1,
+                effective_from INTEGER NOT NULL,
+                effective_until INTEGER,
+                superseded_by INTEGER,
+                UNIQUE(accession, version)
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            INSERT INTO filing_events_v2 (
+                id,
+                accession,
+                cik,
+                ticker,
+                form_type,
+                filed_date,
+                updated_at,
+                index_url,
+                company_name,
+                title,
+                discovered_at,
+                shares_outstanding,
+                shares_authorized,
+                as_of_date,
+                tag_used_outstanding,
+                tag_used_authorized,
+                version,
+                effective_from,
+                effective_until,
+                superseded_by
+            )
+            SELECT
+                id,
+                accession,
+                cik,
+                ticker,
+                form_type,
+                filed_date,
+                updated_at,
+                index_url,
+                company_name,
+                title,
+                discovered_at,
+                shares_outstanding,
+                shares_authorized,
+                as_of_date,
+                tag_used_outstanding,
+                tag_used_authorized,
+                1,
+                discovered_at,
+                NULL,
+                NULL
+            FROM filing_events
+            ORDER BY id ASC
+            """
+        )
+        self._conn.execute("DROP TABLE filing_events")
+        self._conn.execute("ALTER TABLE filing_events_v2 RENAME TO filing_events")
 
     def get_state(self, key: str) -> Any | None:
         row = self._conn.execute(
@@ -333,7 +435,7 @@ class CacheStore:
         return d
 
     def count_filing_events(self) -> int:
-        row = self._conn.execute("SELECT COUNT(*) AS cnt FROM filing_events").fetchone()
+        row = self._conn.execute("SELECT COUNT(*) AS cnt FROM filing_events WHERE effective_until IS NULL").fetchone()
         if not row:
             return 0
         return int(row["cnt"] or 0)
@@ -369,15 +471,69 @@ class CacheStore:
         return d
 
     def get_filing_event_by_accession(self, accession: str) -> dict[str, Any] | None:
+        return self.get_latest_filing_event_by_accession(accession)
+
+    def get_latest_filing_event_by_accession(self, accession: str) -> dict[str, Any] | None:
         accession = (accession or "").strip()
         if not accession:
             return None
-        row = self._conn.execute("SELECT * FROM filing_events WHERE accession = ?", (accession,)).fetchone()
+        row = self._conn.execute(
+            """
+            SELECT *
+            FROM filing_events
+            WHERE accession = ? AND effective_until IS NULL
+            ORDER BY version DESC, id DESC
+            LIMIT 1
+            """,
+            (accession,),
+        ).fetchone()
         if not row:
             return None
         d = dict(row)
         d["company_name"] = _normalize_company_name(d.get("company_name"))
         return d
+
+    def get_filing_event_by_accession_pit(self, accession: str, as_of_timestamp: int) -> dict[str, Any] | None:
+        accession = (accession or "").strip()
+        if not accession:
+            return None
+        row = self._conn.execute(
+            """
+            SELECT *
+            FROM filing_events
+            WHERE accession = ?
+              AND effective_from <= ?
+              AND (effective_until IS NULL OR effective_until > ?)
+            ORDER BY version DESC, id DESC
+            LIMIT 1
+            """,
+            (accession, int(as_of_timestamp), int(as_of_timestamp)),
+        ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["company_name"] = _normalize_company_name(d.get("company_name"))
+        return d
+
+    def list_filing_events_pit(self, *, cik: str, as_of_timestamp: int) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            """
+            SELECT e.*, d.status AS doc_status, d.fetched_at AS doc_fetched_at
+            FROM filing_events e
+            LEFT JOIN filing_documents d ON d.accession = e.accession
+            WHERE e.cik = ?
+              AND e.effective_from <= ?
+              AND (e.effective_until IS NULL OR e.effective_until > ?)
+            ORDER BY e.discovered_at DESC, e.id DESC
+            """,
+            (cik, int(as_of_timestamp), int(as_of_timestamp)),
+        ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            d = dict(row)
+            d["company_name"] = _normalize_company_name(d.get("company_name"))
+            out.append(d)
+        return out
 
     def get_filing_document(self, accession: str) -> dict[str, Any] | None:
         accession = (accession or "").strip()
@@ -590,7 +746,8 @@ class CacheStore:
             SELECT COUNT(DISTINCT cik) AS cnt
             FROM filing_events
             WHERE
-                ticker IS NOT NULL
+                effective_until IS NULL
+                AND ticker IS NOT NULL
                 AND (shares_outstanding IS NULL OR shares_authorized IS NULL)
             """
         ).fetchone()
@@ -611,7 +768,8 @@ class CacheStore:
                 SELECT cik, MAX(discovered_at) AS last_seen
                 FROM filing_events
                 WHERE
-                    ticker IS NOT NULL
+                    effective_until IS NULL
+                    AND ticker IS NOT NULL
                     AND (shares_outstanding IS NULL OR shares_authorized IS NULL)
                 GROUP BY cik
                 ORDER BY last_seen DESC
@@ -633,30 +791,30 @@ class CacheStore:
         tag_used_authorized: str | None,
     ) -> int:
         """Fill missing share fields for all events of a given issuer."""
-        cur = self._write(
+        rows = self._conn.execute(
             """
-            UPDATE filing_events
-            SET
-                shares_outstanding = ?,
-                shares_authorized = ?,
-                as_of_date = ?,
-                tag_used_outstanding = ?,
-                tag_used_authorized = ?
+            SELECT *
+            FROM filing_events
             WHERE
                 cik = ?
+                AND effective_until IS NULL
                 AND ticker IS NOT NULL
                 AND (shares_outstanding IS NULL OR shares_authorized IS NULL)
+            ORDER BY discovered_at ASC, id ASC
             """,
-            (
-                shares_outstanding,
-                shares_authorized,
-                as_of_date,
-                tag_used_outstanding,
-                tag_used_authorized,
-                cik,
-            ),
-        )
-        return int(cur.rowcount or 0)
+            (cik,),
+        ).fetchall()
+        updated = 0
+        for row in rows:
+            event = dict(row)
+            event["shares_outstanding"] = shares_outstanding
+            event["shares_authorized"] = shares_authorized
+            event["as_of_date"] = as_of_date
+            event["tag_used_outstanding"] = tag_used_outstanding
+            event["tag_used_authorized"] = tag_used_authorized
+            if self.insert_filing_event_shares_version(event) is not None:
+                updated += 1
+        return updated
 
     def get_json(self, key: str) -> Any | None:
         now = int(time.time())
@@ -693,6 +851,12 @@ class CacheStore:
         Returns the new row id if inserted, otherwise None.
         """
         now = int(time.time())
+        accession = (event.get("accession") or "").strip()
+        if not accession:
+            return None
+        existing = self._conn.execute("SELECT 1 FROM filing_events WHERE accession = ? LIMIT 1", (accession,)).fetchone()
+        if existing:
+            return None
         cur = self._write(
             """
             INSERT OR IGNORE INTO filing_events (
@@ -705,12 +869,16 @@ class CacheStore:
                 index_url,
                 company_name,
                 title,
-                discovered_at
+                discovered_at,
+                version,
+                effective_from,
+                effective_until,
+                superseded_by
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, NULL)
             """,
             (
-                event.get("accession"),
+                accession,
                 event.get("cik"),
                 event.get("ticker"),
                 event.get("form_type"),
@@ -720,11 +888,123 @@ class CacheStore:
                 event.get("company_name"),
                 event.get("title"),
                 now,
+                now,
             ),
         )
         if cur.rowcount == 0:
             return None
         return int(cur.lastrowid or 0)
+
+    def insert_filing_event_version(self, event: dict[str, Any]) -> int | None:
+        accession = (event.get("accession") or "").strip()
+        if not accession:
+            return None
+
+        def op() -> int | None:
+            now = int(time.time())
+            self._conn.execute("BEGIN IMMEDIATE")
+            current = self._conn.execute(
+                """
+                SELECT *
+                FROM filing_events
+                WHERE accession = ? AND effective_until IS NULL
+                ORDER BY version DESC, id DESC
+                LIMIT 1
+                """,
+                (accession,),
+            ).fetchone()
+            if current:
+                version = int(current["version"] or 1) + 1
+                discovered_at = int(current["discovered_at"] or now)
+                effective_from = now
+            else:
+                prev = self._conn.execute(
+                    "SELECT COALESCE(MAX(version), 0) AS max_version FROM filing_events WHERE accession = ?",
+                    (accession,),
+                ).fetchone()
+                version = int(prev["max_version"] or 0) + 1 if prev else 1
+                discovered_at = int(event.get("discovered_at") or now)
+                effective_from = int(event.get("effective_from") or discovered_at)
+
+            cur = self._conn.execute(
+                """
+                INSERT INTO filing_events (
+                    accession,
+                    cik,
+                    ticker,
+                    form_type,
+                    filed_date,
+                    updated_at,
+                    index_url,
+                    company_name,
+                    title,
+                    discovered_at,
+                    shares_outstanding,
+                    shares_authorized,
+                    as_of_date,
+                    tag_used_outstanding,
+                    tag_used_authorized,
+                    version,
+                    effective_from,
+                    effective_until,
+                    superseded_by
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+                """,
+                (
+                    accession,
+                    event.get("cik"),
+                    event.get("ticker"),
+                    event.get("form_type"),
+                    event.get("filed_date"),
+                    event.get("updated_at"),
+                    event.get("index_url"),
+                    event.get("company_name"),
+                    event.get("title"),
+                    discovered_at,
+                    event.get("shares_outstanding"),
+                    event.get("shares_authorized"),
+                    event.get("as_of_date"),
+                    event.get("tag_used_outstanding"),
+                    event.get("tag_used_authorized"),
+                    version,
+                    effective_from,
+                ),
+            )
+            new_id = int(cur.lastrowid or 0)
+            if current:
+                self._conn.execute(
+                    "UPDATE filing_events SET effective_until = ?, superseded_by = ? WHERE id = ?",
+                    (effective_from, new_id, int(current["id"])),
+                )
+            self._conn.commit()
+            return new_id
+
+        return self._retry_locked_write(op)
+
+    def insert_filing_event_shares_version(self, event: dict[str, Any]) -> int | None:
+        accession = (event.get("accession") or "").strip()
+        if not accession:
+            return None
+        current = self._conn.execute(
+            """
+            SELECT *
+            FROM filing_events
+            WHERE accession = ? AND effective_until IS NULL
+            ORDER BY version DESC, id DESC
+            LIMIT 1
+            """,
+            (accession,),
+        ).fetchone()
+        if not current:
+            return None
+        copy = dict(current)
+        copy["shares_outstanding"] = event.get("shares_outstanding")
+        copy["shares_authorized"] = event.get("shares_authorized")
+        copy["as_of_date"] = event.get("as_of_date")
+        copy["tag_used_outstanding"] = event.get("tag_used_outstanding")
+        copy["tag_used_authorized"] = event.get("tag_used_authorized")
+        return self.insert_filing_event_version(copy)
 
     def update_filing_event_shares(
         self,
@@ -736,25 +1016,15 @@ class CacheStore:
         tag_used_outstanding: str | None,
         tag_used_authorized: str | None,
     ) -> None:
-        self._write(
-            """
-            UPDATE filing_events
-            SET
-                shares_outstanding = ?,
-                shares_authorized = ?,
-                as_of_date = ?,
-                tag_used_outstanding = ?,
-                tag_used_authorized = ?
-            WHERE accession = ?
-            """,
-            (
-                shares_outstanding,
-                shares_authorized,
-                as_of_date,
-                tag_used_outstanding,
-                tag_used_authorized,
-                accession,
-            ),
+        self.insert_filing_event_shares_version(
+            {
+                "accession": accession,
+                "shares_outstanding": shares_outstanding,
+                "shares_authorized": shares_authorized,
+                "as_of_date": as_of_date,
+                "tag_used_outstanding": tag_used_outstanding,
+                "tag_used_authorized": tag_used_authorized,
+            }
         )
 
     def list_filing_events(
@@ -765,7 +1035,7 @@ class CacheStore:
         forms: list[str] | None = None,
         tickers: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        where = ["e.discovered_at >= ?"]
+        where = ["e.discovered_at >= ?", "e.effective_until IS NULL"]
         params: list[Any] = [since_epoch]
         if forms:
             # Support both exact matches and "prefix family" queries (e.g., S-1 matches S-1/A).
@@ -802,7 +1072,7 @@ class CacheStore:
         forms: list[str] | None = None,
         tickers: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        where = ["e.id > ?"]
+        where = ["e.id > ?", "e.effective_until IS NULL"]
         params: list[Any] = [after_id]
         if forms:
             like_terms = [f if any(ch in f for ch in ("%","_")) else f"{f}%" for f in forms]
@@ -837,7 +1107,7 @@ class CacheStore:
         min_events: int = 1,
         forms: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        where = ["discovered_at >= ?", "ticker IS NOT NULL"]
+        where = ["discovered_at >= ?", "ticker IS NOT NULL", "effective_until IS NULL"]
         params: list[Any] = [since_epoch]
         if forms:
             like_terms = [f if any(ch in f for ch in ("%","_")) else f"{f}%" for f in forms]
