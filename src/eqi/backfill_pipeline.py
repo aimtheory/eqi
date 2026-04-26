@@ -14,6 +14,7 @@ from eqi.config import Settings
 from eqi.dilution_schema import DilutionSchema
 from eqi.filing_docs import compute_backoff_seconds, fetch_and_cache_filing_document, filing_doc_paths, submission_txt_url
 from eqi.filings_watcher import is_dilution_relevant_form
+from eqi.price_feed import create_price_feed
 from eqi.rate_limiter import TokenBucketRateLimiter
 from eqi.sec_client import SecClient
 
@@ -172,6 +173,12 @@ class BackfillPipeline:
         self._cache = cache
         self._schema = schema
         self._settings = settings
+        self._price_feed = create_price_feed(
+            provider=settings.price_feed_provider,
+            polygon_api_key=settings.polygon_api_key,
+            polygon_base_url=settings.polygon_base_url,
+            timeout_seconds=settings.price_feed_timeout_seconds,
+        )
         rate = min(5.0, max(0.1, float(settings.backfill_rate_limit_rps)))
         self._rate_limiter: _AcquireLimiter = TokenBucketRateLimiter(rate_per_sec=rate, capacity=rate)
         self._sec: Any = SecClient(settings=settings, cache=cache, rate_limiter=None)
@@ -288,7 +295,7 @@ class BackfillPipeline:
             )
             if any(key in facts for key in ("warrant_exercise_price", "warrant_expiration", "shares_underlying", "warrants_amount", "exercise_price")):
                 WarrantStateMachine(self._schema).process_issuance(entry.cik, entry.accession, facts)
-            DilutionScoringEngine(self._schema).compute_dilution_rating(entry.cik, None, "v1.0")
+            DilutionScoringEngine(self._schema, price_feed=self._price_feed).compute_dilution_rating(entry.cik, None, "v1.0")
 
         return True, True
 
