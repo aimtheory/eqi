@@ -416,3 +416,98 @@ def test_walk_forward_validation_pack_rejects_without_labels_and_controls(tmp_pa
     finally:
         schema.close()
         cache.close()
+
+
+def test_deterministic_signal_contract_serializes_with_no_llm_execution_path(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    try:
+        cache.insert_filing_event(
+            {
+                "accession": "0000000000-26-000020",
+                "cik": "0000123456",
+                "ticker": "ACME",
+                "form_type": "S-1",
+                "filed_date": "2026-02-03",
+                "updated_at": "2026-02-03T12:00:00Z",
+                "index_url": "https://example.com/acme-s1",
+                "company_name": "ACME CORP",
+                "title": "S-1 Registration Statement",
+            }
+        )
+        schema.insert_issuer_state("0000123456", "ACME", {"shares_outstanding": 1_000_000, "shares_authorized": 2_000_000})
+        schema.insert_dilution_score(
+            "0000123456",
+            "ACME",
+            {"offering_ability": 1, "dilution_pct": 1, "offering_frequency": 1, "cash_need": 1, "warrant_exercise_risk": 1},
+            "Low",
+            "v1.0",
+            '{"offering_ability":1,"dilution_pct":1,"offering_frequency":1,"cash_need":1,"warrant_exercise_risk":1}',
+            None,
+        )
+
+        contract = cache.deterministic_signal_contract(source_start="2026-02-01", source_end="2026-02-28")
+        contract2 = cache.deterministic_signal_contract(source_start="2026-02-01", source_end="2026-02-28")
+
+        assert contract["contract_name"] == "eqi_dilution_signal_v1"
+        assert contract["deterministic"] is True
+        assert contract["execution_path"]["llm_allowed"] is False
+        assert contract["execution_path"]["agent_allowed"] is False
+        assert contract["serialization"]["format"] == "canonical_json"
+        assert len(contract["serialization"]["sha256"]) == 64
+        assert contract["serialization"]["sha256"] == contract2["serialization"]["sha256"]
+        assert contract["inputs"]["required_tables"] == ["filing_events", "dilution_scores", "issuer_state"]
+    finally:
+        schema.close()
+        cache.close()
+
+
+def test_paper_shadow_gate_rejects_and_accepts_by_manifest_and_evidence(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    try:
+        cache.insert_filing_event(
+            {
+                "accession": "0000000000-26-000021",
+                "cik": "0000123456",
+                "ticker": "ACME",
+                "form_type": "S-1",
+                "filed_date": "2026-02-03",
+                "updated_at": "2026-02-03T12:00:00Z",
+                "index_url": "https://example.com/acme-s1",
+                "company_name": "ACME CORP",
+                "title": "S-1 Registration Statement",
+            }
+        )
+        schema.insert_issuer_state("0000123456", "ACME", {"shares_outstanding": 1_000_000, "shares_authorized": 2_000_000})
+        schema.insert_dilution_score(
+            "0000123456",
+            "ACME",
+            {"offering_ability": 1, "dilution_pct": 1, "offering_frequency": 1, "cash_need": 1, "warrant_exercise_risk": 1},
+            "Low",
+            "v1.0",
+            '{"offering_ability":1,"dilution_pct":1,"offering_frequency":1,"cash_need":1,"warrant_exercise_risk":1}',
+            None,
+        )
+
+        rejected = cache.paper_shadow_gate(source_start="2026-02-01", source_end="2026-02-28")
+        accepted = cache.paper_shadow_gate(
+            source_start="2026-02-01",
+            source_end="2026-02-28",
+            validation_evidence_ref="evidence-pack-sha256:abc123",
+            validation_status="APPROVED",
+            paper_decision="APPROVED",
+        )
+
+        assert rejected["decision"] == "REJECTED"
+        rejected_stop_gates = {gate["name"] for gate in rejected["quality_gates"] if gate["status"] == "STOP"}
+        assert "validation_evidence_ref_present" in rejected_stop_gates
+        assert "validation_evidence_approved" in rejected_stop_gates
+        assert accepted["decision"] == "ACCEPTED"
+        assert accepted["stop_the_line"] is False
+        assert accepted["validation_evidence_ref"] == "evidence-pack-sha256:abc123"
+    finally:
+        schema.close()
+        cache.close()

@@ -272,3 +272,35 @@ def test_walk_forward_endpoint_rejects_inverted_source_window(tmp_path: Path) ->
     finally:
         cache.close()
         schema.close()
+
+
+def test_signal_contract_and_paper_gate_endpoints(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    try:
+        _seed_cache(cache)
+        _seed_schema(schema)
+        schema.insert_issuer_state("0000123456", "ACME", {"shares_outstanding": 1_000_000, "shares_authorized": 2_000_000})
+
+        app = create_app()
+        app.dependency_overrides[get_cache] = lambda: cache
+        app.dependency_overrides[create_app.__globals__["get_dilution_schema"]] = lambda: schema
+        client = TestClient(app)
+
+        contract_response = client.get("/api/v1/signals/contract?source_start=2026-01-01&source_end=2026-01-31")
+        gate_response = client.get("/api/v1/signals/paper-gate?source_start=2026-01-01&source_end=2026-01-31")
+
+        assert contract_response.status_code == 200
+        contract = contract_response.json()
+        assert contract["contract_name"] == "eqi_dilution_signal_v1"
+        assert contract["execution_path"]["llm_allowed"] is False
+        assert contract["execution_path"]["agent_allowed"] is False
+        assert gate_response.status_code == 200
+        gate = gate_response.json()
+        assert gate["decision"] == "REJECTED"
+        assert gate["stop_the_line"] is True
+        assert gate["contract_sha256"] == contract["serialization"]["sha256"]
+    finally:
+        cache.close()
+        schema.close()

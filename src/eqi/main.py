@@ -629,6 +629,44 @@ def create_app() -> FastAPI:
             min_temporal_folds=min_temporal_folds,
         )
 
+    @app.get("/api/v1/signals/contract")
+    def get_signal_contract(
+        source_start: str | None = Query(None),
+        source_end: str | None = Query(None),
+        extraction_version: str = Query("deterministic", min_length=1),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, object]:
+        start_date, _ = _parse_as_of(source_start) if source_start else (None, None)
+        end_date, _ = _parse_as_of(source_end) if source_end else (None, None)
+        if start_date and end_date and start_date > end_date:
+            raise HTTPException(status_code=400, detail="source_start must be <= source_end")
+        return cache.deterministic_signal_contract(
+            source_start=start_date,
+            source_end=end_date,
+            extraction_version=extraction_version,
+        )
+
+    @app.get("/api/v1/signals/paper-gate")
+    def get_signal_paper_gate(
+        validation_evidence_ref: str | None = Query(None),
+        source_start: str | None = Query(None),
+        source_end: str | None = Query(None),
+        extraction_version: str = Query("deterministic", min_length=1),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, object]:
+        start_date, _ = _parse_as_of(source_start) if source_start else (None, None)
+        end_date, _ = _parse_as_of(source_end) if source_end else (None, None)
+        if start_date and end_date and start_date > end_date:
+            raise HTTPException(status_code=400, detail="source_start must be <= source_end")
+        return cache.paper_shadow_gate(
+            validation_evidence_ref=validation_evidence_ref,
+            source_start=start_date,
+            source_end=end_date,
+            extraction_version=extraction_version,
+        )
+
     def parse_window_seconds(value: str) -> int:
         raw = (value or "").strip().lower()
         if not raw:
@@ -727,6 +765,8 @@ def create_app() -> FastAPI:
         offering_fact_coverage = cache.offering_fact_coverage_summary()
         pit_manifest = cache.pit_dataset_manifest()
         walk_forward_validation = cache.walk_forward_validation_evidence_pack()
+        signal_contract = cache.deterministic_signal_contract()
+        signal_paper_gate = cache.paper_shadow_gate()
 
         hint = None
         if total_events == 0:
@@ -797,6 +837,18 @@ def create_app() -> FastAPI:
                 "stop_the_line": walk_forward_validation["stop_the_line"],
                 "paper_trading_eligibility": walk_forward_validation["paper_trading_eligibility"],
                 "walk_forward_results": walk_forward_validation["walk_forward_results"],
+            },
+            "signal_contract": {
+                "contract_name": signal_contract["contract_name"],
+                "contract_version": signal_contract["contract_version"],
+                "sha256": signal_contract["serialization"]["sha256"],
+                "deterministic": signal_contract["deterministic"],
+                "execution_path": signal_contract["execution_path"],
+            },
+            "signal_paper_gate": {
+                "decision": signal_paper_gate["decision"],
+                "stop_the_line": signal_paper_gate["stop_the_line"],
+                "contract_sha256": signal_paper_gate["contract_sha256"],
             },
             "store": {"total_events": int(total_events)},
             "hint": hint,

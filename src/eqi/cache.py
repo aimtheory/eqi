@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -11,6 +12,11 @@ _STATE_SUFFIX_RE = re.compile(r"\s*[\\/]{1}([A-Z]{2})[\\/]{1}\s*$")
 _SQLITE_BUSY_TIMEOUT_MS = 5000
 _SQLITE_WRITE_RETRY_DELAYS_SECONDS = (0.05, 0.1, 0.2, 0.4, 0.8)
 _T = TypeVar("_T")
+
+
+def _canonical_json_sha256(payload: Any) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _is_locked_operational_error(exc: sqlite3.OperationalError) -> bool:
@@ -1343,6 +1349,180 @@ class CacheStore:
             },
             "validation_status": "REJECTED",
             "stop_the_line": True,
+        }
+
+    def deterministic_signal_contract(
+        self,
+        *,
+        source_start: str | None = None,
+        source_end: str | None = None,
+        extraction_version: str = "deterministic",
+    ) -> dict[str, Any]:
+        """Return the deterministic EQI dilution signal contract for paper/shadow consumers."""
+        manifest = self.pit_dataset_manifest(
+            source_start=source_start,
+            source_end=source_end,
+            extraction_version=extraction_version,
+        )
+        validation = self.walk_forward_validation_evidence_pack(
+            source_start=source_start,
+            source_end=source_end,
+            extraction_version=extraction_version,
+        )
+        manifest_ref_payload = {
+            "dataset": manifest["dataset"],
+            "manifest_version": manifest["manifest_version"],
+            "extraction_version": manifest["extraction_version"],
+            "generated_at": manifest["generated_at"],
+            "source_window": manifest["source_window"],
+            "counts": manifest["counts"],
+            "missingness": manifest["missingness"],
+            "quality_status": manifest["quality_status"],
+            "stop_the_line": manifest["stop_the_line"],
+        }
+        evidence_ref_payload = {
+            "dataset": validation["dataset"],
+            "pack_version": validation["pack_version"],
+            "extraction_version": validation["extraction_version"],
+            "generated_at": validation["generated_at"],
+            "source_window": validation["source_window"],
+            "validation_status": validation["validation_status"],
+            "paper_trading_eligibility": validation["paper_trading_eligibility"],
+            "walk_forward_results": validation["walk_forward_results"],
+            "stop_the_line": validation["stop_the_line"],
+        }
+        contract_body: dict[str, Any] = {
+            "contract_version": "1.0",
+            "contract_name": "eqi_dilution_signal_v1",
+            "dataset": "eqi_pit_dilution",
+            "run_modes": ["paper", "shadow"],
+            "deterministic": True,
+            "execution_path": {
+                "llm_allowed": False,
+                "agent_allowed": False,
+                "order_generation_allowed": False,
+                "description": "EQI emits numeric dilution signal payloads only; execution remains downstream and gated.",
+            },
+            "inputs": {
+                "pit_manifest_ref": _canonical_json_sha256(manifest_ref_payload),
+                "validation_evidence_ref": _canonical_json_sha256(evidence_ref_payload),
+                "source_window": manifest["source_window"],
+                "extraction_version": extraction_version,
+                "required_tables": ["filing_events", "dilution_scores", "issuer_state"],
+            },
+            "signal": {
+                "id": "eqi.dilution.composite.v1",
+                "entity_key": "ticker",
+                "timestamp_key": "as_of",
+                "score_fields": [
+                    "composite_score",
+                    "offering_ability",
+                    "dilution_pct",
+                    "offering_frequency",
+                    "cash_need",
+                    "warrant_exercise_risk",
+                ],
+                "rating_field": "rating",
+                "direction": "higher_score_means_higher_dilution_risk",
+            },
+            "paper_shadow_gate": {
+                "requires_locked_dataset_manifest": True,
+                "requires_validation_evidence_ref": True,
+                "requires_no_llm_or_agent_execution_path": True,
+                "requires_validation_approval": True,
+            },
+        }
+        return {
+            **contract_body,
+            "serialization": {
+                "format": "canonical_json",
+                "sort_keys": True,
+                "separators": [",", ":"],
+                "sha256": _canonical_json_sha256(contract_body),
+            },
+        }
+
+    def paper_shadow_gate(
+        self,
+        *,
+        validation_evidence_ref: str | None = None,
+        source_start: str | None = None,
+        source_end: str | None = None,
+        extraction_version: str = "deterministic",
+        validation_status: str | None = None,
+        paper_decision: str | None = None,
+    ) -> dict[str, Any]:
+        """Return a fail-closed paper/shadow gate for deterministic EQI signals."""
+        contract = self.deterministic_signal_contract(
+            source_start=source_start,
+            source_end=source_end,
+            extraction_version=extraction_version,
+        )
+        manifest = self.pit_dataset_manifest(
+            source_start=source_start,
+            source_end=source_end,
+            extraction_version=extraction_version,
+        )
+        validation = self.walk_forward_validation_evidence_pack(
+            source_start=source_start,
+            source_end=source_end,
+            extraction_version=extraction_version,
+        )
+        observed_validation_status = (validation_status or str(validation["validation_status"])).upper()
+        observed_paper_decision = (
+            paper_decision or str(validation["paper_trading_eligibility"]["decision"])
+        ).upper()
+        gates: list[dict[str, Any]] = []
+
+        def add_gate(name: str, status: str, observed: Any, threshold: str, message: str) -> None:
+            gates.append({"name": name, "status": status, "observed": observed, "threshold": threshold, "message": message})
+
+        add_gate(
+            "dataset_manifest_locked",
+            "PASS" if not manifest["stop_the_line"] else "STOP",
+            manifest["quality_status"],
+            "manifest stop_the_line=false",
+            "Paper/shadow signals require a locked PIT manifest without stop-the-line gaps.",
+        )
+        add_gate(
+            "validation_evidence_ref_present",
+            "PASS" if bool((validation_evidence_ref or "").strip()) else "STOP",
+            bool((validation_evidence_ref or "").strip()),
+            "non-empty validation evidence reference",
+            "Paper/shadow promotion requires an immutable validation evidence reference.",
+        )
+        add_gate(
+            "validation_evidence_approved",
+            "PASS" if observed_validation_status == "APPROVED" else "STOP",
+            observed_validation_status,
+            "APPROVED",
+            "Validation evidence must approve the signal before paper/shadow use.",
+        )
+        add_gate(
+            "paper_trading_eligibility_approved",
+            "PASS" if observed_paper_decision in {"APPROVED", "ELIGIBLE"} else "STOP",
+            observed_paper_decision,
+            "APPROVED or ELIGIBLE",
+            "Paper-trading eligibility must be explicitly approved by validation evidence.",
+        )
+        add_gate(
+            "no_llm_or_agent_execution_path",
+            "PASS" if not contract["execution_path"]["llm_allowed"] and not contract["execution_path"]["agent_allowed"] else "STOP",
+            contract["execution_path"],
+            "llm_allowed=false and agent_allowed=false",
+            "The signal contract must keep LLM/agent logic out of paper/shadow execution paths.",
+        )
+        stop = any(gate["status"] == "STOP" for gate in gates)
+        return {
+            "gate_version": "1.0",
+            "contract_name": contract["contract_name"],
+            "contract_sha256": contract["serialization"]["sha256"],
+            "run_modes": contract["run_modes"],
+            "decision": "REJECTED" if stop else "ACCEPTED",
+            "stop_the_line": stop,
+            "manifest_ref": contract["inputs"]["pit_manifest_ref"],
+            "validation_evidence_ref": (validation_evidence_ref or "").strip() or None,
+            "quality_gates": gates,
         }
 
     def list_ciks_needing_shares_enrichment(self, *, limit: int) -> list[str]:
