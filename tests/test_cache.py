@@ -310,6 +310,48 @@ def test_pit_dataset_manifest_flags_stop_the_line_quality_gates(tmp_path: Path) 
         cache.close()
 
 
+def test_pit_dataset_manifest_scopes_pit_counts_to_source_window_ciks(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    try:
+        cache.insert_filing_event(
+            {
+                "accession": "0000000000-26-000010",
+                "cik": "0000123456",
+                "ticker": "ACME",
+                "form_type": "S-1",
+                "filed_date": "2026-02-03",
+                "updated_at": "2026-02-03T12:00:00Z",
+                "index_url": "https://example.com/acme-s1",
+                "company_name": "ACME CORP",
+                "title": "S-1 Registration Statement",
+            }
+        )
+        schema.insert_issuer_state("0000654321", "OTHER", {"shares_outstanding": 10, "shares_authorized": 20})
+        schema.insert_dilution_score(
+            "0000654321",
+            "OTHER",
+            {"offering_ability": 1, "dilution_pct": 1, "offering_frequency": 1, "cash_need": 1, "warrant_exercise_risk": 1},
+            "Low",
+            "v1.0",
+            '{"offering_ability":1,"dilution_pct":1,"offering_frequency":1,"cash_need":1,"warrant_exercise_risk":1}',
+            None,
+        )
+
+        manifest = cache.pit_dataset_manifest(source_start="2026-02-01", source_end="2026-02-28")
+
+        assert manifest["counts"]["filing_events"] == 1
+        assert manifest["counts"]["dilution_scores"] == 0
+        assert manifest["counts"]["issuer_states"] == 0
+        stop_gates = {gate["name"] for gate in manifest["quality_gates"] if gate["status"] == "STOP"}
+        assert "pit_scores_present" in stop_gates
+        assert "issuer_state_present" in stop_gates
+    finally:
+        schema.close()
+        cache.close()
+
+
 def test_walk_forward_validation_pack_rejects_without_labels_and_controls(tmp_path: Path) -> None:
     db_path = str(tmp_path / "eqi.sqlite")
     cache = CacheStore(db_path)
@@ -359,6 +401,14 @@ def test_walk_forward_validation_pack_rejects_without_labels_and_controls(tmp_pa
         assert pack["paper_trading_eligibility"]["decision"] == "REJECTED"
         assert pack["walk_forward_results"]["folds_available"] == 3
         assert pack["walk_forward_results"]["folds"][0]["result_status"] == "NOT_RUN_LABELS_UNAVAILABLE"
+        assert pack["walk_forward_results"]["folds"][0]["validation_window"] == {
+            "start": "2024-02-03",
+            "end": "2024-02-03",
+        }
+        assert pack["walk_forward_results"]["folds"][1]["train_window"] == {
+            "start": "2024-01-01",
+            "end": "2024-02-03",
+        }
         stop_gates = {gate["name"] for gate in pack["quality_gates"] if gate["status"] == "STOP"}
         assert "return_labels_present" in stop_gates
         assert "negative_controls_run" in stop_gates

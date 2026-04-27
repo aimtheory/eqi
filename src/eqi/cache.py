@@ -1059,26 +1059,37 @@ class CacheStore:
             """,
             tuple(params),
         ).fetchone()
-        counts = self._conn.execute(
+        coverage_counts = self._conn.execute(
             """
             SELECT
                 (SELECT COUNT(*) FROM filing_documents WHERE status = 'ready') AS documents_ready,
                 (SELECT COUNT(*) FROM filing_documents WHERE status != 'ready') AS documents_not_ready,
-                (SELECT COUNT(*) FROM dilution_scores) AS dilution_scores,
-                (SELECT COUNT(*) FROM issuer_state) AS issuer_states,
                 (SELECT COUNT(*) FROM offerings) AS offerings,
                 (SELECT COUNT(*) FROM registrations) AS registrations,
                 (SELECT COUNT(*) FROM warrants) AS warrants,
                 (SELECT COUNT(*) FROM convertibles) AS convertibles
             """
         ).fetchone()
+        pit_counts = self._conn.execute(
+            f"""
+            WITH window_ciks AS (
+                SELECT DISTINCT cik
+                FROM filing_events
+                WHERE {where_sql}
+            )
+            SELECT
+                (SELECT COUNT(*) FROM dilution_scores WHERE cik IN (SELECT cik FROM window_ciks)) AS dilution_scores,
+                (SELECT COUNT(*) FROM issuer_state WHERE cik IN (SELECT cik FROM window_ciks)) AS issuer_states
+            """,
+            tuple(params),
+        ).fetchone()
         total_rows = int(row["total_rows"] or 0) if row else 0
         mapped_rows = int(row["mapped_rows"] or 0) if row else 0
         rows_with_complete_shares = int(row["rows_with_complete_shares"] or 0) if row else 0
         rows_with_extracted_facts = int(row["rows_with_extracted_facts"] or 0) if row else 0
-        dilution_scores = int(counts["dilution_scores"] or 0) if counts else 0
-        issuer_states = int(counts["issuer_states"] or 0) if counts else 0
-        documents_not_ready = int(counts["documents_not_ready"] or 0) if counts else 0
+        dilution_scores = int(pit_counts["dilution_scores"] or 0) if pit_counts else 0
+        issuer_states = int(pit_counts["issuer_states"] or 0) if pit_counts else 0
+        documents_not_ready = int(coverage_counts["documents_not_ready"] or 0) if coverage_counts else 0
 
         gates: list[dict[str, Any]] = []
 
@@ -1155,13 +1166,13 @@ class CacheStore:
                 "mapped_rows": mapped_rows,
                 "distinct_ciks": int(row["distinct_ciks"] or 0) if row else 0,
                 "distinct_tickers": int(row["distinct_tickers"] or 0) if row else 0,
-                "documents_ready": int(counts["documents_ready"] or 0) if counts else 0,
+                "documents_ready": int(coverage_counts["documents_ready"] or 0) if coverage_counts else 0,
                 "dilution_scores": dilution_scores,
                 "issuer_states": issuer_states,
-                "offerings": int(counts["offerings"] or 0) if counts else 0,
-                "registrations": int(counts["registrations"] or 0) if counts else 0,
-                "warrants": int(counts["warrants"] or 0) if counts else 0,
-                "convertibles": int(counts["convertibles"] or 0) if counts else 0,
+                "offerings": int(coverage_counts["offerings"] or 0) if coverage_counts else 0,
+                "registrations": int(coverage_counts["registrations"] or 0) if coverage_counts else 0,
+                "warrants": int(coverage_counts["warrants"] or 0) if coverage_counts else 0,
+                "convertibles": int(coverage_counts["convertibles"] or 0) if coverage_counts else 0,
             },
             "missingness": {
                 "rows_without_ticker": int(row["rows_without_ticker"] or 0) if row else 0,
@@ -1210,6 +1221,8 @@ class CacheStore:
             f"""
             SELECT
                 SUBSTR(filed_date, 1, 4) AS year,
+                MIN(filed_date) AS fold_start,
+                MAX(filed_date) AS fold_end,
                 COUNT(*) AS filing_events,
                 SUM(CASE WHEN ticker IS NOT NULL THEN 1 ELSE 0 END) AS mapped_rows,
                 SUM(CASE WHEN shares_outstanding IS NOT NULL AND shares_authorized IS NOT NULL THEN 1 ELSE 0 END) AS rows_with_complete_shares,
@@ -1223,8 +1236,8 @@ class CacheStore:
         ).fetchall()
         temporal_folds = [
             {
-                "validation_window": {"start": f"{row['year']}-01-01", "end": f"{row['year']}-12-31"},
-                "train_window": {"start": source_start, "end": f"{int(row['year']) - 1}-12-31"} if idx > 0 else None,
+                "validation_window": {"start": str(row["fold_start"]), "end": str(row["fold_end"])},
+                "train_window": {"start": source_start, "end": str(rows[idx - 1]["fold_end"])} if idx > 0 else None,
                 "filing_events": int(row["filing_events"] or 0),
                 "mapped_rows": int(row["mapped_rows"] or 0),
                 "rows_with_complete_shares": int(row["rows_with_complete_shares"] or 0),
