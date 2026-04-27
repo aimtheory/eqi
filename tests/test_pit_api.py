@@ -227,3 +227,48 @@ def test_pit_manifest_endpoint_rejects_inverted_source_window(tmp_path: Path) ->
     finally:
         cache.close()
         schema.close()
+
+
+def test_walk_forward_endpoint_returns_research_evidence_pack(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    try:
+        _seed_cache(cache)
+        _seed_schema(schema)
+        schema.insert_issuer_state("0000123456", "ACME", {"shares_outstanding": 1_000_000, "shares_authorized": 2_000_000})
+
+        app = create_app()
+        app.dependency_overrides[get_cache] = lambda: cache
+        app.dependency_overrides[create_app.__globals__["get_dilution_schema"]] = lambda: schema
+        client = TestClient(app)
+
+        response = client.get("/api/v1/research/walk-forward?source_start=2026-01-01&source_end=2026-01-31")
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["dataset"] == "eqi_pit_dilution"
+        assert payload["hypotheses"][0]["id"] == "eqi-dilution-risk-forward-underperformance"
+        assert payload["paper_trading_eligibility"]["decision"] == "REJECTED"
+        assert payload["validation_status"] == "REJECTED"
+        assert payload["stop_the_line"] is True
+    finally:
+        cache.close()
+        schema.close()
+
+
+def test_walk_forward_endpoint_rejects_inverted_source_window(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    schema = DilutionSchema(str(tmp_path / "eqi.sqlite"))
+    try:
+        app = create_app()
+        app.dependency_overrides[get_cache] = lambda: cache
+        app.dependency_overrides[create_app.__globals__["get_dilution_schema"]] = lambda: schema
+        client = TestClient(app)
+
+        response = client.get("/api/v1/research/walk-forward?source_start=2026-02-01&source_end=2026-01-01")
+
+        assert response.status_code == 400
+    finally:
+        cache.close()
+        schema.close()
