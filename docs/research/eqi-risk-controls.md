@@ -6,7 +6,7 @@ EQI exposes risk readiness metadata for downstream paper/live consumers. EQI doe
 
 ## Disable state
 
-`risk.eqi_signal.disabled` is an observable cache-backed kill switch. When disabled, all EQI signal consumption readiness gates reject.
+`risk.eqi_signal.disabled` is an observable cache-backed kill switch. Missing state is treated as disabled/unknown, and all EQI signal consumption readiness gates reject until the state is explicitly present and clear.
 
 ## Kill criteria
 

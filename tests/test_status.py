@@ -71,7 +71,8 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload["signal_paper_gate"]["stop_the_line"] is True
     assert payload["risk_readiness"]["decision"] == "REJECTED"
     assert payload["risk_readiness"]["stop_the_line"] is True
-    assert payload["risk_readiness"]["risk_control_state"]["disabled"] is False
+    assert payload["risk_readiness"]["risk_control_state"]["state_present"] is False
+    assert payload["risk_readiness"]["risk_control_state"]["disabled"] is True
     assert payload["risk_readiness"]["risk_control_state"]["risk_metadata"]["owner_role"] == "portfolio-risk-manager"
     assert payload["ticker_mapping"]["total_rows"] == 0
     assert payload["ticker_mapping"]["row_mapping_ratio"] == 0.0

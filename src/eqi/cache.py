@@ -1561,13 +1561,15 @@ class CacheStore:
     def signal_risk_control_state(self) -> dict[str, Any]:
         """Return explicit risk metadata and observable disable state for EQI signals."""
         raw_state = self.get_state("risk.eqi_signal.disabled")
+        state_present = isinstance(raw_state, dict)
         if not isinstance(raw_state, dict):
             raw_state = {}
-        disabled = bool(raw_state.get("disabled", False))
+        disabled = bool(raw_state.get("disabled", True))
         return {
             "control_version": "1.0",
+            "state_present": state_present,
             "disabled": disabled,
-            "disable_reason": raw_state.get("reason") if disabled else None,
+            "disable_reason": raw_state.get("reason") if disabled and state_present else "risk control state missing",
             "updated_at": raw_state.get("updated_at"),
             "risk_metadata": {
                 "owner_role": "portfolio-risk-manager",
@@ -1645,6 +1647,13 @@ class CacheStore:
             "Operator kill-switch must be clear before EQI signal consumption.",
         )
         add_gate(
+            "eqi_signal_disable_state_observable",
+            "PASS" if risk_state["state_present"] else "STOP",
+            risk_state["state_present"],
+            "state_present=true",
+            "EQI signal risk readiness requires an explicit observable disable-state record.",
+        )
+        add_gate(
             "paper_shadow_gate_accepted",
             "PASS" if signal_gate["decision"] == "ACCEPTED" and not signal_gate["stop_the_line"] else "STOP",
             signal_gate["decision"],
@@ -1657,6 +1666,13 @@ class CacheStore:
             contract["execution_path"],
             "llm_allowed=false and agent_allowed=false",
             "Risk controls require deterministic, non-agentic signal consumption.",
+        )
+        add_gate(
+            "no_order_generation_execution_path",
+            "PASS" if not contract["execution_path"].get("order_generation_allowed") else "STOP",
+            contract["execution_path"].get("order_generation_allowed"),
+            "order_generation_allowed=false",
+            "EQI risk controls require signal metadata only; no order generation is allowed in EQI.",
         )
         if capital_at_risk:
             add_gate(
