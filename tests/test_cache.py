@@ -308,3 +308,61 @@ def test_pit_dataset_manifest_flags_stop_the_line_quality_gates(tmp_path: Path) 
         assert "pit_scores_present" in stop_gates
     finally:
         cache.close()
+
+
+def test_walk_forward_validation_pack_rejects_without_labels_and_controls(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    try:
+        for year in (2024, 2025, 2026):
+            accession = f"0000000000-{year % 100:02d}-000001"
+            cache.insert_filing_event(
+                {
+                    "accession": accession,
+                    "cik": "0000123456",
+                    "ticker": "ACME",
+                    "form_type": "S-1",
+                    "filed_date": f"{year}-02-03",
+                    "updated_at": f"{year}-02-03T12:00:00Z",
+                    "index_url": f"https://example.com/acme-{year}",
+                    "company_name": "ACME CORP",
+                    "title": "S-1 Registration Statement",
+                }
+            )
+            cache.update_missing_shares_for_cik(
+                "0000123456",
+                shares_outstanding=1_000_000,
+                shares_authorized=2_000_000,
+                as_of_date=f"{year}-02-03",
+                tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
+                tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
+            )
+            cache.update_filing_event_extracted_facts(
+                accession,
+                json.dumps({"facts": [{"field": "offering_shares", "value": 1000}], "extraction_method": "deterministic"}),
+            )
+        schema.insert_issuer_state("0000123456", "ACME", {"shares_outstanding": 1_000_000, "shares_authorized": 2_000_000})
+        schema.insert_dilution_score(
+            "0000123456",
+            "ACME",
+            {"offering_ability": 1, "dilution_pct": 1, "offering_frequency": 1, "cash_need": 1, "warrant_exercise_risk": 1},
+            "Low",
+            "v1.0",
+            '{"offering_ability":1,"dilution_pct":1,"offering_frequency":1,"cash_need":1,"warrant_exercise_risk":1}',
+            None,
+        )
+
+        pack = cache.walk_forward_validation_evidence_pack(source_start="2024-01-01", source_end="2026-12-31")
+
+        assert pack["validation_status"] == "REJECTED"
+        assert pack["paper_trading_eligibility"]["decision"] == "REJECTED"
+        assert pack["walk_forward_results"]["folds_available"] == 3
+        assert pack["walk_forward_results"]["folds"][0]["result_status"] == "NOT_RUN_LABELS_UNAVAILABLE"
+        stop_gates = {gate["name"] for gate in pack["quality_gates"] if gate["status"] == "STOP"}
+        assert "return_labels_present" in stop_gates
+        assert "negative_controls_run" in stop_gates
+        assert "cost_slippage_applied" in stop_gates
+    finally:
+        schema.close()
+        cache.close()

@@ -1176,6 +1176,162 @@ class CacheStore:
             "quality_gates": gates,
         }
 
+    def walk_forward_validation_evidence_pack(
+        self,
+        *,
+        source_start: str | None = None,
+        source_end: str | None = None,
+        extraction_version: str = "deterministic",
+        min_temporal_folds: int = 3,
+    ) -> dict[str, Any]:
+        """Return the EQI dilution-indicator research gate evidence pack.
+
+        EQI owns point-in-time SEC/dilution indicators. It does not currently own
+        return labels, execution prices, or slippage observations, so this pack is
+        intentionally conservative: it documents the hypotheses and controls and
+        rejects paper-trading eligibility until the missing labels/control runs
+        are supplied by a deterministic research harness.
+        """
+        manifest = self.pit_dataset_manifest(
+            source_start=source_start,
+            source_end=source_end,
+            extraction_version=extraction_version,
+        )
+        where = ["effective_until IS NULL", "filed_date IS NOT NULL"]
+        params: list[Any] = []
+        if source_start:
+            where.append("filed_date >= ?")
+            params.append(source_start)
+        if source_end:
+            where.append("filed_date <= ?")
+            params.append(source_end)
+        where_sql = " AND ".join(where)
+        rows = self._conn.execute(
+            f"""
+            SELECT
+                SUBSTR(filed_date, 1, 4) AS year,
+                COUNT(*) AS filing_events,
+                SUM(CASE WHEN ticker IS NOT NULL THEN 1 ELSE 0 END) AS mapped_rows,
+                SUM(CASE WHEN shares_outstanding IS NOT NULL AND shares_authorized IS NOT NULL THEN 1 ELSE 0 END) AS rows_with_complete_shares,
+                SUM(CASE WHEN extracted_facts_json IS NOT NULL THEN 1 ELSE 0 END) AS rows_with_extracted_facts
+            FROM filing_events
+            WHERE {where_sql}
+            GROUP BY SUBSTR(filed_date, 1, 4)
+            ORDER BY year ASC
+            """,
+            tuple(params),
+        ).fetchall()
+        temporal_folds = [
+            {
+                "validation_window": {"start": f"{row['year']}-01-01", "end": f"{row['year']}-12-31"},
+                "train_window": {"start": source_start, "end": f"{int(row['year']) - 1}-12-31"} if idx > 0 else None,
+                "filing_events": int(row["filing_events"] or 0),
+                "mapped_rows": int(row["mapped_rows"] or 0),
+                "rows_with_complete_shares": int(row["rows_with_complete_shares"] or 0),
+                "rows_with_extracted_facts": int(row["rows_with_extracted_facts"] or 0),
+                "result_status": "NOT_RUN_LABELS_UNAVAILABLE",
+            }
+            for idx, row in enumerate(rows)
+        ]
+
+        gates: list[dict[str, Any]] = []
+
+        def add_gate(name: str, status: str, observed: int | float | str | bool, threshold: int | str, message: str) -> None:
+            gates.append({"name": name, "status": status, "observed": observed, "threshold": threshold, "message": message})
+
+        add_gate(
+            "pit_manifest_usable",
+            "STOP" if manifest["stop_the_line"] else "PASS",
+            str(manifest["quality_status"]),
+            "not STOP",
+            "Walk-forward research requires a PIT manifest without stop-the-line data gaps.",
+        )
+        add_gate(
+            "temporal_folds_present",
+            "PASS" if len(temporal_folds) >= max(1, int(min_temporal_folds)) else "STOP",
+            len(temporal_folds),
+            max(1, int(min_temporal_folds)),
+            "Walk-forward research requires enough dated filing windows to evaluate temporal stability.",
+        )
+        add_gate(
+            "return_labels_present",
+            "STOP",
+            False,
+            "forward return labels available",
+            "EQI does not currently store forward-return labels needed to score indicator predictive value.",
+        )
+        add_gate(
+            "negative_controls_run",
+            "STOP",
+            False,
+            "negative controls completed",
+            "Ticker-shuffle, date-shift, and random-score controls have not been run in a deterministic harness.",
+        )
+        add_gate(
+            "cost_slippage_applied",
+            "STOP",
+            False,
+            "cost model applied",
+            "No execution-cost/slippage model has been applied to any simulated paper signal path.",
+        )
+        blockers = [str(gate["message"]) for gate in gates if gate["status"] == "STOP"]
+        return {
+            "pack_version": "1.0",
+            "dataset": "eqi_pit_dilution",
+            "generated_at": int(time.time()),
+            "source_window": manifest["source_window"],
+            "extraction_version": extraction_version,
+            "hypotheses": [
+                {
+                    "id": "eqi-dilution-risk-forward-underperformance",
+                    "feature": "Point-in-time EQI dilution composite score and sub-scores from SEC filings.",
+                    "label": "Forward risk-adjusted return after filing timestamp over fixed horizons; not yet available in EQI.",
+                    "expected_direction": "Higher dilution risk should underperform lower dilution risk after costs.",
+                }
+            ],
+            "baselines": [
+                "equal-weight mapped filing universe",
+                "form-type-only classifier",
+                "ticker-history persistence baseline",
+            ],
+            "negative_controls": [
+                "shuffle dilution scores within validation window",
+                "shift labels backward to detect leakage",
+                "random ticker sample with matched form/date distribution",
+            ],
+            "leakage_checks": [
+                "use filed_date/discovered_at as the earliest feature timestamp",
+                "use only PIT dilution_scores, issuer_state, and filing_events current at as_of",
+                "block same-day labels that include information before public filing discovery",
+            ],
+            "costs_slippage_assumptions": {
+                "status": "DEFINED_NOT_APPLIED",
+                "round_trip_bps": 50,
+                "borrow_fee_bps_annualized": 0,
+                "slippage_model": "fixed-bps placeholder until execution analytics provides measured microcap costs",
+            },
+            "walk_forward_results": {
+                "status": "NOT_RUN_LABELS_UNAVAILABLE",
+                "minimum_temporal_folds": max(1, int(min_temporal_folds)),
+                "folds_available": len(temporal_folds),
+                "folds": temporal_folds,
+            },
+            "quality_gates": gates,
+            "paper_trading_eligibility": {
+                "decision": "REJECTED",
+                "reason": "EQI PIT indicators are queryable, but predictive labels, negative controls, and cost-adjusted walk-forward results are not yet available.",
+                "blockers": blockers,
+                "next_required": [
+                    "join PIT indicators to forward-return labels without lookahead",
+                    "run form-only, equal-weight, shuffled-score, date-shift, and random-ticker controls",
+                    "apply explicit cost/slippage assumptions to every fold",
+                    "publish fold metrics and promotion recommendation before paper trading",
+                ],
+            },
+            "validation_status": "REJECTED",
+            "stop_the_line": True,
+        }
+
     def list_ciks_needing_shares_enrichment(self, *, limit: int) -> list[str]:
         """Return up to `limit` distinct CIKs that have missing share facts.
 
