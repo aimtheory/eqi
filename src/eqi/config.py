@@ -35,6 +35,7 @@ class Settings:
     filing_doc_rate_limit_rps: float = 1.0
     filing_doc_max_attempts: int = 3
     filing_doc_initial_backfill_events: int = 0
+    filing_doc_fetching_stale_seconds: int = 15 * 60
     retention_hot_days: int = 30
     retention_warm_days: int = 365
     retention_grace_days: int = 30
@@ -103,6 +104,7 @@ def load_settings() -> Settings:
     filing_doc_rate_limit_rps = float(os.getenv("EQI_FILING_DOC_RATE_LIMIT_RPS", "1"))
     filing_doc_max_attempts = int(os.getenv("EQI_FILING_DOC_MAX_ATTEMPTS", "3"))
     filing_doc_initial_backfill_events = int(os.getenv("EQI_FILING_DOC_INITIAL_BACKFILL_EVENTS", "0"))
+    filing_doc_fetching_stale_seconds = int(os.getenv("EQI_FILING_DOC_FETCHING_STALE_SECONDS", str(15 * 60)))
     retention_hot_days = int(os.getenv("EQI_RETENTION_HOT_DAYS", "30"))
     retention_warm_days = int(os.getenv("EQI_RETENTION_WARM_DAYS", "365"))
     retention_grace_days = int(os.getenv("EQI_RETENTION_GRACE_DAYS", "30"))
@@ -180,6 +182,7 @@ def load_settings() -> Settings:
         filing_doc_rate_limit_rps=filing_doc_rate_limit_rps,
         filing_doc_max_attempts=filing_doc_max_attempts,
         filing_doc_initial_backfill_events=filing_doc_initial_backfill_events,
+        filing_doc_fetching_stale_seconds=filing_doc_fetching_stale_seconds,
         retention_hot_days=retention_hot_days,
         retention_warm_days=retention_warm_days,
         retention_grace_days=retention_grace_days,

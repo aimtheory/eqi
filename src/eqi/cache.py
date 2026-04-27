@@ -465,6 +465,41 @@ class CacheStore:
             out[status] = int(r["cnt"] or 0)
         return out
 
+    def filing_document_backlog_summary(self, *, stale_fetching_after_seconds: int) -> dict[str, int | float]:
+        """Return operator-facing readiness metrics for filing document cache backlog."""
+        now = int(time.time())
+        stale_before = now - max(1, int(stale_fetching_after_seconds))
+        row = self._conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN status = 'ready' THEN 1 ELSE 0 END) AS ready,
+                SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+                SUM(CASE WHEN status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= ?) THEN 1 ELSE 0 END) AS retryable_pending,
+                SUM(CASE WHEN status = 'pending' AND next_retry_at > ? THEN 1 ELSE 0 END) AS deferred_pending,
+                SUM(CASE WHEN status = 'fetching' THEN 1 ELSE 0 END) AS fetching,
+                SUM(CASE WHEN status = 'fetching' AND updated_at <= ? THEN 1 ELSE 0 END) AS stale_fetching,
+                SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS error
+            FROM filing_documents
+            """,
+            (now, now, stale_before),
+        ).fetchone()
+        total = int(row["total"] or 0) if row else 0
+        ready = int(row["ready"] or 0) if row else 0
+        backlog = max(0, total - ready)
+        return {
+            "total": total,
+            "ready": ready,
+            "pending": int(row["pending"] or 0) if row else 0,
+            "retryable_pending": int(row["retryable_pending"] or 0) if row else 0,
+            "deferred_pending": int(row["deferred_pending"] or 0) if row else 0,
+            "fetching": int(row["fetching"] or 0) if row else 0,
+            "stale_fetching": int(row["stale_fetching"] or 0) if row else 0,
+            "error": int(row["error"] or 0) if row else 0,
+            "backlog": backlog,
+            "ready_ratio": (ready / total) if total else 0.0,
+        }
+
     def max_filing_event_id(self) -> int:
         row = self._conn.execute("SELECT MAX(id) AS max_id FROM filing_events").fetchone()
         if not row or row["max_id"] is None:
@@ -682,6 +717,25 @@ class CacheStore:
             claimed = self._conn.execute("SELECT * FROM filing_documents WHERE accession = ?", (accession,)).fetchone()
             self._conn.commit()
             return dict(claimed) if claimed else None
+
+        return self._retry_locked_write(op)
+
+    def requeue_stale_filing_document_jobs(self, *, stale_after_seconds: int) -> int:
+        """Return stale fetching jobs to pending after a worker restart or crash."""
+        now = int(time.time())
+        stale_before = now - max(1, int(stale_after_seconds))
+
+        def op() -> int:
+            cur = self._conn.execute(
+                """
+                UPDATE filing_documents
+                SET status = 'pending', next_retry_at = NULL, updated_at = ?
+                WHERE status = 'fetching' AND updated_at <= ?
+                """,
+                (now, stale_before),
+            )
+            self._conn.commit()
+            return int(cur.rowcount or 0)
 
         return self._retry_locked_write(op)
 

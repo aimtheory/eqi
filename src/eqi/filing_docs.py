@@ -367,7 +367,7 @@ class FilingDocumentWorker:
         cache.set_state("docs.prefetch.last_event_id", max_id)
         return enqueued
 
-    def _fetch_one(self, *, sec: SecClient, cache: CacheStore) -> bool:
+    def _fetch_one(self, *, sec: _TextFetcher, cache: CacheStore) -> bool:
         job = cache.claim_next_filing_document_job(max_attempts=self._settings.filing_doc_max_attempts)
         if not job:
             return False
@@ -448,6 +448,15 @@ class FilingDocumentWorker:
                     self._settings.filing_doc_worker_interval_seconds,
                 )
                 while not stop_event.is_set():
+                    try:
+                        requeued = cache.requeue_stale_filing_document_jobs(
+                            stale_after_seconds=self._settings.filing_doc_fetching_stale_seconds
+                        )
+                        if requeued:
+                            LOGGER.info("Requeued stale filing-doc jobs (count=%s)", requeued)
+                    except Exception:  # noqa: BLE001
+                        LOGGER.warning("Doc stale-job recovery failed", exc_info=True)
+
                     try:
                         self._enqueue_new_events(cache)
                     except Exception:  # noqa: BLE001

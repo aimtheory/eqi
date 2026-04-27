@@ -658,6 +658,9 @@ def create_app() -> FastAPI:
         total_events = cache.count_filing_events()
         total_docs = cache.count_filing_documents()
         docs_by_status = cache.count_filing_documents_by_status()
+        docs_backlog = cache.filing_document_backlog_summary(
+            stale_fetching_after_seconds=settings.filing_doc_fetching_stale_seconds
+        )
         backfill_in_progress = cache.get_state("backfill.in_progress")
         backfill_started_at = cache.get_state("backfill.started_at")
         backfill_finished_at = cache.get_state("backfill.finished_at")
@@ -737,8 +740,10 @@ def create_app() -> FastAPI:
                 "worker_interval_seconds": float(settings.filing_doc_worker_interval_seconds),
                 "max_attempts": int(settings.filing_doc_max_attempts),
                 "initial_backfill_events": int(settings.filing_doc_initial_backfill_events),
+                "fetching_stale_seconds": int(settings.filing_doc_fetching_stale_seconds),
                 "total": int(total_docs),
                 "by_status": docs_by_status,
+                "backlog": docs_backlog,
             },
             "store": {"total_events": int(total_events)},
             "hint": hint,
