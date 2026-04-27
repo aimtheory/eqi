@@ -52,6 +52,8 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload["watcher"]["last_inserted_at"] == 1700000001
     assert payload["watcher"]["last_poll_latest_updated_at"] == "2026-01-30T12:00:00Z"
     assert payload["store"]["total_events"] == 0
+    assert payload["ticker_mapping"]["total_rows"] == 0
+    assert payload["ticker_mapping"]["row_mapping_ratio"] == 0.0
     assert payload["filing_docs"]["backlog"]["total"] == 0
     assert payload["filing_docs"]["backlog"]["ready_ratio"] == 0.0
     assert isinstance(payload.get("hint"), str)
@@ -69,8 +71,31 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
             "title": "8-K Current Report",
         }
     )
+    cache.insert_filing_event(
+        {
+            "accession": "0000000000-25-000002",
+            "cik": "0000654321",
+            "ticker": None,
+            "form_type": "S-3",
+            "filed_date": "2026-01-29",
+            "updated_at": "2026-01-29T12:05:00Z",
+            "index_url": "https://example.com/no-ticker-s3",
+            "company_name": "NO TICKER CORP",
+            "title": "S-3 Registration Statement",
+        }
+    )
     payload2 = client.get("/api/v1/status").json()
-    assert payload2["store"]["total_events"] == 1
+    assert payload2["store"]["total_events"] == 2
+    assert payload2["ticker_mapping"]["total_rows"] == 2
+    assert payload2["ticker_mapping"]["mapped_rows"] == 1
+    assert payload2["ticker_mapping"]["rows_without_ticker"] == 1
+    assert payload2["ticker_mapping"]["row_mapping_ratio"] == 0.5
+    assert payload2["ticker_mapping"]["distinct_ciks"] == 2
+    assert payload2["ticker_mapping"]["mapped_ciks"] == 1
+    assert payload2["ticker_mapping"]["unmapped_ciks"] == 1
+    assert payload2["ticker_mapping"]["cik_mapping_ratio"] == 0.5
+    assert payload2["ticker_mapping"]["distinct_tickers"] == 1
+    assert payload2["ticker_mapping"]["remediation"]["source"] == "SEC company_tickers.json via SecClient.get_company_tickers"
     assert payload2.get("hint") is None
 
     cache.close()
