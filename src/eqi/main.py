@@ -591,6 +591,24 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="Ticker not found")
         return {"ticker": ticker.upper(), "as_of": as_of_date, "convertibles": schema.list_convertibles_pit(cik, as_of_date)}
 
+    @app.get("/api/v1/pit/manifest")
+    def get_pit_manifest(
+        source_start: str | None = Query(None),
+        source_end: str | None = Query(None),
+        extraction_version: str = Query("deterministic", min_length=1),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, object]:
+        start_date, _ = _parse_as_of(source_start) if source_start else (None, None)
+        end_date, _ = _parse_as_of(source_end) if source_end else (None, None)
+        if start_date and end_date and start_date > end_date:
+            raise HTTPException(status_code=400, detail="source_start must be <= source_end")
+        return cache.pit_dataset_manifest(
+            source_start=start_date,
+            source_end=end_date,
+            extraction_version=extraction_version,
+        )
+
     def parse_window_seconds(value: str) -> int:
         raw = (value or "").strip().lower()
         if not raw:
@@ -687,6 +705,7 @@ def create_app() -> FastAPI:
         enrich_remaining_ciks = cache.get_state("enrich.shares.remaining_ciks")
         shares_coverage = cache.shares_enrichment_coverage_summary()
         offering_fact_coverage = cache.offering_fact_coverage_summary()
+        pit_manifest = cache.pit_dataset_manifest()
 
         hint = None
         if total_events == 0:
@@ -751,6 +770,7 @@ def create_app() -> FastAPI:
                 "backlog": docs_backlog,
             },
             "offering_facts": {"coverage": offering_fact_coverage},
+            "pit_manifest": pit_manifest,
             "store": {"total_events": int(total_events)},
             "hint": hint,
         }
