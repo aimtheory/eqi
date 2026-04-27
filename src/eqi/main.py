@@ -685,6 +685,7 @@ def create_app() -> FastAPI:
         enrich_total_ciks_processed = cache.get_state("enrich.shares.total_ciks_processed")
         enrich_total_rows_updated = cache.get_state("enrich.shares.total_rows_updated")
         enrich_remaining_ciks = cache.get_state("enrich.shares.remaining_ciks")
+        shares_coverage = cache.shares_enrichment_coverage_summary()
 
         hint = None
         if total_events == 0:
@@ -733,6 +734,7 @@ def create_app() -> FastAPI:
                 "total_ciks_processed": enrich_total_ciks_processed,
                 "total_rows_updated": enrich_total_rows_updated,
                 "remaining_ciks": enrich_remaining_ciks,
+                "coverage": shares_coverage,
             },
             "ticker_mapping": ticker_mapping_quality,
             "filing_docs": {

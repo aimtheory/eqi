@@ -903,6 +903,40 @@ class CacheStore:
             return 0
         return int(row["cnt"] or 0)
 
+    def shares_enrichment_coverage_summary(self) -> dict[str, int | float]:
+        """Return coverage/gap metrics for current ticker-mapped filing event share facts."""
+        row = self._conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_rows,
+                SUM(CASE WHEN shares_outstanding IS NOT NULL THEN 1 ELSE 0 END) AS rows_with_outstanding,
+                SUM(CASE WHEN shares_authorized IS NOT NULL THEN 1 ELSE 0 END) AS rows_with_authorized,
+                SUM(CASE WHEN shares_outstanding IS NOT NULL AND shares_authorized IS NOT NULL THEN 1 ELSE 0 END) AS rows_with_both,
+                SUM(CASE WHEN shares_outstanding IS NULL OR shares_authorized IS NULL THEN 1 ELSE 0 END) AS rows_missing_any,
+                COUNT(DISTINCT cik) AS distinct_ciks,
+                COUNT(DISTINCT CASE WHEN shares_outstanding IS NOT NULL AND shares_authorized IS NOT NULL THEN cik END) AS ciks_with_both,
+                COUNT(DISTINCT CASE WHEN shares_outstanding IS NULL OR shares_authorized IS NULL THEN cik END) AS ciks_missing_any
+            FROM filing_events
+            WHERE effective_until IS NULL AND ticker IS NOT NULL
+            """
+        ).fetchone()
+        total_rows = int(row["total_rows"] or 0) if row else 0
+        rows_with_both = int(row["rows_with_both"] or 0) if row else 0
+        distinct_ciks = int(row["distinct_ciks"] or 0) if row else 0
+        ciks_with_both = int(row["ciks_with_both"] or 0) if row else 0
+        return {
+            "total_rows": total_rows,
+            "rows_with_outstanding": int(row["rows_with_outstanding"] or 0) if row else 0,
+            "rows_with_authorized": int(row["rows_with_authorized"] or 0) if row else 0,
+            "rows_with_both": rows_with_both,
+            "rows_missing_any": int(row["rows_missing_any"] or 0) if row else 0,
+            "row_complete_ratio": (rows_with_both / total_rows) if total_rows else 0.0,
+            "distinct_ciks": distinct_ciks,
+            "ciks_with_both": ciks_with_both,
+            "ciks_missing_any": int(row["ciks_missing_any"] or 0) if row else 0,
+            "cik_complete_ratio": (ciks_with_both / distinct_ciks) if distinct_ciks else 0.0,
+        }
+
     def list_ciks_needing_shares_enrichment(self, *, limit: int) -> list[str]:
         """Return up to `limit` distinct CIKs that have missing share facts.
 
