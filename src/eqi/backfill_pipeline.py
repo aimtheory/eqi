@@ -11,9 +11,9 @@ import httpx
 
 from eqi.cache import CacheStore
 from eqi.config import Settings
+from eqi.daily_index import DailyIndexEntry, master_idx_url, parse_master_idx
 from eqi.dilution_schema import DilutionSchema
 from eqi.filing_docs import compute_backoff_seconds, fetch_and_cache_filing_document, filing_doc_paths, submission_txt_url
-from eqi.filings_watcher import is_dilution_relevant_form
 from eqi.price_feed import create_price_feed
 from eqi.rate_limiter import TokenBucketRateLimiter
 from eqi.sec_client import SecClient
@@ -21,7 +21,6 @@ from eqi.sec_client import SecClient
 
 LOGGER = logging.getLogger(__name__)
 
-MONTHLY_MASTER_IDX_URL = "https://www.sec.gov/Archives/edgar/monthly/{month}-master.idx"
 CHECKPOINT_YEAR_KEY = "backfill_pipeline.last_year"
 CHECKPOINT_MONTH_KEY = "backfill_pipeline.last_month"
 CHECKPOINT_RANGE_START_KEY = "backfill_pipeline.range_start"
@@ -72,7 +71,14 @@ class _RateLimitedTextClient:
 
 
 def monthly_master_idx_url(year: int, month: int) -> str:
-    return MONTHLY_MASTER_IDX_URL.format(month=f"{int(year):04d}-{int(month):02d}")
+    """Return the first daily master index URL for a month.
+
+    Kept for compatibility with tests/importers; SEC does not expose the
+    previously assumed /Archives/edgar/monthly/YYYY-MM-master.idx endpoint.
+    Historical backfill scans daily-index master files instead.
+    """
+
+    return master_idx_url(date(int(year), int(month), 1))
 
 
 def _parse_date(value: str) -> date:
@@ -100,6 +106,13 @@ def _iter_months(start_date: date, end_date: date) -> Iterable[date]:
         cur = _next_month(cur)
 
 
+def _iter_days(start_date: date, end_date: date) -> Iterable[date]:
+    cur = start_date
+    while cur <= end_date:
+        yield cur
+        cur = cur + timedelta(days=1)
+
+
 def _normalize_form_type(form_type: str) -> str:
     return (form_type or "").strip().upper().replace(" ", "")
 
@@ -108,13 +121,11 @@ def _is_relevant_backfill_form(form_type: str) -> bool:
     form = _normalize_form_type(form_type)
     if not form:
         return False
-    if form in {"S-1", "S-1/A", "S-3", "S-3/A", "10-K", "10-Q", "EFFECT"}:
+    if form in {"S-1", "S-1/A", "S-3", "S-3/A", "S-3ASR", "F-1", "F-1/A", "F-3", "F-3/A"}:
         return True
     if form.startswith("424B"):
         return True
-    if form.startswith("8-K"):
-        return True
-    return is_dilution_relevant_form(form)
+    return False
 
 
 def _accession_from_raw(value: str) -> str:
@@ -168,6 +179,16 @@ def parse_monthly_master_idx(text: str) -> list[BackfillIndexEntry]:
     return out
 
 
+def _from_daily_index_entry(entry: DailyIndexEntry) -> BackfillIndexEntry:
+    return BackfillIndexEntry(
+        cik=entry.cik,
+        company_name=entry.company_name,
+        form_type=_normalize_form_type(entry.form_type),
+        filed_date=entry.filed_date,
+        accession=entry.accession,
+    )
+
+
 class BackfillPipeline:
     def __init__(self, cache: CacheStore, schema: DilutionSchema, settings: Settings) -> None:
         self._cache = cache
@@ -211,6 +232,17 @@ class BackfillPipeline:
         for attempt in range(1, max_attempts + 1):
             try:
                 return _RateLimitedTextClient(self._sec, self._rate_limiter).fetch_text(url, accept=accept)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code in {403, 404}:
+                    raise
+                last_error = exc
+                if attempt >= max_attempts:
+                    break
+                backoff_seconds = compute_backoff_seconds(attempt)
+                LOGGER.warning("SEC fetch failed (attempt=%s url=%s backoff=%ss)", attempt, url, backoff_seconds, exc_info=True)
+                import time
+
+                time.sleep(backoff_seconds)
             except httpx.HTTPError as exc:
                 last_error = exc
                 if attempt >= max_attempts:
@@ -301,9 +333,11 @@ class BackfillPipeline:
 
     def _process_month(self, month_start: date, *, start_date: str, end_date: str) -> BackfillResult:
         year, month = self._month_payload(month_start)
-        idx_url = monthly_master_idx_url(year, month)
-        month_text = self._fetch_text_with_retry(idx_url, accept="text/plain")
-        entries = parse_monthly_master_idx(month_text)
+        requested_start = _parse_date(start_date)
+        requested_end = _parse_date(end_date)
+        month_end = _next_month(month_start) - timedelta(days=1)
+        scan_start = max(month_start, requested_start)
+        scan_end = min(month_end, requested_end)
 
         filings_seen = 0
         filings_relevant = 0
@@ -311,33 +345,47 @@ class BackfillPipeline:
         documents_fetched = 0
         documents_failed = 0
 
-        for entry in entries:
-            filings_seen += 1
-            if not _is_relevant_backfill_form(entry.form_type):
-                continue
-            filings_relevant += 1
+        for day in _iter_days(scan_start, scan_end):
+            idx_url = master_idx_url(day)
             try:
-                inserted, fetched = self._process_filing(entry)
-                if inserted:
-                    filings_inserted += 1
-                if fetched:
-                    documents_fetched += 1
-            except httpx.HTTPError:
-                documents_failed += 1
-                LOGGER.warning("Backfill failed for accession=%s", entry.accession, exc_info=True)
-                self._cache.mark_filing_document_error(entry.accession, error="SEC fetch failed", backoff_seconds=compute_backoff_seconds(1))
-                continue
+                day_text = self._fetch_text_with_retry(idx_url, accept="text/plain")
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code in {403, 404}:
+                    LOGGER.info("Daily master index unavailable; skipping day=%s url=%s", day.isoformat(), idx_url)
+                    continue
+                raise
+            entries = [_from_daily_index_entry(entry) for entry in parse_master_idx(day_text)]
+            for entry in entries:
+                filings_seen += 1
+                if not _is_relevant_backfill_form(entry.form_type):
+                    continue
+                filings_relevant += 1
+                try:
+                    inserted, fetched = self._process_filing(entry)
+                    if inserted:
+                        filings_inserted += 1
+                    if fetched:
+                        documents_fetched += 1
+                except httpx.HTTPError:
+                    documents_failed += 1
+                    LOGGER.warning("Backfill failed for accession=%s", entry.accession, exc_info=True)
+                    self._cache.mark_filing_document_error(
+                        entry.accession,
+                        error="SEC fetch failed",
+                        backoff_seconds=compute_backoff_seconds(1),
+                    )
+                    continue
 
-            if filings_relevant % 100 == 0:
-                LOGGER.info(
-                    "Backfill progress month=%s filings_seen=%s relevant=%s inserted=%s docs_fetched=%s failures=%s",
-                    month_start.isoformat(),
-                    filings_seen,
-                    filings_relevant,
-                    filings_inserted,
-                    documents_fetched,
-                    documents_failed,
-                )
+                if filings_relevant % 100 == 0:
+                    LOGGER.info(
+                        "Backfill progress month=%s filings_seen=%s relevant=%s inserted=%s docs_fetched=%s failures=%s",
+                        month_start.isoformat(),
+                        filings_seen,
+                        filings_relevant,
+                        filings_inserted,
+                        documents_fetched,
+                        documents_failed,
+                    )
 
         self._checkpoint(month_start, start_date=start_date, end_date=end_date)
         LOGGER.info(

@@ -95,7 +95,7 @@ class XBRLParser:
 
             # Match cash tags
             if any(ct in tag_full for ct in _CASH_TAGS):
-                period = contexts.get(context_ref, {})
+                period = contexts.get(context_ref, {}) if context_ref is not None else {}
                 if period.get("instant") or period.get("end_date"):
                     facts["cash"] = value
                     facts["period_end"] = period.get("instant") or period.get("end_date")
