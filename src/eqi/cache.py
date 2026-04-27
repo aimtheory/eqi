@@ -1547,6 +1547,189 @@ class CacheStore:
             "quality_gates": gates,
         }
 
+    def set_signal_risk_disabled(self, *, disabled: bool, reason: str | None = None) -> None:
+        """Persist the operator-visible EQI signal kill-switch state."""
+        self.set_state(
+            "risk.eqi_signal.disabled",
+            {
+                "disabled": bool(disabled),
+                "reason": (reason or "").strip() or None,
+                "updated_at": int(time.time()),
+            },
+        )
+
+    def signal_risk_control_state(self) -> dict[str, Any]:
+        """Return explicit risk metadata and observable disable state for EQI signals."""
+        raw_state = self.get_state("risk.eqi_signal.disabled")
+        if not isinstance(raw_state, dict):
+            raw_state = {}
+        disabled = bool(raw_state.get("disabled", False))
+        return {
+            "control_version": "1.0",
+            "disabled": disabled,
+            "disable_reason": raw_state.get("reason") if disabled else None,
+            "updated_at": raw_state.get("updated_at"),
+            "risk_metadata": {
+                "owner_role": "portfolio-risk-manager",
+                "signal_contract": "eqi_dilution_signal_v1",
+                "allowed_without_risk_signoff": ["paper", "shadow"],
+                "capital_at_risk_stages": ["live", "capital_at_risk"],
+                "position_sizing": "downstream-only; EQI emits signal metadata and readiness gates, not orders",
+            },
+            "kill_criteria": [
+                "operator disables EQI signal consumption",
+                "PIT dataset manifest stop_the_line=true",
+                "paper/shadow signal gate decision is not ACCEPTED",
+                "validation evidence reference is missing or not bound",
+                "capital-at-risk target lacks approved risk sign-off evidence",
+                "signal contract allows LLM/agent/order generation in execution path",
+            ],
+        }
+
+    def risk_readiness_gate(
+        self,
+        *,
+        target_stage: str = "paper",
+        validation_evidence: dict[str, Any] | None = None,
+        risk_signoff_ref: str | None = None,
+        risk_signoff: dict[str, Any] | None = None,
+        source_start: str | None = None,
+        source_end: str | None = None,
+        extraction_version: str = "deterministic",
+    ) -> dict[str, Any]:
+        """Return fail-closed risk/kill-switch readiness for EQI signal consumption."""
+        stage = (target_stage or "paper").strip().lower()
+        if stage not in {"paper", "shadow", "live", "capital_at_risk"}:
+            stage = "paper"
+        risk_state = self.signal_risk_control_state()
+        signal_gate = self.paper_shadow_gate(
+            validation_evidence=validation_evidence,
+            source_start=source_start,
+            source_end=source_end,
+            extraction_version=extraction_version,
+        )
+        contract = self.deterministic_signal_contract(
+            source_start=source_start,
+            source_end=source_end,
+            extraction_version=extraction_version,
+        )
+        supplied_risk_ref = (risk_signoff_ref or "").strip()
+        risk_payload = risk_signoff if risk_signoff is not None else {}
+        if not isinstance(risk_payload, dict):
+            risk_payload = {}
+        risk_ref_payload = {
+            "contract_sha256": risk_payload.get("contract_sha256"),
+            "risk_status": risk_payload.get("risk_status"),
+            "owner_role": risk_payload.get("owner_role"),
+            "target_stage": risk_payload.get("target_stage"),
+            "max_notional_usd": risk_payload.get("max_notional_usd"),
+            "kill_criteria_acknowledged": risk_payload.get("kill_criteria_acknowledged"),
+        }
+        computed_risk_ref = _canonical_json_sha256(risk_ref_payload)
+        if risk_signoff is not None and not supplied_risk_ref:
+            supplied_risk_ref = computed_risk_ref
+        capital_at_risk = stage in {"live", "capital_at_risk"}
+        observed_risk_status = str(risk_payload.get("risk_status") or "").upper()
+        observed_owner_role = str(risk_payload.get("owner_role") or "")
+        observed_target_stage = str(risk_payload.get("target_stage") or "").lower()
+        gates: list[dict[str, Any]] = []
+
+        def add_gate(name: str, status: str, observed: Any, threshold: str, message: str) -> None:
+            gates.append({"name": name, "status": status, "observed": observed, "threshold": threshold, "message": message})
+
+        add_gate(
+            "eqi_signal_not_disabled",
+            "PASS" if not risk_state["disabled"] else "STOP",
+            risk_state["disabled"],
+            "disabled=false",
+            "Operator kill-switch must be clear before EQI signal consumption.",
+        )
+        add_gate(
+            "paper_shadow_gate_accepted",
+            "PASS" if signal_gate["decision"] == "ACCEPTED" and not signal_gate["stop_the_line"] else "STOP",
+            signal_gate["decision"],
+            "ACCEPTED",
+            "Risk readiness requires the deterministic paper/shadow signal gate to pass first.",
+        )
+        add_gate(
+            "no_llm_or_agent_execution_path",
+            "PASS" if not contract["execution_path"]["llm_allowed"] and not contract["execution_path"]["agent_allowed"] else "STOP",
+            contract["execution_path"],
+            "llm_allowed=false and agent_allowed=false",
+            "Risk controls require deterministic, non-agentic signal consumption.",
+        )
+        if capital_at_risk:
+            add_gate(
+                "risk_signoff_ref_present",
+                "PASS" if bool(supplied_risk_ref) else "STOP",
+                bool(supplied_risk_ref),
+                "non-empty risk sign-off reference",
+                "Capital-at-risk promotion requires immutable risk sign-off evidence.",
+            )
+            add_gate(
+                "risk_signoff_ref_bound",
+                "PASS" if bool(supplied_risk_ref) and supplied_risk_ref == computed_risk_ref else "STOP",
+                supplied_risk_ref or None,
+                "canonical risk sign-off SHA-256",
+                "Risk sign-off reference must match the canonical risk evidence payload.",
+            )
+            add_gate(
+                "risk_signoff_approved",
+                "PASS" if observed_risk_status == "APPROVED" else "STOP",
+                observed_risk_status,
+                "APPROVED",
+                "Portfolio risk manager sign-off must approve capital-at-risk promotion.",
+            )
+            add_gate(
+                "risk_owner_role_valid",
+                "PASS" if observed_owner_role == "portfolio-risk-manager" else "STOP",
+                observed_owner_role or None,
+                "portfolio-risk-manager",
+                "Risk sign-off must come from the portfolio-risk-manager role.",
+            )
+            add_gate(
+                "risk_target_stage_matches",
+                "PASS" if observed_target_stage == stage else "STOP",
+                observed_target_stage or None,
+                stage,
+                "Risk sign-off must bind to the requested target stage.",
+            )
+            add_gate(
+                "risk_contract_matches",
+                "PASS" if risk_payload.get("contract_sha256") == contract["serialization"]["sha256"] else "STOP",
+                risk_payload.get("contract_sha256"),
+                "current contract SHA-256",
+                "Risk sign-off must bind to the current deterministic signal contract.",
+            )
+            add_gate(
+                "kill_criteria_acknowledged",
+                "PASS" if bool(risk_payload.get("kill_criteria_acknowledged")) else "STOP",
+                bool(risk_payload.get("kill_criteria_acknowledged")),
+                "true",
+                "Risk sign-off must acknowledge EQI kill criteria.",
+            )
+        else:
+            add_gate(
+                "capital_at_risk_signoff_not_required",
+                "PASS",
+                stage,
+                "paper or shadow",
+                "Paper/shadow may proceed with accepted signal gate and clear kill switch; live still requires risk sign-off.",
+            )
+        stop = any(gate["status"] == "STOP" for gate in gates)
+        return {
+            "gate_version": "1.0",
+            "target_stage": stage,
+            "decision": "REJECTED" if stop else "ACCEPTED",
+            "stop_the_line": stop,
+            "risk_control_state": risk_state,
+            "signal_gate_decision": signal_gate["decision"],
+            "contract_sha256": contract["serialization"]["sha256"],
+            "risk_signoff_ref": supplied_risk_ref or None,
+            "computed_risk_signoff_ref": computed_risk_ref if risk_signoff is not None else None,
+            "quality_gates": gates,
+        }
+
     def list_ciks_needing_shares_enrichment(self, *, limit: int) -> list[str]:
         """Return up to `limit` distinct CIKs that have missing share facts.
 

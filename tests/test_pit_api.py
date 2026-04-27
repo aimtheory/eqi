@@ -304,3 +304,27 @@ def test_signal_contract_and_paper_gate_endpoints(tmp_path: Path) -> None:
     finally:
         cache.close()
         schema.close()
+
+
+def test_risk_readiness_endpoint_reports_fail_closed_live_gate(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    schema = DilutionSchema(str(tmp_path / "eqi.sqlite"))
+    try:
+        app = create_app()
+        app.dependency_overrides[get_cache] = lambda: cache
+        app.dependency_overrides[create_app.__globals__["get_dilution_schema"]] = lambda: schema
+        client = TestClient(app)
+
+        response = client.get("/api/v1/risk/readiness?target_stage=live")
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["target_stage"] == "live"
+        assert payload["decision"] == "REJECTED"
+        assert payload["stop_the_line"] is True
+        assert payload["risk_control_state"]["risk_metadata"]["owner_role"] == "portfolio-risk-manager"
+        stop_gates = {g["name"] for g in payload["quality_gates"] if g["status"] == "STOP"}
+        assert "risk_signoff_ref_present" in stop_gates
+    finally:
+        cache.close()
+        schema.close()
