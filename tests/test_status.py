@@ -52,6 +52,8 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload["watcher"]["last_inserted_at"] == 1700000001
     assert payload["watcher"]["last_poll_latest_updated_at"] == "2026-01-30T12:00:00Z"
     assert payload["store"]["total_events"] == 0
+    assert payload["filing_docs"]["backlog"]["total"] == 0
+    assert payload["filing_docs"]["backlog"]["ready_ratio"] == 0.0
     assert isinstance(payload.get("hint"), str)
 
     cache.insert_filing_event(
