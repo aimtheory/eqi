@@ -233,3 +233,78 @@ def test_offering_fact_coverage_summary_counts_extracted_and_queryable_facts(tmp
     finally:
         schema.close()
         cache.close()
+
+
+def test_pit_dataset_manifest_reports_counts_missingness_and_quality(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    try:
+        cache.insert_filing_event(
+            {
+                "accession": "0000000000-26-000007",
+                "cik": "0000123456",
+                "ticker": "ACME",
+                "form_type": "S-1",
+                "filed_date": "2026-02-03",
+                "updated_at": "2026-02-03T12:00:00Z",
+                "index_url": "https://example.com/acme-s1",
+                "company_name": "ACME CORP",
+                "title": "S-1 Registration Statement",
+            }
+        )
+        cache.update_missing_shares_for_cik(
+            "0000123456",
+            shares_outstanding=1_000_000,
+            shares_authorized=2_000_000,
+            as_of_date="2026-02-03",
+            tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
+            tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
+        )
+        cache.update_filing_event_extracted_facts(
+            "0000000000-26-000007",
+            json.dumps({"facts": [{"field": "offering_shares", "value": 1000}], "extraction_method": "deterministic"}),
+        )
+        schema.insert_issuer_state("0000123456", "ACME", {"shares_outstanding": 1_000_000, "shares_authorized": 2_000_000})
+        schema.insert_dilution_score(
+            "0000123456",
+            "ACME",
+            {"offering_ability": 1, "dilution_pct": 1, "offering_frequency": 1, "cash_need": 1, "warrant_exercise_risk": 1},
+            "Low",
+            "v1.0",
+            '{"offering_ability":1,"dilution_pct":1,"offering_frequency":1,"cash_need":1,"warrant_exercise_risk":1}',
+            None,
+        )
+
+        manifest = cache.pit_dataset_manifest(source_start="2026-02-01", source_end="2026-02-28", extraction_version="deterministic")
+
+        assert manifest["dataset"] == "eqi_pit_dilution"
+        assert manifest["source_window"] == {"start": "2026-02-01", "end": "2026-02-28"}
+        assert manifest["extraction_version"] == "deterministic"
+        assert manifest["counts"]["filing_events"] == 1
+        assert manifest["counts"]["mapped_rows"] == 1
+        assert manifest["counts"]["dilution_scores"] == 1
+        assert manifest["counts"]["issuer_states"] == 1
+        assert manifest["missingness"]["rows_without_ticker"] == 0
+        assert manifest["missingness"]["rows_missing_shares"] == 0
+        assert manifest["missingness"]["rows_missing_extracted_facts"] == 0
+        assert manifest["quality_status"] == "PASS"
+        assert manifest["stop_the_line"] is False
+    finally:
+        schema.close()
+        cache.close()
+
+
+def test_pit_dataset_manifest_flags_stop_the_line_quality_gates(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    try:
+        manifest = cache.pit_dataset_manifest()
+
+        assert manifest["counts"]["filing_events"] == 0
+        assert manifest["quality_status"] == "STOP"
+        assert manifest["stop_the_line"] is True
+        stop_gates = {gate["name"] for gate in manifest["quality_gates"] if gate["status"] == "STOP"}
+        assert "source_rows_present" in stop_gates
+        assert "pit_scores_present" in stop_gates
+    finally:
+        cache.close()

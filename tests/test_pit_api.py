@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import time
 from datetime import datetime, timezone
@@ -164,6 +165,65 @@ def test_inventory_pit_queries(tmp_path: Path) -> None:
         assert len(registrations.json()["registrations"]) == 1
         assert len(warrants.json()["warrants"]) == 1
         assert len(convertibles.json()["convertibles"]) == 1
+    finally:
+        cache.close()
+        schema.close()
+
+
+def test_pit_manifest_endpoint_returns_manifest_and_quality_gates(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    try:
+        _seed_cache(cache)
+        cache.update_missing_shares_for_cik(
+            "0000123456",
+            shares_outstanding=1_000_000,
+            shares_authorized=2_000_000,
+            as_of_date="2026-01-10",
+            tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
+            tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
+        )
+        cache.update_filing_event_extracted_facts(
+            "0000000000-25-000100",
+            json.dumps({"facts": [{"field": "offering_shares", "value": 1000}], "extraction_method": "deterministic"}),
+        )
+        schema.insert_issuer_state("0000123456", "ACME", {"shares_outstanding": 1_000_000, "shares_authorized": 2_000_000})
+        _seed_schema(schema)
+
+        app = create_app()
+        app.dependency_overrides[get_cache] = lambda: cache
+        app.dependency_overrides[create_app.__globals__["get_dilution_schema"]] = lambda: schema
+        client = TestClient(app)
+
+        response = client.get("/api/v1/pit/manifest?source_start=2026-01-01&source_end=2026-01-31&extraction_version=deterministic-v1")
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["dataset"] == "eqi_pit_dilution"
+        assert payload["source_window"] == {"start": "2026-01-01", "end": "2026-01-31"}
+        assert payload["extraction_version"] == "deterministic-v1"
+        assert payload["counts"]["filing_events"] == 1
+        assert payload["counts"]["dilution_scores"] >= 1
+        assert payload["quality_status"] == "PASS"
+        assert payload["stop_the_line"] is False
+    finally:
+        cache.close()
+        schema.close()
+
+
+def test_pit_manifest_endpoint_rejects_inverted_source_window(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    schema = DilutionSchema(str(tmp_path / "eqi.sqlite"))
+    try:
+        app = create_app()
+        app.dependency_overrides[get_cache] = lambda: cache
+        app.dependency_overrides[create_app.__globals__["get_dilution_schema"]] = lambda: schema
+        client = TestClient(app)
+
+        response = client.get("/api/v1/pit/manifest?source_start=2026-02-01&source_end=2026-01-01")
+
+        assert response.status_code == 400
     finally:
         cache.close()
         schema.close()

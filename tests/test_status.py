@@ -59,6 +59,8 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload["shares_enrichment"]["coverage"]["row_complete_ratio"] == 0.0
     assert payload["offering_facts"]["coverage"]["extracted_rows"] == 0
     assert payload["offering_facts"]["coverage"]["queryable_convertibles"] == 0
+    assert payload["pit_manifest"]["quality_status"] == "STOP"
+    assert payload["pit_manifest"]["stop_the_line"] is True
     assert payload["ticker_mapping"]["total_rows"] == 0
     assert payload["ticker_mapping"]["row_mapping_ratio"] == 0.0
     assert payload["filing_docs"]["backlog"]["total"] == 0
@@ -99,6 +101,16 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
         ),
     )
     schema.insert_convertible("0000123456", "ACME", "0000000000-25-000001", "2026-01-29", principal_amount=2_500_000)
+    schema.insert_issuer_state("0000123456", "ACME", {"shares_outstanding": 1_000_000, "shares_authorized": 2_000_000})
+    schema.insert_dilution_score(
+        "0000123456",
+        "ACME",
+        {"offering_ability": 1, "dilution_pct": 1, "offering_frequency": 1, "cash_need": 1, "warrant_exercise_risk": 1},
+        "Low",
+        "v1.0",
+        '{"offering_ability":1,"dilution_pct":1,"offering_frequency":1,"cash_need":1,"warrant_exercise_risk":1}',
+        None,
+    )
     cache.insert_filing_event(
         {
             "accession": "0000000000-25-000002",
@@ -133,6 +145,10 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload2["offering_facts"]["coverage"]["rows_with_warrant_facts"] == 1
     assert payload2["offering_facts"]["coverage"]["rows_with_convertible_facts"] == 1
     assert payload2["offering_facts"]["coverage"]["queryable_convertibles"] == 1
+    assert payload2["pit_manifest"]["counts"]["filing_events"] == 2
+    assert payload2["pit_manifest"]["counts"]["dilution_scores"] == 1
+    assert payload2["pit_manifest"]["quality_status"] == "WARN"
+    assert payload2["pit_manifest"]["stop_the_line"] is False
     assert payload2.get("hint") is None
 
     schema.close()

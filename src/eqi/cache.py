@@ -1023,6 +1023,159 @@ class CacheStore:
             "queryable_convertibles": int(table_counts["convertibles"] or 0) if table_counts else 0,
         }
 
+    def pit_dataset_manifest(
+        self,
+        *,
+        source_start: str | None = None,
+        source_end: str | None = None,
+        extraction_version: str = "deterministic",
+    ) -> dict[str, Any]:
+        """Return a point-in-time dataset manifest with stop-the-line quality gates."""
+        where = ["effective_until IS NULL"]
+        params: list[Any] = []
+        if source_start:
+            where.append("filed_date >= ?")
+            params.append(source_start)
+        if source_end:
+            where.append("filed_date <= ?")
+            params.append(source_end)
+        where_sql = " AND ".join(where)
+        row = self._conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS total_rows,
+                MIN(filed_date) AS min_filed_date,
+                MAX(filed_date) AS max_filed_date,
+                SUM(CASE WHEN ticker IS NOT NULL THEN 1 ELSE 0 END) AS mapped_rows,
+                SUM(CASE WHEN ticker IS NULL THEN 1 ELSE 0 END) AS rows_without_ticker,
+                SUM(CASE WHEN shares_outstanding IS NOT NULL AND shares_authorized IS NOT NULL THEN 1 ELSE 0 END) AS rows_with_complete_shares,
+                SUM(CASE WHEN shares_outstanding IS NULL OR shares_authorized IS NULL THEN 1 ELSE 0 END) AS rows_missing_shares,
+                SUM(CASE WHEN extracted_facts_json IS NOT NULL THEN 1 ELSE 0 END) AS rows_with_extracted_facts,
+                SUM(CASE WHEN extracted_facts_json IS NULL THEN 1 ELSE 0 END) AS rows_missing_extracted_facts,
+                COUNT(DISTINCT cik) AS distinct_ciks,
+                COUNT(DISTINCT ticker) AS distinct_tickers
+            FROM filing_events
+            WHERE {where_sql}
+            """,
+            tuple(params),
+        ).fetchone()
+        counts = self._conn.execute(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM filing_documents WHERE status = 'ready') AS documents_ready,
+                (SELECT COUNT(*) FROM filing_documents WHERE status != 'ready') AS documents_not_ready,
+                (SELECT COUNT(*) FROM dilution_scores) AS dilution_scores,
+                (SELECT COUNT(*) FROM issuer_state) AS issuer_states,
+                (SELECT COUNT(*) FROM offerings) AS offerings,
+                (SELECT COUNT(*) FROM registrations) AS registrations,
+                (SELECT COUNT(*) FROM warrants) AS warrants,
+                (SELECT COUNT(*) FROM convertibles) AS convertibles
+            """
+        ).fetchone()
+        total_rows = int(row["total_rows"] or 0) if row else 0
+        mapped_rows = int(row["mapped_rows"] or 0) if row else 0
+        rows_with_complete_shares = int(row["rows_with_complete_shares"] or 0) if row else 0
+        rows_with_extracted_facts = int(row["rows_with_extracted_facts"] or 0) if row else 0
+        dilution_scores = int(counts["dilution_scores"] or 0) if counts else 0
+        issuer_states = int(counts["issuer_states"] or 0) if counts else 0
+        documents_not_ready = int(counts["documents_not_ready"] or 0) if counts else 0
+
+        gates: list[dict[str, Any]] = []
+
+        def add_gate(name: str, status: str, observed: int | float, threshold: int | float | str, message: str) -> None:
+            gates.append({"name": name, "status": status, "observed": observed, "threshold": threshold, "message": message})
+
+        add_gate(
+            "source_rows_present",
+            "PASS" if total_rows > 0 else "STOP",
+            total_rows,
+            ">0",
+            "PIT manifests require at least one source filing event in the selected window.",
+        )
+        add_gate(
+            "ticker_mapping_present",
+            "PASS" if mapped_rows > 0 else "STOP",
+            mapped_rows,
+            ">0",
+            "Research/live consumers need at least one mapped ticker in the selected window.",
+        )
+        add_gate(
+            "pit_scores_present",
+            "PASS" if dilution_scores > 0 else "STOP",
+            dilution_scores,
+            ">0",
+            "Point-in-time dilution score rows must exist before PIT research/live use.",
+        )
+        add_gate(
+            "issuer_state_present",
+            "PASS" if issuer_states > 0 else "STOP",
+            issuer_states,
+            ">0",
+            "Point-in-time issuer state rows must exist before PIT research/live use.",
+        )
+        add_gate(
+            "share_fact_missingness",
+            "PASS" if total_rows == 0 or rows_with_complete_shares == total_rows else "WARN",
+            total_rows - rows_with_complete_shares,
+            0,
+            "Rows missing either shares outstanding or authorized remain visible as a quality warning.",
+        )
+        add_gate(
+            "extracted_fact_missingness",
+            "PASS" if total_rows == 0 or rows_with_extracted_facts == total_rows else "WARN",
+            total_rows - rows_with_extracted_facts,
+            0,
+            "Rows missing extracted filing facts remain visible as a quality warning.",
+        )
+        add_gate(
+            "filing_document_backlog",
+            "PASS" if documents_not_ready == 0 else "WARN",
+            documents_not_ready,
+            0,
+            "Filing documents not ready are allowed for research only with explicit gap awareness.",
+        )
+        if any(gate["status"] == "STOP" for gate in gates):
+            quality_status = "STOP"
+        elif any(gate["status"] == "WARN" for gate in gates):
+            quality_status = "WARN"
+        else:
+            quality_status = "PASS"
+
+        return {
+            "dataset": "eqi_pit_dilution",
+            "manifest_version": "1.0",
+            "extraction_version": extraction_version,
+            "generated_at": int(time.time()),
+            "source_window": {
+                "start": source_start or (str(row["min_filed_date"]) if row and row["min_filed_date"] else None),
+                "end": source_end or (str(row["max_filed_date"]) if row and row["max_filed_date"] else None),
+            },
+            "counts": {
+                "filing_events": total_rows,
+                "mapped_rows": mapped_rows,
+                "distinct_ciks": int(row["distinct_ciks"] or 0) if row else 0,
+                "distinct_tickers": int(row["distinct_tickers"] or 0) if row else 0,
+                "documents_ready": int(counts["documents_ready"] or 0) if counts else 0,
+                "dilution_scores": dilution_scores,
+                "issuer_states": issuer_states,
+                "offerings": int(counts["offerings"] or 0) if counts else 0,
+                "registrations": int(counts["registrations"] or 0) if counts else 0,
+                "warrants": int(counts["warrants"] or 0) if counts else 0,
+                "convertibles": int(counts["convertibles"] or 0) if counts else 0,
+            },
+            "missingness": {
+                "rows_without_ticker": int(row["rows_without_ticker"] or 0) if row else 0,
+                "rows_missing_shares": int(row["rows_missing_shares"] or 0) if row else 0,
+                "rows_missing_extracted_facts": int(row["rows_missing_extracted_facts"] or 0) if row else 0,
+                "documents_not_ready": documents_not_ready,
+                "share_complete_ratio": (rows_with_complete_shares / total_rows) if total_rows else 0.0,
+                "extracted_fact_ratio": (rows_with_extracted_facts / total_rows) if total_rows else 0.0,
+            },
+            "quality_status": quality_status,
+            "stop_the_line": quality_status == "STOP",
+            "quality_gates": gates,
+        }
+
     def list_ciks_needing_shares_enrichment(self, *, limit: int) -> list[str]:
         """Return up to `limit` distinct CIKs that have missing share facts.
 
