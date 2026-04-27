@@ -656,6 +656,7 @@ def create_app() -> FastAPI:
     ) -> dict[str, object]:
         # app_state is a durable, local cache-only status record (no SEC calls).
         total_events = cache.count_filing_events()
+        ticker_mapping_quality = cache.ticker_mapping_quality_summary()
         total_docs = cache.count_filing_documents()
         docs_by_status = cache.count_filing_documents_by_status()
         docs_backlog = cache.filing_document_backlog_summary(
@@ -733,6 +734,7 @@ def create_app() -> FastAPI:
                 "total_rows_updated": enrich_total_rows_updated,
                 "remaining_ciks": enrich_remaining_ciks,
             },
+            "ticker_mapping": ticker_mapping_quality,
             "filing_docs": {
                 "enabled": bool(settings.enable_filing_doc_cache),
                 "cache_dir": settings.filing_doc_cache_dir,

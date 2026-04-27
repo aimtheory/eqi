@@ -116,3 +116,52 @@ def test_claim_filing_document_job_claims_specific_pending_accession(tmp_path: P
     assert int(doc["attempts"] or 0) == 1
 
     cache.close()
+
+
+def test_ticker_mapping_quality_summary_counts_mapped_and_unmapped_rows(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    cache.insert_filing_event(
+        {
+            "accession": "0000000000-26-000003",
+            "cik": "0000123456",
+            "ticker": "ACME",
+            "form_type": "S-3",
+            "filed_date": "2026-02-01",
+            "updated_at": "2026-02-01T12:00:00Z",
+            "index_url": "https://example.com/acme-s3",
+            "company_name": "ACME CORP",
+            "title": "S-3 Registration Statement",
+        }
+    )
+    cache.insert_filing_event(
+        {
+            "accession": "0000000000-26-000004",
+            "cik": "0000654321",
+            "ticker": None,
+            "form_type": "424B5",
+            "filed_date": "2026-02-01",
+            "updated_at": "2026-02-01T12:05:00Z",
+            "index_url": "https://example.com/unmapped-424b5",
+            "company_name": "UNMAPPED CORP",
+            "title": "424B5 Prospectus Supplement",
+        }
+    )
+
+    summary = cache.ticker_mapping_quality_summary()
+
+    assert summary["total_rows"] == 2
+    assert summary["mapped_rows"] == 1
+    assert summary["rows_without_ticker"] == 1
+    assert summary["row_mapping_ratio"] == 0.5
+    assert summary["distinct_ciks"] == 2
+    assert summary["mapped_ciks"] == 1
+    assert summary["unmapped_ciks"] == 1
+    assert summary["cik_mapping_ratio"] == 0.5
+    assert summary["distinct_tickers"] == 1
+    remediation = summary["remediation"]
+    assert isinstance(remediation, dict)
+    assert remediation["method"] == (
+        "normalize CIK to 10 digits, map exact CIK to ticker, preserve null ticker when SEC has no public ticker"
+    )
+    cache.close()

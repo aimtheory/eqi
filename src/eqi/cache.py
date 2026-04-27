@@ -449,6 +449,43 @@ class CacheStore:
             return 0
         return int(row["cnt"] or 0)
 
+    def ticker_mapping_quality_summary(self) -> dict[str, int | float | str | dict[str, str]]:
+        """Return auditable ticker/CIK mapping coverage for current filing events."""
+        row = self._conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_rows,
+                SUM(CASE WHEN ticker IS NULL OR TRIM(ticker) = '' THEN 1 ELSE 0 END) AS rows_without_ticker,
+                COUNT(DISTINCT cik) AS distinct_ciks,
+                COUNT(DISTINCT CASE WHEN ticker IS NOT NULL AND TRIM(ticker) != '' THEN ticker END) AS distinct_tickers,
+                COUNT(DISTINCT CASE WHEN ticker IS NULL OR TRIM(ticker) = '' THEN cik END) AS unmapped_ciks,
+                COUNT(DISTINCT CASE WHEN ticker IS NOT NULL AND TRIM(ticker) != '' THEN cik END) AS mapped_ciks
+            FROM filing_events
+            WHERE effective_until IS NULL
+            """
+        ).fetchone()
+        total_rows = int(row["total_rows"] or 0) if row else 0
+        rows_without_ticker = int(row["rows_without_ticker"] or 0) if row else 0
+        mapped_rows = max(0, total_rows - rows_without_ticker)
+        distinct_ciks = int(row["distinct_ciks"] or 0) if row else 0
+        mapped_ciks = int(row["mapped_ciks"] or 0) if row else 0
+        unmapped_ciks = int(row["unmapped_ciks"] or 0) if row else 0
+        return {
+            "total_rows": total_rows,
+            "mapped_rows": mapped_rows,
+            "rows_without_ticker": rows_without_ticker,
+            "row_mapping_ratio": (mapped_rows / total_rows) if total_rows else 0.0,
+            "distinct_ciks": distinct_ciks,
+            "mapped_ciks": mapped_ciks,
+            "unmapped_ciks": unmapped_ciks,
+            "cik_mapping_ratio": (mapped_ciks / distinct_ciks) if distinct_ciks else 0.0,
+            "distinct_tickers": int(row["distinct_tickers"] or 0) if row else 0,
+            "remediation": {
+                "source": "SEC company_tickers.json via SecClient.get_company_tickers",
+                "method": "normalize CIK to 10 digits, map exact CIK to ticker, preserve null ticker when SEC has no public ticker",
+            },
+        }
+
     def count_filing_documents(self) -> int:
         row = self._conn.execute("SELECT COUNT(*) AS cnt FROM filing_documents").fetchone()
         if not row:
