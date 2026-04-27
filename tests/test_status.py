@@ -64,6 +64,11 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload["walk_forward_validation"]["validation_status"] == "REJECTED"
     assert payload["walk_forward_validation"]["stop_the_line"] is True
     assert payload["walk_forward_validation"]["paper_trading_eligibility"]["decision"] == "REJECTED"
+    assert payload["signal_contract"]["contract_name"] == "eqi_dilution_signal_v1"
+    assert payload["signal_contract"]["deterministic"] is True
+    assert payload["signal_contract"]["execution_path"]["llm_allowed"] is False
+    assert payload["signal_paper_gate"]["decision"] == "REJECTED"
+    assert payload["signal_paper_gate"]["stop_the_line"] is True
     assert payload["ticker_mapping"]["total_rows"] == 0
     assert payload["ticker_mapping"]["row_mapping_ratio"] == 0.0
     assert payload["filing_docs"]["backlog"]["total"] == 0
@@ -154,6 +159,9 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload2["pit_manifest"]["stop_the_line"] is False
     assert payload2["walk_forward_validation"]["validation_status"] == "REJECTED"
     assert payload2["walk_forward_validation"]["walk_forward_results"]["folds_available"] == 1
+    assert payload2["signal_contract"]["contract_version"] == "1.0"
+    assert len(payload2["signal_contract"]["sha256"]) == 64
+    assert payload2["signal_paper_gate"]["contract_sha256"] == payload2["signal_contract"]["sha256"]
     assert payload2.get("hint") is None
 
     schema.close()
