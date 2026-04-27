@@ -14,8 +14,8 @@ EQI emits `eqi_dilution_signal_v1`, a deterministic JSON contract for paper/shad
 
 The gate fails closed unless all of these are true:
 
-1. The PIT dataset manifest is locked and has `stop_the_line=false`.
-2. A non-empty immutable validation evidence reference is supplied.
+1. The PIT dataset manifest quality snapshot has `stop_the_line=false`.
+2. A non-empty validation evidence reference is supplied and matches the canonical evidence payload hash.
 3. Validation evidence status is approved.
 4. Paper-trading eligibility is explicitly approved or eligible.
 5. The signal contract keeps LLM/agent logic out of execution.

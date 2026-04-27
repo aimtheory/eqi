@@ -457,6 +457,7 @@ def test_deterministic_signal_contract_serializes_with_no_llm_execution_path(tmp
         assert contract["serialization"]["format"] == "canonical_json"
         assert len(contract["serialization"]["sha256"]) == 64
         assert contract["serialization"]["sha256"] == contract2["serialization"]["sha256"]
+        assert contract["inputs"]["manifest_lock"] == "quality_snapshot_ref_v1"
         assert contract["inputs"]["required_tables"] == ["filing_events", "dilution_scores", "issuer_state"]
     finally:
         schema.close()
@@ -493,21 +494,30 @@ def test_paper_shadow_gate_rejects_and_accepts_by_manifest_and_evidence(tmp_path
         )
 
         rejected = cache.paper_shadow_gate(source_start="2026-02-01", source_end="2026-02-28")
+        approved_evidence = {
+            "dataset": "eqi_pit_dilution",
+            "pack_version": "1.0",
+            "extraction_version": "deterministic",
+            "source_window": {"start": "2026-02-01", "end": "2026-02-28"},
+            "validation_status": "APPROVED",
+            "paper_trading_eligibility": {"decision": "APPROVED", "blockers": []},
+            "walk_forward_results": {"status": "APPROVED", "folds_available": 3, "folds": []},
+            "stop_the_line": False,
+        }
         accepted = cache.paper_shadow_gate(
             source_start="2026-02-01",
             source_end="2026-02-28",
-            validation_evidence_ref="evidence-pack-sha256:abc123",
-            validation_status="APPROVED",
-            paper_decision="APPROVED",
+            validation_evidence=approved_evidence,
         )
 
         assert rejected["decision"] == "REJECTED"
         rejected_stop_gates = {gate["name"] for gate in rejected["quality_gates"] if gate["status"] == "STOP"}
         assert "validation_evidence_ref_present" in rejected_stop_gates
+        assert "validation_evidence_ref_bound" in rejected_stop_gates
         assert "validation_evidence_approved" in rejected_stop_gates
         assert accepted["decision"] == "ACCEPTED"
         assert accepted["stop_the_line"] is False
-        assert accepted["validation_evidence_ref"] == "evidence-pack-sha256:abc123"
+        assert accepted["validation_evidence_ref"] == accepted["computed_validation_evidence_ref"]
     finally:
         schema.close()
         cache.close()

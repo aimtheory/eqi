@@ -1373,7 +1373,6 @@ class CacheStore:
             "dataset": manifest["dataset"],
             "manifest_version": manifest["manifest_version"],
             "extraction_version": manifest["extraction_version"],
-            "generated_at": manifest["generated_at"],
             "source_window": manifest["source_window"],
             "counts": manifest["counts"],
             "missingness": manifest["missingness"],
@@ -1384,7 +1383,6 @@ class CacheStore:
             "dataset": validation["dataset"],
             "pack_version": validation["pack_version"],
             "extraction_version": validation["extraction_version"],
-            "generated_at": validation["generated_at"],
             "source_window": validation["source_window"],
             "validation_status": validation["validation_status"],
             "paper_trading_eligibility": validation["paper_trading_eligibility"],
@@ -1408,6 +1406,7 @@ class CacheStore:
                 "validation_evidence_ref": _canonical_json_sha256(evidence_ref_payload),
                 "source_window": manifest["source_window"],
                 "extraction_version": extraction_version,
+                "manifest_lock": "quality_snapshot_ref_v1",
                 "required_tables": ["filing_events", "dilution_scores", "issuer_state"],
             },
             "signal": {
@@ -1446,11 +1445,10 @@ class CacheStore:
         self,
         *,
         validation_evidence_ref: str | None = None,
+        validation_evidence: dict[str, Any] | None = None,
         source_start: str | None = None,
         source_end: str | None = None,
         extraction_version: str = "deterministic",
-        validation_status: str | None = None,
-        paper_decision: str | None = None,
     ) -> dict[str, Any]:
         """Return a fail-closed paper/shadow gate for deterministic EQI signals."""
         contract = self.deterministic_signal_contract(
@@ -1468,10 +1466,26 @@ class CacheStore:
             source_end=source_end,
             extraction_version=extraction_version,
         )
-        observed_validation_status = (validation_status or str(validation["validation_status"])).upper()
-        observed_paper_decision = (
-            paper_decision or str(validation["paper_trading_eligibility"]["decision"])
-        ).upper()
+        effective_validation = validation_evidence if validation_evidence is not None else validation
+        evidence_ref_payload = {
+            "dataset": effective_validation.get("dataset"),
+            "pack_version": effective_validation.get("pack_version"),
+            "extraction_version": effective_validation.get("extraction_version"),
+            "source_window": effective_validation.get("source_window"),
+            "validation_status": effective_validation.get("validation_status"),
+            "paper_trading_eligibility": effective_validation.get("paper_trading_eligibility"),
+            "walk_forward_results": effective_validation.get("walk_forward_results"),
+            "stop_the_line": effective_validation.get("stop_the_line"),
+        }
+        computed_evidence_ref = _canonical_json_sha256(evidence_ref_payload)
+        supplied_evidence_ref = (validation_evidence_ref or "").strip()
+        if validation_evidence is not None and not supplied_evidence_ref:
+            supplied_evidence_ref = computed_evidence_ref
+        observed_validation_status = str(effective_validation.get("validation_status") or "").upper()
+        eligibility = effective_validation.get("paper_trading_eligibility")
+        if not isinstance(eligibility, dict):
+            eligibility = {}
+        observed_paper_decision = str(eligibility.get("decision") or "").upper()
         gates: list[dict[str, Any]] = []
 
         def add_gate(name: str, status: str, observed: Any, threshold: str, message: str) -> None:
@@ -1486,10 +1500,17 @@ class CacheStore:
         )
         add_gate(
             "validation_evidence_ref_present",
-            "PASS" if bool((validation_evidence_ref or "").strip()) else "STOP",
-            bool((validation_evidence_ref or "").strip()),
+            "PASS" if bool(supplied_evidence_ref) else "STOP",
+            bool(supplied_evidence_ref),
             "non-empty validation evidence reference",
             "Paper/shadow promotion requires an immutable validation evidence reference.",
+        )
+        add_gate(
+            "validation_evidence_ref_bound",
+            "PASS" if bool(supplied_evidence_ref) and supplied_evidence_ref == computed_evidence_ref else "STOP",
+            supplied_evidence_ref or None,
+            "canonical evidence SHA-256",
+            "The supplied evidence reference must match the canonical validation evidence payload.",
         )
         add_gate(
             "validation_evidence_approved",
@@ -1521,7 +1542,8 @@ class CacheStore:
             "decision": "REJECTED" if stop else "ACCEPTED",
             "stop_the_line": stop,
             "manifest_ref": contract["inputs"]["pit_manifest_ref"],
-            "validation_evidence_ref": (validation_evidence_ref or "").strip() or None,
+            "validation_evidence_ref": supplied_evidence_ref or None,
+            "computed_validation_evidence_ref": computed_evidence_ref,
             "quality_gates": gates,
         }
 
