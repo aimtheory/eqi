@@ -1,9 +1,11 @@
+import json
 import sqlite3
 import threading
 import time
 from pathlib import Path
 
 from eqi.cache import CacheStore
+from eqi.dilution_schema import DilutionSchema
 from eqi.filing_docs import submission_txt_url
 
 
@@ -165,3 +167,69 @@ def test_ticker_mapping_quality_summary_counts_mapped_and_unmapped_rows(tmp_path
         "normalize CIK to 10 digits, map exact CIK to ticker, preserve null ticker when SEC has no public ticker"
     )
     cache.close()
+
+
+def test_offering_fact_coverage_summary_counts_extracted_and_queryable_facts(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    try:
+        cache.insert_filing_event(
+            {
+                "accession": "0000000000-26-000005",
+                "cik": "0000123456",
+                "ticker": "ACME",
+                "form_type": "S-1",
+                "filed_date": "2026-02-01",
+                "updated_at": "2026-02-01T12:00:00Z",
+                "index_url": "https://example.com/acme-s1",
+                "company_name": "ACME CORP",
+                "title": "S-1 Registration Statement",
+            }
+        )
+        cache.insert_filing_event(
+            {
+                "accession": "0000000000-26-000006",
+                "cik": "0000654321",
+                "ticker": "NOTE",
+                "form_type": "8-K",
+                "filed_date": "2026-02-02",
+                "updated_at": "2026-02-02T12:00:00Z",
+                "index_url": "https://example.com/note-8k",
+                "company_name": "NOTE CORP",
+                "title": "8-K Current Report",
+            }
+        )
+        cache.update_filing_event_extracted_facts(
+            "0000000000-26-000005",
+            json.dumps(
+                {
+                    "facts": [
+                        {"field": "offering_shares", "value": 1000},
+                        {"field": "warrant_exercise_price", "value": 7.5},
+                    ]
+                }
+            ),
+        )
+        cache.update_filing_event_extracted_facts(
+            "0000000000-26-000006",
+            json.dumps({"facts": [{"field": "convertible_principal", "value": 2_500_000}]}),
+        )
+        schema.insert_offering("0000123456", "ACME", "0000000000-26-000005", "S-1", "2026-02-01", "FILED")
+        schema.insert_warrant("0000123456", "ACME", "0000000000-26-000005", "2026-02-01", "OUTSTANDING")
+        schema.insert_convertible("0000654321", "NOTE", "0000000000-26-000006", "2026-02-02", principal_amount=2_500_000)
+
+        summary = cache.offering_fact_coverage_summary()
+
+        assert summary["extracted_rows"] == 2
+        assert summary["rows_with_offering_facts"] == 1
+        assert summary["rows_with_warrant_facts"] == 1
+        assert summary["rows_with_convertible_facts"] == 1
+        assert summary["rows_with_any_tracked_fact"] == 2
+        assert summary["queryable_offerings"] == 1
+        assert summary["queryable_warrants"] == 1
+        assert summary["queryable_convertibles"] == 1
+        assert summary["convertible_fact_ratio"] == 0.5
+    finally:
+        schema.close()
+        cache.close()

@@ -5,7 +5,7 @@ from eqi.config import Settings
 from eqi.dilution_schema import DilutionSchema
 from eqi.filing_docs import fetch_and_cache_filing_document, filing_doc_paths, submission_txt_url
 from eqi.sec_client import SecClient
-from eqi.state_machine import OfferingStateMachine, RegistrationStateMachine, WarrantStateMachine
+from eqi.state_machine import ConvertibleStateMachine, OfferingStateMachine, RegistrationStateMachine, WarrantStateMachine
 
 
 class FakeSecClient:
@@ -151,6 +151,32 @@ def test_warrant_issuance_exercise_and_expiration(tmp_path: Path) -> None:
         schema.close()
 
 
+def test_convertible_issuance_is_queryable(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        sm = ConvertibleStateMachine(schema)
+        convertible_id = sm.process_issuance(
+            "0000123456",
+            "3001",
+            {
+                "convertible_principal": 2_500_000,
+                "convertible_conversion_price": 4.25,
+                "overall_confidence": 0.9,
+            },
+            issued_date="2026-02-01",
+        )
+
+        assert convertible_id is not None
+        row = schema.get_convertible_by_id(convertible_id)
+        assert row is not None
+        assert row["principal_amount"] == 2_500_000.0
+        assert row["conversion_price"] == 4.25
+        assert row["issued_date"] == "2026-02-01"
+        assert schema.list_convertibles("0000123456")
+    finally:
+        schema.close()
+
+
 def test_pipeline_calls_state_machine_after_extraction(tmp_path: Path) -> None:
     db_path = str(tmp_path / "eqi.sqlite")
     filings_dir = str(tmp_path / "filings")
@@ -196,7 +222,8 @@ def test_pipeline_calls_state_machine_after_extraction(tmp_path: Path) -> None:
 <TYPE>S-3
 <FILENAME>primary.htm
 <TEXT>
-<html><body><p>We expect gross proceeds of $500000 and 1000 shares registered.</p></body></html>
+<html><body><p>We expect gross proceeds of $500000 and 1000 shares registered.</p>
+<p>The notes have a principal amount of $2.5 million and a conversion price of $4.25 per share.</p></body></html>
 </TEXT>
 </DOCUMENT>
 """
@@ -213,6 +240,9 @@ def test_pipeline_calls_state_machine_after_extraction(tmp_path: Path) -> None:
         fetch_and_cache_filing_document(settings=settings, sec=sec, cache=cache, accession=accession, cik=cik)
 
         assert schema.list_registrations(cik)
+        convertibles = schema.list_convertibles(cik)
+        assert convertibles
+        assert convertibles[0]["principal_amount"] == 2_500_000.0
     finally:
         schema.close()
         cache.close()

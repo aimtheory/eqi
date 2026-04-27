@@ -937,6 +937,92 @@ class CacheStore:
             "cik_complete_ratio": (ciks_with_both / distinct_ciks) if distinct_ciks else 0.0,
         }
 
+    def offering_fact_coverage_summary(self) -> dict[str, int | float]:
+        """Return coverage metrics for extracted offering, warrant, and convertible facts."""
+        rows = self._conn.execute(
+            """
+            SELECT cik, extracted_facts_json
+            FROM filing_events
+            WHERE effective_until IS NULL AND extracted_facts_json IS NOT NULL
+            """
+        ).fetchall()
+        offering_keys = {"offering_shares", "offering_price", "gross_proceeds", "net_proceeds"}
+        warrant_keys = {"warrant_exercise_price", "warrant_expiration", "shares_underlying", "warrants_amount", "exercise_price"}
+        convertible_keys = {"convertible_principal", "convertible_conversion_price", "conversion_ratio", "maturity_date"}
+
+        rows_with_offering = 0
+        rows_with_warrant = 0
+        rows_with_convertible = 0
+        rows_with_any_tracked = 0
+        ciks_with_offering: set[str] = set()
+        ciks_with_warrant: set[str] = set()
+        ciks_with_convertible: set[str] = set()
+        extracted_ciks: set[str] = set()
+
+        for row in rows:
+            cik = str(row["cik"] or "").strip()
+            if cik:
+                extracted_ciks.add(cik)
+            try:
+                payload = json.loads(str(row["extracted_facts_json"] or "{}"))
+            except json.JSONDecodeError:
+                payload = {}
+            facts: set[str] = set()
+            raw_facts = payload.get("facts") if isinstance(payload, dict) else None
+            if isinstance(raw_facts, list):
+                for fact in raw_facts:
+                    if isinstance(fact, dict) and fact.get("field"):
+                        facts.add(str(fact["field"]))
+            if isinstance(payload, dict):
+                facts.update(str(key) for key in payload.keys())
+
+            has_offering = bool(offering_keys & facts)
+            has_warrant = bool(warrant_keys & facts)
+            has_convertible = bool(convertible_keys & facts)
+            if has_offering or has_warrant or has_convertible:
+                rows_with_any_tracked += 1
+            if has_offering:
+                rows_with_offering += 1
+                if cik:
+                    ciks_with_offering.add(cik)
+            if has_warrant:
+                rows_with_warrant += 1
+                if cik:
+                    ciks_with_warrant.add(cik)
+            if has_convertible:
+                rows_with_convertible += 1
+                if cik:
+                    ciks_with_convertible.add(cik)
+
+        table_counts = self._conn.execute(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM offerings) AS offerings,
+                (SELECT COUNT(*) FROM registrations) AS registrations,
+                (SELECT COUNT(*) FROM warrants) AS warrants,
+                (SELECT COUNT(*) FROM convertibles) AS convertibles
+            """
+        ).fetchone()
+        extracted_rows = len(rows)
+        return {
+            "extracted_rows": extracted_rows,
+            "distinct_extracted_ciks": len(extracted_ciks),
+            "rows_with_offering_facts": rows_with_offering,
+            "rows_with_warrant_facts": rows_with_warrant,
+            "rows_with_convertible_facts": rows_with_convertible,
+            "offering_fact_ratio": (rows_with_offering / extracted_rows) if extracted_rows else 0.0,
+            "warrant_fact_ratio": (rows_with_warrant / extracted_rows) if extracted_rows else 0.0,
+            "convertible_fact_ratio": (rows_with_convertible / extracted_rows) if extracted_rows else 0.0,
+            "rows_with_any_tracked_fact": rows_with_any_tracked,
+            "ciks_with_offering_facts": len(ciks_with_offering),
+            "ciks_with_warrant_facts": len(ciks_with_warrant),
+            "ciks_with_convertible_facts": len(ciks_with_convertible),
+            "queryable_offerings": int(table_counts["offerings"] or 0) if table_counts else 0,
+            "queryable_registrations": int(table_counts["registrations"] or 0) if table_counts else 0,
+            "queryable_warrants": int(table_counts["warrants"] or 0) if table_counts else 0,
+            "queryable_convertibles": int(table_counts["convertibles"] or 0) if table_counts else 0,
+        }
+
     def list_ciks_needing_shares_enrichment(self, *, limit: int) -> list[str]:
         """Return up to `limit` distinct CIKs that have missing share facts.
 

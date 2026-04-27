@@ -302,7 +302,7 @@ class BackfillPipeline:
         if payload_text:
             from eqi.dilution_scoring import DilutionScoringEngine
             from eqi.extraction import ExtractionPipeline, serialize_extraction_result
-            from eqi.state_machine import OfferingStateMachine, RegistrationStateMachine, WarrantStateMachine
+            from eqi.state_machine import ConvertibleStateMachine, OfferingStateMachine, RegistrationStateMachine, WarrantStateMachine
 
             extracted = ExtractionPipeline(confidence_threshold=float(self._settings.extraction_confidence_threshold)).extract(
                 accession=entry.accession,
@@ -311,6 +311,10 @@ class BackfillPipeline:
             )
             self._cache.update_filing_event_extracted_facts(entry.accession, serialize_extraction_result(extracted))
             facts = {fact.field: fact.value for fact in extracted.facts}
+            facts["form_type"] = entry.form_type
+            facts["filed_date"] = entry.filed_date
+            facts["overall_confidence"] = extracted.overall_confidence
+            facts["extraction_method"] = extracted.extraction_method
             OfferingStateMachine(self._schema).process_filing(
                 cik=entry.cik,
                 accession=entry.accession,
@@ -327,6 +331,8 @@ class BackfillPipeline:
             )
             if any(key in facts for key in ("warrant_exercise_price", "warrant_expiration", "shares_underlying", "warrants_amount", "exercise_price")):
                 WarrantStateMachine(self._schema).process_issuance(entry.cik, entry.accession, facts)
+            if any(key in facts for key in ("convertible_principal", "convertible_conversion_price", "conversion_ratio", "maturity_date")):
+                ConvertibleStateMachine(self._schema).process_issuance(entry.cik, entry.accession, facts, issued_date=entry.filed_date)
             DilutionScoringEngine(self._schema, price_feed=self._price_feed).compute_dilution_rating(entry.cik, None, "v1.0")
 
         return True, True

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from eqi.cache import CacheStore
 from eqi.config import Settings
-from eqi.extraction import DeterministicExtractor, ExtractionPipeline
+from eqi.extraction import DeterministicExtractor, ExtractionPipeline, LLMExtractor
 from eqi.filing_docs import fetch_and_cache_filing_document, filing_doc_paths, submission_txt_url
 
 
@@ -18,7 +18,7 @@ class FakeSecClient:
         return self._submission_text
 
 
-class SpyLLMExtractor:
+class SpyLLMExtractor(LLMExtractor):
     def __init__(self) -> None:
         self.called = False
 
@@ -43,6 +43,19 @@ def test_deterministic_extraction_finds_shares_and_price() -> None:
     assert facts["offering_shares"].value == 1_000_000
     assert facts["offering_price"].value == 5.0
     assert facts["gross_proceeds"].value == 5_000_000.0
+    assert facts["warrant_exercise_price"].value == 7.5
+    assert facts["warrant_expiration"].value == "January 1, 2027"
+
+
+def test_deterministic_extraction_finds_convertible_terms() -> None:
+    extractor = DeterministicExtractor()
+    text = "The notes have an aggregate principal amount of $2.5 million and a conversion price of $4.25 per share."
+
+    result = extractor.extract(accession="0000000000-26-000010", form_type="8-K", text=text)
+
+    facts = {fact.field: fact for fact in result.facts}
+    assert facts["convertible_principal"].value == 2_500_000.0
+    assert facts["convertible_conversion_price"].value == 4.25
 
 
 def test_validation_flags_inconsistent_proceeds() -> None:

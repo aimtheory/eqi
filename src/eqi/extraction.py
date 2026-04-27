@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass, replace
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, Protocol
 
 
 LOGGER = logging.getLogger(__name__)
@@ -171,6 +171,10 @@ class LLMExtractor:
         return replace(deterministic_result, extraction_method="llm_fallback")
 
 
+class _LLMExtractor(Protocol):
+    def extract(self, deterministic_result: ExtractionResult, *, confidence_threshold: float) -> ExtractionResult: ...
+
+
 class ExtractionPipeline:
     def __init__(
         self,
@@ -178,7 +182,7 @@ class ExtractionPipeline:
         confidence_threshold: float = 0.7,
         deterministic_extractor: DeterministicExtractor | None = None,
         validation_layer: ValidationLayer | None = None,
-        llm_extractor: LLMExtractor | None = None,
+        llm_extractor: _LLMExtractor | None = None,
     ) -> None:
         self._confidence_threshold = float(confidence_threshold)
         self._deterministic_extractor = deterministic_extractor or DeterministicExtractor()

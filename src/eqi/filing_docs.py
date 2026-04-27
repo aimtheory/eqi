@@ -243,7 +243,7 @@ def fetch_and_cache_filing_document(
 
             try:
                 from eqi.dilution_schema import DilutionSchema
-                from eqi.state_machine import OfferingStateMachine, RegistrationStateMachine, WarrantStateMachine
+                from eqi.state_machine import ConvertibleStateMachine, OfferingStateMachine, RegistrationStateMachine, WarrantStateMachine
 
                 schema = DilutionSchema(settings.cache_db_path)
                 try:
@@ -251,9 +251,12 @@ def fetch_and_cache_filing_document(
                     offering_sm = OfferingStateMachine(schema)
                     registration_sm = RegistrationStateMachine(schema)
                     warrant_sm = WarrantStateMachine(schema)
+                    convertible_sm = ConvertibleStateMachine(schema)
                     form_upper = (form_type or "").strip().upper()
 
                     filed_date = _filing_date_from_cache(cache, accession)
+                    fact_map["form_type"] = form_type or ""
+                    fact_map["filed_date"] = filed_date
 
                     if form_upper in {"S-1", "S-1/A", "RW", "424B1", "424B3", "424B4", "424B5", "8-K"}:
                         offering_sm.process_filing(cik=cik, accession=accession, form_type=form_type or "", filed_date=filed_date, extracted_facts=fact_map)
@@ -263,6 +266,9 @@ def fetch_and_cache_filing_document(
 
                     if any(key in fact_map for key in ("warrant_exercise_price", "warrant_expiration", "shares_underlying", "warrants_amount", "exercise_price")):
                         warrant_sm.process_issuance(cik=cik, accession=accession, warrant_data=fact_map)
+
+                    if any(key in fact_map for key in ("convertible_principal", "convertible_conversion_price", "conversion_ratio", "maturity_date")):
+                        convertible_sm.process_issuance(cik=cik, accession=accession, convertible_data=fact_map, issued_date=filed_date)
 
                     from eqi.filings_watcher import FilingsWatcher
 
