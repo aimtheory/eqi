@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import httpx
 
-from eqi.backfill_pipeline import BackfillPipeline, monthly_master_idx_url
+from eqi.backfill_pipeline import BackfillPipeline
 from eqi.cache import CacheStore
 from eqi.config import Settings
+from eqi.daily_index import master_idx_url
 from eqi.dilution_schema import DilutionSchema
 
 
@@ -79,11 +81,11 @@ def test_resumability_checkpoint_is_saved_and_loaded(tmp_path: Path) -> None:
     settings = _settings(str(tmp_path / "eqi.sqlite"), str(tmp_path / "filings"))
     pipeline = BackfillPipeline(cache=cache, schema=schema, settings=settings)
 
-    month_url = monthly_master_idx_url(2021, 1)
-    pipeline._sec = FakeBackfillSecClient({month_url: "CIK|Company Name|Form Type|Date Filed|Accession\n----\n"})  # type: ignore[assignment]
+    day_url = master_idx_url(date(2021, 1, 30))
+    pipeline._sec = FakeBackfillSecClient({day_url: "CIK|Company Name|Form Type|Date Filed|File Name\n----\n"})  # type: ignore[assignment]
     pipeline._rate_limiter = FakeLimiter()  # type: ignore[attr-defined]
 
-    result = pipeline.backfill_month(2021, 1)
+    result = pipeline.backfill_range("2021-01-30", "2021-01-30")
     assert result.months_processed == 1
     assert cache.get_state("backfill_pipeline.last_year") == 2021
     assert cache.get_state("backfill_pipeline.last_month") == 1
@@ -101,33 +103,33 @@ def test_filtering_processes_only_relevant_forms(tmp_path: Path) -> None:
     settings = _settings(db_path, filings_dir)
     pipeline = BackfillPipeline(cache=cache, schema=schema, settings=settings)
 
-    month_url = monthly_master_idx_url(2021, 1)
+    day_url = master_idx_url(date(2021, 1, 30))
     accn_s1 = "0000000000-21-000001"
-    accn_8k = "0000000000-21-000002"
+    accn_s3 = "0000000000-21-000002"
     accn_4 = "0000000000-21-000003"
     submission_url_s1 = f"https://www.sec.gov/Archives/edgar/data/1234567/{accn_s1.replace('-', '')}/{accn_s1}.txt"
-    submission_url_8k = f"https://www.sec.gov/Archives/edgar/data/1234567/{accn_8k.replace('-', '')}/{accn_8k}.txt"
+    submission_url_s3 = f"https://www.sec.gov/Archives/edgar/data/1234567/{accn_s3.replace('-', '')}/{accn_s3}.txt"
     master = (
-        "CIK|Company Name|Form Type|Date Filed|Accession\n"
+        "CIK|Company Name|Form Type|Date Filed|File Name\n"
         "----\n"
         f"1234567|ACME|S-1|20210130|edgar/data/1234567/{accn_s1}.txt\n"
-        f"1234567|ACME|8-K|20210130|edgar/data/1234567/{accn_8k}.txt\n"
+        f"1234567|ACME|S-3|20210130|edgar/data/1234567/{accn_s3}.txt\n"
         f"1234567|ACME|4|20210130|edgar/data/1234567/{accn_4}.txt\n"
     )
     pipeline._sec = FakeBackfillSecClient(
         {
-            month_url: master,
+            day_url: master,
             submission_url_s1: "<DOCUMENT><TYPE>S-1\n<FILENAME>x.txt\n<TEXT>hello</TEXT></DOCUMENT>",
-            submission_url_8k: "<DOCUMENT><TYPE>8-K\n<FILENAME>x.txt\n<TEXT>world</TEXT></DOCUMENT>",
+            submission_url_s3: "<DOCUMENT><TYPE>S-3\n<FILENAME>x.txt\n<TEXT>world</TEXT></DOCUMENT>",
         }
     )  # type: ignore[assignment]
     pipeline._rate_limiter = FakeLimiter()  # type: ignore[attr-defined]
 
-    result = pipeline.backfill_month(2021, 1)
+    result = pipeline.backfill_range("2021-01-30", "2021-01-30")
     assert result.filings_relevant == 2
     assert cache.get_filing_event_by_accession(accn_4) is None
     assert cache.get_filing_event_by_accession(accn_s1) is not None
-    assert cache.get_filing_event_by_accession(accn_8k) is not None
+    assert cache.get_filing_event_by_accession(accn_s3) is not None
 
     cache.close()
     schema.close()
@@ -141,19 +143,19 @@ def test_deduplication_skips_existing_filings(tmp_path: Path) -> None:
     settings = _settings(db_path, filings_dir)
     pipeline = BackfillPipeline(cache=cache, schema=schema, settings=settings)
 
-    month_url = monthly_master_idx_url(2021, 1)
+    day_url = master_idx_url(date(2021, 1, 30))
     accn = "0000000000-21-000001"
     submission_url = f"https://www.sec.gov/Archives/edgar/data/1234567/{accn.replace('-', '')}/{accn}.txt"
     master = (
-        "CIK|Company Name|Form Type|Date Filed|Accession\n----\n"
+        "CIK|Company Name|Form Type|Date Filed|File Name\n----\n"
         f"1234567|ACME|S-1|20210130|edgar/data/1234567/{accn}.txt\n"
     )
-    sec = FakeBackfillSecClient({month_url: master, submission_url: "<DOCUMENT><TYPE>S-1\n<TEXT>hello</TEXT></DOCUMENT>"})
+    sec = FakeBackfillSecClient({day_url: master, submission_url: "<DOCUMENT><TYPE>S-1\n<TEXT>hello</TEXT></DOCUMENT>"})
     pipeline._sec = sec  # type: ignore[assignment]
     pipeline._rate_limiter = FakeLimiter()  # type: ignore[attr-defined]
 
-    first = pipeline.backfill_month(2021, 1)
-    second = pipeline.backfill_month(2021, 1)
+    first = pipeline.backfill_range("2021-01-30", "2021-01-30")
+    second = pipeline.backfill_range("2021-01-30", "2021-01-30")
     assert first.filings_inserted == 1
     assert second.filings_inserted == 0
     assert len([item for item in sec.fetches if item[0] == submission_url]) == 1
@@ -170,21 +172,21 @@ def test_error_handling_continues_on_failure(tmp_path: Path) -> None:
     settings = _settings(db_path, filings_dir)
     pipeline = BackfillPipeline(cache=cache, schema=schema, settings=settings)
 
-    month_url = monthly_master_idx_url(2021, 1)
+    day_url = master_idx_url(date(2021, 1, 30))
     bad_accn = "0000000000-21-000001"
     good_accn = "0000000000-21-000002"
     bad_url = f"https://www.sec.gov/Archives/edgar/data/1234567/{bad_accn.replace('-', '')}/{bad_accn}.txt"
     good_url = f"https://www.sec.gov/Archives/edgar/data/1234567/{good_accn.replace('-', '')}/{good_accn}.txt"
     master = (
-        "CIK|Company Name|Form Type|Date Filed|Accession\n----\n"
+        "CIK|Company Name|Form Type|Date Filed|File Name\n----\n"
         f"1234567|ACME|S-1|20210130|edgar/data/1234567/{bad_accn}.txt\n"
         f"1234567|ACME|S-3|20210130|edgar/data/1234567/{good_accn}.txt\n"
     )
-    sec = FakeBackfillSecClient({month_url: master, good_url: "<DOCUMENT><TYPE>S-3\n<TEXT>good</TEXT></DOCUMENT>"}, errors={bad_url})
+    sec = FakeBackfillSecClient({day_url: master, good_url: "<DOCUMENT><TYPE>S-3\n<TEXT>good</TEXT></DOCUMENT>"}, errors={bad_url})
     pipeline._sec = sec  # type: ignore[assignment]
     pipeline._rate_limiter = FakeLimiter()  # type: ignore[attr-defined]
 
-    result = pipeline.backfill_month(2021, 1)
+    result = pipeline.backfill_range("2021-01-30", "2021-01-30")
     assert result.documents_failed == 1
     assert cache.get_filing_event_by_accession(good_accn) is not None
 
@@ -200,19 +202,19 @@ def test_rate_limiting_calls_acquire_for_each_request(tmp_path: Path) -> None:
     settings = _settings(db_path, filings_dir)
     pipeline = BackfillPipeline(cache=cache, schema=schema, settings=settings)
 
-    month_url = monthly_master_idx_url(2021, 1)
+    day_url = master_idx_url(date(2021, 1, 30))
     accn = "0000000000-21-000001"
     submission_url = f"https://www.sec.gov/Archives/edgar/data/1234567/{accn.replace('-', '')}/{accn}.txt"
     master = (
-        "CIK|Company Name|Form Type|Date Filed|Accession\n----\n"
+        "CIK|Company Name|Form Type|Date Filed|File Name\n----\n"
         f"1234567|ACME|S-1|20210130|edgar/data/1234567/{accn}.txt\n"
     )
-    sec = FakeBackfillSecClient({month_url: master, submission_url: "<DOCUMENT><TYPE>S-1\n<TEXT>hello</TEXT></DOCUMENT>"})
+    sec = FakeBackfillSecClient({day_url: master, submission_url: "<DOCUMENT><TYPE>S-1\n<TEXT>hello</TEXT></DOCUMENT>"})
     limiter = FakeLimiter()
     pipeline._sec = sec  # type: ignore[assignment]
     pipeline._rate_limiter = limiter  # type: ignore[attr-defined]
 
-    pipeline.backfill_month(2021, 1)
+    pipeline.backfill_range("2021-01-30", "2021-01-30")
     assert limiter.calls == 2
 
     cache.close()
