@@ -650,3 +650,94 @@ class WarrantStateMachine(_BaseStateMachine):
             }
 
         return _open_transaction(self._schema, op)
+
+
+class ConvertibleStateMachine(_BaseStateMachine):
+    def _find_convertible(self, conn: sqlite3.Connection, cik: str, accession: str) -> dict[str, Any] | None:
+        return self._fetch_one(
+            conn,
+            "SELECT * FROM convertibles WHERE cik = ? AND accession = ? ORDER BY updated_at DESC, convertible_id DESC LIMIT 1",
+            (cik, accession),
+        )
+
+    def process_issuance(
+        self,
+        cik: str,
+        accession: str,
+        convertible_data: Any,
+        *,
+        issued_date: str | None = None,
+    ) -> int | None:
+        cik_norm = _normalize_text(cik)
+        accession_norm = _normalize_text(accession)
+        facts = _normalize_facts(convertible_data)
+        if not cik_norm or not accession_norm:
+            return None
+
+        principal_amount = _maybe_float(facts.get("principal_amount") or facts.get("convertible_principal"))
+        conversion_price = _maybe_float(facts.get("conversion_price") or facts.get("convertible_conversion_price"))
+        conversion_ratio = _maybe_float(facts.get("conversion_ratio"))
+        maturity_date = _normalize_text(facts.get("maturity_date") or facts.get("maturity")) or None
+        issuance_date = _normalize_text(issued_date or facts.get("issued_date") or facts.get("filed_date")) or None
+        confidence = _maybe_float(facts.get("confidence") or facts.get("overall_confidence"))
+        if principal_amount is None and conversion_price is None and conversion_ratio is None and maturity_date is None:
+            return None
+
+        def op(conn: sqlite3.Connection) -> int | None:
+            existing = self._find_convertible(conn, cik_norm, accession_norm)
+            payload = _audit_payload(
+                event="issuance",
+                accession=accession_norm,
+                form_type=_normalize_text(facts.get("form_type")),
+                filed_date=issuance_date,
+                extracted_facts=convertible_data,
+            )
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE convertibles
+                    SET ticker = COALESCE(?, ticker), issued_date = COALESCE(?, issued_date),
+                        principal_amount = COALESCE(?, principal_amount), conversion_price = COALESCE(?, conversion_price),
+                        conversion_ratio = COALESCE(?, conversion_ratio), maturity_date = COALESCE(?, maturity_date),
+                        extracted_facts_json = ?, confidence = COALESCE(?, confidence), updated_at = ?
+                    WHERE convertible_id = ?
+                    """,
+                    (
+                        _normalize_text((existing or {}).get("ticker")) or None,
+                        issuance_date,
+                        principal_amount,
+                        conversion_price,
+                        conversion_ratio,
+                        maturity_date,
+                        payload,
+                        confidence,
+                        _now_ts(),
+                        int(existing["convertible_id"]),
+                    ),
+                )
+                return int(existing["convertible_id"])
+            cur = conn.execute(
+                """
+                INSERT INTO convertibles (
+                    cik, ticker, accession, issued_date, principal_amount, conversion_price,
+                    conversion_ratio, maturity_date, extracted_facts_json, confidence, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cik_norm,
+                    _normalize_text((existing or {}).get("ticker")) or None,
+                    accession_norm,
+                    issuance_date,
+                    principal_amount,
+                    conversion_price,
+                    conversion_ratio,
+                    maturity_date,
+                    payload,
+                    confidence,
+                    _now_ts(),
+                    _now_ts(),
+                ),
+            )
+            return int(cur.lastrowid or 0)
+
+        return _open_transaction(self._schema, op)

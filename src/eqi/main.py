@@ -686,6 +686,7 @@ def create_app() -> FastAPI:
         enrich_total_rows_updated = cache.get_state("enrich.shares.total_rows_updated")
         enrich_remaining_ciks = cache.get_state("enrich.shares.remaining_ciks")
         shares_coverage = cache.shares_enrichment_coverage_summary()
+        offering_fact_coverage = cache.offering_fact_coverage_summary()
 
         hint = None
         if total_events == 0:
@@ -749,6 +750,7 @@ def create_app() -> FastAPI:
                 "by_status": docs_by_status,
                 "backlog": docs_backlog,
             },
+            "offering_facts": {"coverage": offering_fact_coverage},
             "store": {"total_events": int(total_events)},
             "hint": hint,
         }

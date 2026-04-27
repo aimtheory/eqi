@@ -1,15 +1,18 @@
+import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from eqi.cache import CacheStore
 from eqi.config import Settings
+from eqi.dilution_schema import DilutionSchema
 from eqi.main import create_app, get_cache, get_settings
 
 
 def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     db_path = str(tmp_path / "eqi.sqlite")
     cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
 
     cache.set_state("watcher.last_poll_at", 1700000000)
     cache.set_state("watcher.last_poll_seen", 50)
@@ -54,6 +57,8 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload["store"]["total_events"] == 0
     assert payload["shares_enrichment"]["coverage"]["total_rows"] == 0
     assert payload["shares_enrichment"]["coverage"]["row_complete_ratio"] == 0.0
+    assert payload["offering_facts"]["coverage"]["extracted_rows"] == 0
+    assert payload["offering_facts"]["coverage"]["queryable_convertibles"] == 0
     assert payload["ticker_mapping"]["total_rows"] == 0
     assert payload["ticker_mapping"]["row_mapping_ratio"] == 0.0
     assert payload["filing_docs"]["backlog"]["total"] == 0
@@ -81,6 +86,19 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
         tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
         tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
     )
+    cache.update_filing_event_extracted_facts(
+        "0000000000-25-000001",
+        json.dumps(
+            {
+                "facts": [
+                    {"field": "offering_shares", "value": 1000},
+                    {"field": "warrant_exercise_price", "value": 7.5},
+                    {"field": "convertible_principal", "value": 2_500_000},
+                ]
+            }
+        ),
+    )
+    schema.insert_convertible("0000123456", "ACME", "0000000000-25-000001", "2026-01-29", principal_amount=2_500_000)
     cache.insert_filing_event(
         {
             "accession": "0000000000-25-000002",
@@ -110,6 +128,12 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload2["shares_enrichment"]["coverage"]["rows_with_both"] == 1
     assert payload2["shares_enrichment"]["coverage"]["rows_missing_any"] == 0
     assert payload2["shares_enrichment"]["coverage"]["row_complete_ratio"] == 1.0
+    assert payload2["offering_facts"]["coverage"]["extracted_rows"] == 1
+    assert payload2["offering_facts"]["coverage"]["rows_with_offering_facts"] == 1
+    assert payload2["offering_facts"]["coverage"]["rows_with_warrant_facts"] == 1
+    assert payload2["offering_facts"]["coverage"]["rows_with_convertible_facts"] == 1
+    assert payload2["offering_facts"]["coverage"]["queryable_convertibles"] == 1
     assert payload2.get("hint") is None
 
+    schema.close()
     cache.close()
