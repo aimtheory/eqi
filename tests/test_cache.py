@@ -521,3 +521,197 @@ def test_paper_shadow_gate_rejects_and_accepts_by_manifest_and_evidence(tmp_path
     finally:
         schema.close()
         cache.close()
+
+
+def test_risk_readiness_rejects_when_disabled(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    try:
+        cache.set_signal_risk_disabled(disabled=True, reason="operator stop")
+
+        gate = cache.risk_readiness_gate(target_stage="paper")
+
+        assert gate["decision"] == "REJECTED"
+        assert gate["risk_control_state"]["disabled"] is True
+        assert gate["risk_control_state"]["disable_reason"] == "operator stop"
+        stop_gates = {g["name"] for g in gate["quality_gates"] if g["status"] == "STOP"}
+        assert "eqi_signal_not_disabled" in stop_gates
+    finally:
+        cache.close()
+
+
+def test_risk_readiness_rejects_when_disable_state_missing(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    try:
+        gate = cache.risk_readiness_gate(target_stage="paper")
+
+        assert gate["decision"] == "REJECTED"
+        assert gate["risk_control_state"]["state_present"] is False
+        assert gate["risk_control_state"]["disabled"] is True
+        stop_gates = {g["name"] for g in gate["quality_gates"] if g["status"] == "STOP"}
+        assert "eqi_signal_disable_state_observable" in stop_gates
+    finally:
+        cache.close()
+
+
+def test_risk_readiness_rejects_live_without_risk_signoff(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    try:
+        gate = cache.risk_readiness_gate(target_stage="live")
+
+        assert gate["decision"] == "REJECTED"
+        stop_gates = {g["name"] for g in gate["quality_gates"] if g["status"] == "STOP"}
+        assert "risk_signoff_ref_present" in stop_gates
+        assert "risk_signoff_approved" in stop_gates
+        assert "risk_owner_role_valid" in stop_gates
+    finally:
+        cache.close()
+
+
+def test_risk_readiness_accepts_approved_paper_state(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    try:
+        cache.insert_filing_event(
+            {
+                "accession": "0000000000-26-000030",
+                "cik": "0000123456",
+                "ticker": "ACME",
+                "form_type": "S-1",
+                "filed_date": "2026-02-03",
+                "updated_at": "2026-02-03T12:00:00Z",
+                "index_url": "https://example.com/acme-s1",
+                "company_name": "ACME CORP",
+                "title": "S-1 Registration Statement",
+            }
+        )
+        schema.insert_issuer_state("0000123456", "ACME", {"shares_outstanding": 1_000_000, "shares_authorized": 2_000_000})
+        schema.insert_dilution_score(
+            "0000123456",
+            "ACME",
+            {"offering_ability": 1, "dilution_pct": 1, "offering_frequency": 1, "cash_need": 1, "warrant_exercise_risk": 1},
+            "Low",
+            "v1.0",
+            '{"offering_ability":1,"dilution_pct":1,"offering_frequency":1,"cash_need":1,"warrant_exercise_risk":1}',
+            None,
+        )
+        cache.set_signal_risk_disabled(disabled=False, reason="paper approved test")
+        approved_evidence = {
+            "dataset": "eqi_pit_dilution",
+            "pack_version": "1.0",
+            "extraction_version": "deterministic",
+            "source_window": {"start": "2026-02-01", "end": "2026-02-28"},
+            "validation_status": "APPROVED",
+            "paper_trading_eligibility": {"decision": "APPROVED", "blockers": []},
+            "walk_forward_results": {"status": "APPROVED", "folds_available": 3, "folds": []},
+            "stop_the_line": False,
+        }
+
+        gate = cache.risk_readiness_gate(
+            target_stage="paper",
+            source_start="2026-02-01",
+            source_end="2026-02-28",
+            validation_evidence=approved_evidence,
+        )
+
+        assert gate["decision"] == "ACCEPTED"
+        assert gate["stop_the_line"] is False
+        assert gate["risk_control_state"]["disabled"] is False
+        pass_gates = {g["name"] for g in gate["quality_gates"] if g["status"] == "PASS"}
+        assert "capital_at_risk_signoff_not_required" in pass_gates
+    finally:
+        schema.close()
+        cache.close()
+
+
+def test_risk_readiness_accepts_approved_live_with_bound_risk_signoff(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    try:
+        cache.insert_filing_event(
+            {
+                "accession": "0000000000-26-000031",
+                "cik": "0000123456",
+                "ticker": "ACME",
+                "form_type": "S-1",
+                "filed_date": "2026-02-03",
+                "updated_at": "2026-02-03T12:00:00Z",
+                "index_url": "https://example.com/acme-s1",
+                "company_name": "ACME CORP",
+                "title": "S-1 Registration Statement",
+            }
+        )
+        schema.insert_issuer_state("0000123456", "ACME", {"shares_outstanding": 1_000_000, "shares_authorized": 2_000_000})
+        schema.insert_dilution_score(
+            "0000123456",
+            "ACME",
+            {"offering_ability": 1, "dilution_pct": 1, "offering_frequency": 1, "cash_need": 1, "warrant_exercise_risk": 1},
+            "Low",
+            "v1.0",
+            '{"offering_ability":1,"dilution_pct":1,"offering_frequency":1,"cash_need":1,"warrant_exercise_risk":1}',
+            None,
+        )
+        cache.set_signal_risk_disabled(disabled=False, reason="live approved test")
+        approved_evidence = {
+            "dataset": "eqi_pit_dilution",
+            "pack_version": "1.0",
+            "extraction_version": "deterministic",
+            "source_window": {"start": "2026-02-01", "end": "2026-02-28"},
+            "validation_status": "APPROVED",
+            "paper_trading_eligibility": {"decision": "APPROVED", "blockers": []},
+            "walk_forward_results": {"status": "APPROVED", "folds_available": 3, "folds": []},
+            "stop_the_line": False,
+        }
+        contract = cache.deterministic_signal_contract(source_start="2026-02-01", source_end="2026-02-28")
+        risk_signoff = {
+            "contract_sha256": contract["serialization"]["sha256"],
+            "risk_status": "APPROVED",
+            "owner_role": "portfolio-risk-manager",
+            "target_stage": "live",
+            "max_notional_usd": 0,
+            "kill_criteria_acknowledged": True,
+        }
+
+        gate = cache.risk_readiness_gate(
+            target_stage="live",
+            source_start="2026-02-01",
+            source_end="2026-02-28",
+            validation_evidence=approved_evidence,
+            risk_signoff=risk_signoff,
+        )
+
+        assert gate["decision"] == "ACCEPTED"
+        assert gate["stop_the_line"] is False
+        assert gate["risk_signoff_ref"] == gate["computed_risk_signoff_ref"]
+        pass_gates = {g["name"] for g in gate["quality_gates"] if g["status"] == "PASS"}
+        assert "risk_signoff_approved" in pass_gates
+        assert "no_order_generation_execution_path" in pass_gates
+    finally:
+        schema.close()
+        cache.close()
+
+
+def test_risk_readiness_rejects_live_with_wrong_risk_signoff_details(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    try:
+        cache.set_signal_risk_disabled(disabled=False, reason="bad signoff test")
+        gate = cache.risk_readiness_gate(
+            target_stage="live",
+            risk_signoff={
+                "contract_sha256": "wrong",
+                "risk_status": "APPROVED",
+                "owner_role": "not-risk",
+                "target_stage": "paper",
+                "max_notional_usd": 0,
+                "kill_criteria_acknowledged": False,
+            },
+        )
+
+        stop_gates = {g["name"] for g in gate["quality_gates"] if g["status"] == "STOP"}
+        assert "risk_owner_role_valid" in stop_gates
+        assert "risk_target_stage_matches" in stop_gates
+        assert "risk_contract_matches" in stop_gates
+        assert "kill_criteria_acknowledged" in stop_gates
+    finally:
+        cache.close()

@@ -69,6 +69,11 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload["signal_contract"]["execution_path"]["llm_allowed"] is False
     assert payload["signal_paper_gate"]["decision"] == "REJECTED"
     assert payload["signal_paper_gate"]["stop_the_line"] is True
+    assert payload["risk_readiness"]["decision"] == "REJECTED"
+    assert payload["risk_readiness"]["stop_the_line"] is True
+    assert payload["risk_readiness"]["risk_control_state"]["state_present"] is False
+    assert payload["risk_readiness"]["risk_control_state"]["disabled"] is True
+    assert payload["risk_readiness"]["risk_control_state"]["risk_metadata"]["owner_role"] == "portfolio-risk-manager"
     assert payload["ticker_mapping"]["total_rows"] == 0
     assert payload["ticker_mapping"]["row_mapping_ratio"] == 0.0
     assert payload["filing_docs"]["backlog"]["total"] == 0
@@ -162,6 +167,7 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload2["signal_contract"]["contract_version"] == "1.0"
     assert len(payload2["signal_contract"]["sha256"]) == 64
     assert payload2["signal_paper_gate"]["contract_sha256"] == payload2["signal_contract"]["sha256"]
+    assert payload2["risk_readiness"]["signal_gate_decision"] == "REJECTED"
     assert payload2.get("hint") is None
 
     schema.close()

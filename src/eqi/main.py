@@ -667,6 +667,28 @@ def create_app() -> FastAPI:
             extraction_version=extraction_version,
         )
 
+    @app.get("/api/v1/risk/readiness")
+    def get_risk_readiness(
+        target_stage: str = Query("paper", pattern="^(paper|shadow|live|capital_at_risk)$"),
+        source_start: str | None = Query(None),
+        source_end: str | None = Query(None),
+        extraction_version: str = Query("deterministic", min_length=1),
+        risk_signoff_ref: str | None = Query(None),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, object]:
+        start_date, _ = _parse_as_of(source_start) if source_start else (None, None)
+        end_date, _ = _parse_as_of(source_end) if source_end else (None, None)
+        if start_date and end_date and start_date > end_date:
+            raise HTTPException(status_code=400, detail="source_start must be <= source_end")
+        return cache.risk_readiness_gate(
+            target_stage=target_stage,
+            risk_signoff_ref=risk_signoff_ref,
+            source_start=start_date,
+            source_end=end_date,
+            extraction_version=extraction_version,
+        )
+
     def parse_window_seconds(value: str) -> int:
         raw = (value or "").strip().lower()
         if not raw:
@@ -767,6 +789,7 @@ def create_app() -> FastAPI:
         walk_forward_validation = cache.walk_forward_validation_evidence_pack()
         signal_contract = cache.deterministic_signal_contract()
         signal_paper_gate = cache.paper_shadow_gate()
+        risk_readiness = cache.risk_readiness_gate(target_stage="paper")
 
         hint = None
         if total_events == 0:
@@ -849,6 +872,13 @@ def create_app() -> FastAPI:
                 "decision": signal_paper_gate["decision"],
                 "stop_the_line": signal_paper_gate["stop_the_line"],
                 "contract_sha256": signal_paper_gate["contract_sha256"],
+            },
+            "risk_readiness": {
+                "decision": risk_readiness["decision"],
+                "stop_the_line": risk_readiness["stop_the_line"],
+                "target_stage": risk_readiness["target_stage"],
+                "risk_control_state": risk_readiness["risk_control_state"],
+                "signal_gate_decision": risk_readiness["signal_gate_decision"],
             },
             "store": {"total_events": int(total_events)},
             "hint": hint,
