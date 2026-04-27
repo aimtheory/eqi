@@ -4,6 +4,7 @@ from datetime import date, timedelta
 import logging
 import threading
 import time
+from typing import Any, Protocol
 
 import httpx
 
@@ -24,6 +25,10 @@ from eqi.sec_client import (
 
 
 LOGGER = logging.getLogger(__name__)
+
+
+class _JsonFetcher(Protocol):
+    def fetch_json(self, url: str) -> Any: ...
 
 
 SEC_LATEST_FILINGS_ATOM_URL = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&output=atom&count={count}"
@@ -71,7 +76,7 @@ class FilingsWatcher:
         engine = DilutionScoringEngine(schema, price_feed=price_feed)
         return engine.compute_dilution_rating(cik=cik, ticker=ticker, score_version_id="v1.0")
 
-    def enrich_missing_shares(self, *, sec: SecClient, cache: CacheStore) -> int:
+    def enrich_missing_shares(self, *, sec: _JsonFetcher, cache: CacheStore) -> int:
         """Best-effort enrichment for historical events missing share facts.
 
         This is primarily used after daily-index backfill, which seeds filing_events
@@ -110,6 +115,10 @@ class FilingsWatcher:
                 facts = sec.fetch_json(SEC_FACTS_URL.format(cik=cik))
                 outstanding = select_latest_fact(facts, OUTSTANDING_TAGS)
                 authorized = select_latest_fact(facts, AUTHORIZED_TAGS)
+                if outstanding is None and authorized is None:
+                    LOGGER.info("Shares enrichment found no share facts for CIK %s", cik)
+                    processed_ciks += 1
+                    continue
                 as_of_date = None
                 if outstanding and outstanding.as_of:
                     as_of_date = outstanding.as_of
@@ -130,6 +139,7 @@ class FilingsWatcher:
         cache.set_state("enrich.shares.in_progress", False)
         cache.set_state("enrich.shares.last_processed_ciks", processed_ciks)
         cache.set_state("enrich.shares.last_updated_rows", updated_rows_total)
+        cache.set_state("enrich.shares.finished_at", int(time.time()))
         cache.set_state("enrich.shares.last_finished_at", int(time.time()))
 
         prev_ciks = cache.get_state("enrich.shares.total_ciks_processed") or 0

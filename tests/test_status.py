@@ -52,6 +52,8 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload["watcher"]["last_inserted_at"] == 1700000001
     assert payload["watcher"]["last_poll_latest_updated_at"] == "2026-01-30T12:00:00Z"
     assert payload["store"]["total_events"] == 0
+    assert payload["shares_enrichment"]["coverage"]["total_rows"] == 0
+    assert payload["shares_enrichment"]["coverage"]["row_complete_ratio"] == 0.0
     assert payload["ticker_mapping"]["total_rows"] == 0
     assert payload["ticker_mapping"]["row_mapping_ratio"] == 0.0
     assert payload["filing_docs"]["backlog"]["total"] == 0
@@ -70,6 +72,14 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
             "company_name": "ACME CORP",
             "title": "8-K Current Report",
         }
+    )
+    cache.update_missing_shares_for_cik(
+        "0000123456",
+        shares_outstanding=1_000_000,
+        shares_authorized=2_000_000,
+        as_of_date="2026-01-29",
+        tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
+        tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
     )
     cache.insert_filing_event(
         {
@@ -96,6 +106,10 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload2["ticker_mapping"]["cik_mapping_ratio"] == 0.5
     assert payload2["ticker_mapping"]["distinct_tickers"] == 1
     assert payload2["ticker_mapping"]["remediation"]["source"] == "SEC company_tickers.json via SecClient.get_company_tickers"
+    assert payload2["shares_enrichment"]["coverage"]["total_rows"] == 1
+    assert payload2["shares_enrichment"]["coverage"]["rows_with_both"] == 1
+    assert payload2["shares_enrichment"]["coverage"]["rows_missing_any"] == 0
+    assert payload2["shares_enrichment"]["coverage"]["row_complete_ratio"] == 1.0
     assert payload2.get("hint") is None
 
     cache.close()
