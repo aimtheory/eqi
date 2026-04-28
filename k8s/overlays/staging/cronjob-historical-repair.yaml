@@ -1,0 +1,66 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: eqi-historical-repair
+  labels:
+    app.kubernetes.io/name: eqi
+    app.kubernetes.io/component: historical-repair
+    app.kubernetes.io/part-of: eqi
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+spec:
+  schedule: "15 5 * * 2-6"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: eqi
+            app.kubernetes.io/component: historical-repair
+            app.kubernetes.io/part-of: eqi
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: historical-repair
+              image: eqi
+              imagePullPolicy: Always
+              command:
+                - python
+                - -m
+                - eqi.backfill_job
+              args:
+                - --base-url
+                - http://eqi:8000
+                - --resume
+                - --max-months
+                - "1"
+              env:
+                - name: EQI_BACKFILL_START_DATE
+                  value: "2021-01-01"
+                - name: EQI_BACKFILL_MAX_MONTHS_PER_RUN
+                  value: "1"
+                - name: EQI_BACKFILL_REQUEST_TIMEOUT_SECONDS
+                  value: "3600"
+                - name: EQI_BACKFILL_POLL_INTERVAL_SECONDS
+                  value: "60"
+                - name: EQI_BACKFILL_POLL_TIMEOUT_SECONDS
+                  value: "86400"
+                - name: EQI_API_KEY_HEADER
+                  value: X-EQI-API-Key
+                - name: EQI_BACKFILL_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: eqi-api
+                      key: RECONCILIATION_API_KEY
+                      optional: true
+              resources:
+                requests:
+                  cpu: "100m"
+                  memory: "512Mi"
+                limits:
+                  cpu: "500m"
+                  memory: "2Gi"
