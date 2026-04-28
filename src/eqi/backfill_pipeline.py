@@ -28,6 +28,10 @@ CHECKPOINT_RANGE_END_KEY = "backfill_pipeline.range_end"
 CHECKPOINT_UPDATED_AT_KEY = "backfill_pipeline.updated_at"
 
 
+class HistoricalRepairAlreadyRunning(RuntimeError):
+    """Raised when a bounded historical repair run is already active."""
+
+
 @dataclass(frozen=True)
 class BackfillIndexEntry:
     cik: str
@@ -357,17 +361,14 @@ class BackfillPipeline:
         return inserted, fetched
 
     def _record_run_start(self, *, start_date: str, end_date: str, max_months: int | None) -> None:
-        now = int(datetime.now(tz=timezone.utc).timestamp())
-        self._cache.set_state("historical_repair.in_progress", True)
-        self._cache.set_state("historical_repair.started_at", now)
-        self._cache.set_state("historical_repair.start_date", start_date)
-        self._cache.set_state("historical_repair.end_date", end_date)
-        self._cache.set_state("historical_repair.max_months_per_run", max_months)
+        if not self._cache.try_start_historical_repair_run(start_date=start_date, end_date=end_date, max_months=max_months or 1):
+            raise HistoricalRepairAlreadyRunning("historical repair is already running")
 
     def _record_run_finish(self, result: BackfillResult) -> None:
         now = int(datetime.now(tz=timezone.utc).timestamp())
         self._cache.set_state("historical_repair.in_progress", False)
         self._cache.set_state("historical_repair.finished_at", now)
+        self._cache.set_state("historical_repair.last_error", None)
         self._cache.set_state("historical_repair.last_result", result.__dict__)
 
     def _record_run_failure(self, *, start_date: str, end_date: str, error: str, max_months: int | None) -> None:
@@ -470,7 +471,7 @@ class BackfillPipeline:
         month_end = _next_month(month_start) - timedelta(days=1)
         return self.backfill_range(month_start.isoformat(), month_end.isoformat())
 
-    def backfill_range(self, start_date: str, end_date: str, *, max_months: int | None = None) -> BackfillResult:
+    def backfill_range(self, start_date: str, end_date: str, *, max_months: int | None = None, resume: bool = False) -> BackfillResult:
         start = _parse_date(start_date)
         end = _parse_date(end_date)
         if end < start:
@@ -479,7 +480,7 @@ class BackfillPipeline:
         if max_months_i <= 0:
             max_months_i = 1
 
-        resumed_year, resumed_month, _, _ = self._load_checkpoint()
+        resumed_year, resumed_month, _, _ = self._load_checkpoint() if resume else (None, None, None, None)
         total = BackfillResult(
             start_date=start.isoformat(),
             end_date=end.isoformat(),
@@ -531,4 +532,4 @@ class BackfillPipeline:
         _, _, stored_start, stored_end = self._load_checkpoint()
         start_date = stored_start or getattr(self._settings, "backfill_start_date", "2021-01-01")
         end_date = stored_end or getattr(self._settings, "backfill_end_date", None) or date.today().isoformat()
-        return self.backfill_range(start_date, end_date, max_months=max_months)
+        return self.backfill_range(start_date, end_date, max_months=max_months, resume=True)

@@ -318,6 +318,44 @@ class CacheStore:
             (key, payload_json, now),
         )
 
+    def try_start_historical_repair_run(self, *, start_date: str, end_date: str, max_months: int) -> bool:
+        """Atomically acquire the historical repair run lease and record run parameters."""
+
+        def op() -> bool:
+            now = int(time.time())
+            self._conn.execute("BEGIN IMMEDIATE")
+            row = self._conn.execute(
+                "SELECT state_value_json FROM app_state WHERE state_key = ?",
+                ("historical_repair.in_progress",),
+            ).fetchone()
+            if row and bool(json.loads(row["state_value_json"])):
+                self._conn.rollback()
+                return False
+
+            values: dict[str, Any] = {
+                "historical_repair.in_progress": True,
+                "historical_repair.started_at": now,
+                "historical_repair.start_date": start_date,
+                "historical_repair.end_date": end_date,
+                "historical_repair.max_months_per_run": int(max_months),
+                "historical_repair.last_error": None,
+            }
+            for key, value in values.items():
+                self._conn.execute(
+                    """
+                    INSERT INTO app_state (state_key, state_value_json, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(state_key) DO UPDATE SET
+                        state_value_json = excluded.state_value_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (key, json.dumps(value), now),
+                )
+            self._conn.commit()
+            return True
+
+        return self._retry_locked_write(op)
+
     def create_user(
         self,
         *,

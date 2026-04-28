@@ -20,7 +20,7 @@ from eqi.auth import hmac_hex, hash_password, new_token, verify_password
 from eqi.cache import CacheStore
 from eqi.ai_openai import OpenAIConfig, OpenAIError, create_response
 from eqi.config import Settings, load_settings
-from eqi.backfill_pipeline import BackfillPipeline
+from eqi.backfill_pipeline import BackfillPipeline, HistoricalRepairAlreadyRunning
 from eqi.retention import cleanup_old_documents
 from eqi.filing_docs import (
     FilingDocumentWorker,
@@ -787,6 +787,9 @@ def create_app() -> FastAPI:
         historical_repair_started_at = cache.get_state("historical_repair.started_at")
         historical_repair_finished_at = cache.get_state("historical_repair.finished_at")
         historical_repair_current_month = cache.get_state("historical_repair.current_month")
+        historical_repair_start_date = cache.get_state("historical_repair.start_date")
+        historical_repair_end_date = cache.get_state("historical_repair.end_date")
+        historical_repair_max_months = cache.get_state("historical_repair.max_months_per_run")
         historical_repair_last_result = cache.get_state("historical_repair.last_result")
         historical_repair_last_error = cache.get_state("historical_repair.last_error")
         historical_repair_checkpoint_year = cache.get_state("backfill_pipeline.last_year")
@@ -845,9 +848,9 @@ def create_app() -> FastAPI:
                 "latest_filed_date": backfill_latest_filed_date,
             },
             "historical_repair": {
-                "start_date": settings.backfill_start_date,
-                "end_date": settings.backfill_end_date,
-                "max_months_per_run": int(settings.backfill_max_months_per_run),
+                "start_date": historical_repair_start_date or settings.backfill_start_date,
+                "end_date": historical_repair_end_date or settings.backfill_end_date,
+                "max_months_per_run": int(historical_repair_max_months or settings.backfill_max_months_per_run),
                 "in_progress": bool(historical_repair_in_progress) if historical_repair_in_progress is not None else False,
                 "started_at": historical_repair_started_at,
                 "finished_at": historical_repair_finished_at,
@@ -958,7 +961,10 @@ def create_app() -> FastAPI:
         start_date = payload.start_date or settings.backfill_start_date
         end_date = payload.end_date or settings.backfill_end_date or datetime.now(timezone.utc).date().isoformat()
         max_months = payload.max_months or settings.backfill_max_months_per_run
-        result = pipeline.resume_backfill(max_months=max_months) if payload.resume else pipeline.backfill_range(start_date, end_date, max_months=max_months)
+        try:
+            result = pipeline.resume_backfill(max_months=max_months) if payload.resume else pipeline.backfill_range(start_date, end_date, max_months=max_months)
+        except HistoricalRepairAlreadyRunning as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"ok": True, "result": result.__dict__}
 
     @app.post("/api/v1/admin/reconcile")

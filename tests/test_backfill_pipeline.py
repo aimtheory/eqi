@@ -5,12 +5,14 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from fastapi.testclient import TestClient
 
-from eqi.backfill_pipeline import BackfillPipeline
+from eqi.backfill_pipeline import BackfillPipeline, HistoricalRepairAlreadyRunning
 from eqi.cache import CacheStore
 from eqi.config import Settings
 from eqi.daily_index import master_idx_url
 from eqi.dilution_schema import DilutionSchema
+from eqi.main import create_app, get_backfill_pipeline, get_cache, get_settings
 
 
 class FakeSecClient:
@@ -231,6 +233,7 @@ def test_backfill_range_honors_max_months_and_records_historical_repair_status(t
 
     jan_url = master_idx_url(date(2021, 1, 30))
     jan_31_url = master_idx_url(date(2021, 1, 31))
+    jan_31_url = master_idx_url(date(2021, 1, 31))
     feb_url = master_idx_url(date(2021, 2, 1))
     pipeline._sec = FakeBackfillSecClient(
         {
@@ -254,6 +257,68 @@ def test_backfill_range_honors_max_months_and_records_historical_repair_status(t
     assert last_result["stopped_after_max_months"] is True
     assert cache.get_state("backfill_pipeline.last_year") == 2021
     assert cache.get_state("backfill_pipeline.last_month") == 1
+
+    cache.close()
+    schema.close()
+
+
+def test_backfill_range_ignores_checkpoint_without_resume(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    filings_dir = str(tmp_path / "filings")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    settings = _settings(db_path, filings_dir)
+    pipeline = BackfillPipeline(cache=cache, schema=schema, settings=settings)
+
+    jan_url = master_idx_url(date(2021, 1, 30))
+    jan_31_url = master_idx_url(date(2021, 1, 31))
+    cache.set_state("backfill_pipeline.last_year", 2021)
+    cache.set_state("backfill_pipeline.last_month", 1)
+    pipeline._sec = FakeBackfillSecClient(
+        {
+            jan_url: "CIK|Company Name|Form Type|Date Filed|File Name\n----\n",
+            jan_31_url: "CIK|Company Name|Form Type|Date Filed|File Name\n----\n",
+        }
+    )
+    pipeline._rate_limiter = FakeLimiter()
+
+    result = pipeline.backfill_range("2021-01-30", "2021-02-01", max_months=1)
+
+    assert result.resumed_from_year is None
+    assert result.resumed_from_month is None
+    assert result.months_processed == 1
+    assert cache.get_state("historical_repair.current_month") == "2021-01-01"
+
+    cache.close()
+    schema.close()
+
+
+def test_historical_repair_rejects_overlapping_run_and_clears_stale_error(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    filings_dir = str(tmp_path / "filings")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    settings = _settings(db_path, filings_dir)
+    pipeline = BackfillPipeline(cache=cache, schema=schema, settings=settings)
+
+    day_url = master_idx_url(date(2021, 1, 30))
+    cache.set_state("historical_repair.last_error", "old failure")
+    cache.set_state("historical_repair.in_progress", True)
+    pipeline._sec = FakeBackfillSecClient({day_url: "CIK|Company Name|Form Type|Date Filed|File Name\n----\n"})
+    pipeline._rate_limiter = FakeLimiter()
+
+    try:
+        pipeline.backfill_range("2021-01-30", "2021-01-30", max_months=1)
+    except HistoricalRepairAlreadyRunning:
+        pass
+    else:
+        raise AssertionError("expected overlapping repair to be rejected")
+
+    cache.set_state("historical_repair.in_progress", False)
+    result = pipeline.backfill_range("2021-01-30", "2021-01-30", max_months=1)
+
+    assert result.months_processed == 1
+    assert cache.get_state("historical_repair.last_error") is None
 
     cache.close()
     schema.close()
@@ -289,3 +354,29 @@ def test_backfill_job_posts_bounded_repair_payload(monkeypatch: Any, capsys: Any
     assert captured["url"] == "http://eqi:8000/api/v1/admin/backfill"
     assert captured["body"] == '{"resume": true, "max_months": 1, "start_date": "2021-01-01"}'
     assert "months_processed" in out
+
+
+def test_backfill_endpoint_rejects_overlapping_historical_repair(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    settings = _settings(db_path, str(tmp_path / "filings"))
+
+    class BusyPipeline:
+        def backfill_range(self, start_date: str, end_date: str, *, max_months: int | None = None, resume: bool = False) -> None:
+            raise HistoricalRepairAlreadyRunning("historical repair is already running")
+
+        def resume_backfill(self, *, max_months: int | None = None) -> None:
+            raise HistoricalRepairAlreadyRunning("historical repair is already running")
+
+    app = create_app()
+    app.dependency_overrides[get_cache] = lambda: cache
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_backfill_pipeline] = lambda: BusyPipeline()
+    client = TestClient(app)
+
+    resp = client.post("/api/v1/admin/backfill", json={"start_date": "2021-01-30", "end_date": "2021-01-30"})
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "historical repair is already running"
+
+    cache.close()
