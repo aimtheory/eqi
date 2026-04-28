@@ -26,6 +26,8 @@ class Settings:
     backfill_rate_limit_rps: float = 5.0
     backfill_start_date: str = "2021-01-01"
     backfill_end_date: str | None = None
+    backfill_max_months_per_run: int = 1
+    backfill_repair_lease_ttl_seconds: int = 6 * 60 * 60
     enable_shares_enrichment: bool = False
     shares_enrichment_batch_ciks: int = 5
     shares_enrichment_interval_seconds: float = 60.0
@@ -87,6 +89,8 @@ def load_settings() -> Settings:
     backfill_rate_limit_rps = float(os.getenv("EQI_BACKFILL_RATE_LIMIT_RPS", "5"))
     backfill_start_date = os.getenv("EQI_BACKFILL_START_DATE", "2021-01-01")
     backfill_end_date = os.getenv("EQI_BACKFILL_END_DATE", "") or None
+    backfill_max_months_per_run = int(os.getenv("EQI_BACKFILL_MAX_MONTHS_PER_RUN", "1"))
+    backfill_repair_lease_ttl_seconds = int(os.getenv("EQI_BACKFILL_REPAIR_LEASE_TTL_SECONDS", str(6 * 60 * 60)))
     enable_shares_enrichment = os.getenv("EQI_ENABLE_SHARES_ENRICHMENT", "false").strip().lower() in (
         "1",
         "true",
@@ -177,6 +181,8 @@ def load_settings() -> Settings:
         backfill_rate_limit_rps=backfill_rate_limit_rps,
         backfill_start_date=backfill_start_date,
         backfill_end_date=backfill_end_date,
+        backfill_max_months_per_run=backfill_max_months_per_run,
+        backfill_repair_lease_ttl_seconds=backfill_repair_lease_ttl_seconds,
         enable_shares_enrichment=enable_shares_enrichment,
         shares_enrichment_batch_ciks=shares_enrichment_batch_ciks,
         shares_enrichment_interval_seconds=shares_enrichment_interval_seconds,
