@@ -256,24 +256,26 @@ class BackfillPipeline:
         raise last_error
 
     def _process_filing(self, entry: BackfillIndexEntry) -> tuple[bool, bool]:
-        if self._cache.get_filing_event_by_accession(entry.accession):
-            return False, False
-
-        indexed = self._cache.insert_filing_event(
-            {
-                "accession": entry.accession,
-                "cik": entry.cik,
-                "ticker": None,
-                "form_type": entry.form_type,
-                "filed_date": entry.filed_date,
-                "updated_at": entry.filed_date,
-                "index_url": submission_txt_url(cik=entry.cik, accession=entry.accession),
-                "company_name": entry.company_name,
-                "title": None,
-            }
-        )
-        if indexed is None:
-            return False, False
+        current_event = self._cache.get_filing_event_by_accession(entry.accession)
+        inserted = False
+        if current_event is None:
+            indexed = self._cache.insert_filing_event(
+                {
+                    "accession": entry.accession,
+                    "cik": entry.cik,
+                    "ticker": None,
+                    "form_type": entry.form_type,
+                    "filed_date": entry.filed_date,
+                    "updated_at": entry.filed_date,
+                    "index_url": submission_txt_url(cik=entry.cik, accession=entry.accession),
+                    "company_name": entry.company_name,
+                    "title": None,
+                }
+            )
+            if indexed is None:
+                return False, False
+            inserted = True
+            current_event = self._cache.get_filing_event_by_accession(entry.accession)
 
         self._cache.upsert_filing_document_job(
             accession=entry.accession,
@@ -282,13 +284,17 @@ class BackfillPipeline:
             storage_dir=str(filing_doc_paths(self._settings, accession=entry.accession).storage_dir),
         )
 
-        fetch_and_cache_filing_document(
-            settings=self._settings,
-            sec=_RateLimitedTextClient(self._sec, self._rate_limiter),
-            cache=self._cache,
-            accession=entry.accession,
-            cik=entry.cik,
-        )
+        fetched = False
+        doc = self._cache.get_filing_document(entry.accession)
+        if not doc or doc.get("status") != "ready" or not doc.get("text_path"):
+            fetch_and_cache_filing_document(
+                settings=self._settings,
+                sec=_RateLimitedTextClient(self._sec, self._rate_limiter),
+                cache=self._cache,
+                accession=entry.accession,
+                cik=entry.cik,
+            )
+            fetched = True
 
         doc = self._cache.get_filing_document(entry.accession)
         text_path = str(doc.get("text_path") or "") if doc else ""
@@ -299,43 +305,53 @@ class BackfillPipeline:
                 payload_text = Path(path_value).read_text(encoding="utf-8", errors="replace")
                 break
 
-        if payload_text:
-            from eqi.dilution_scoring import DilutionScoringEngine
-            from eqi.extraction import ExtractionPipeline, serialize_extraction_result
-            from eqi.state_machine import ConvertibleStateMachine, OfferingStateMachine, RegistrationStateMachine, WarrantStateMachine
+        current_event = self._cache.get_filing_event_by_accession(entry.accession)
+        needs_extraction = current_event is None or not current_event.get("extracted_facts_json")
+        if payload_text and needs_extraction:
+            try:
+                from eqi.dilution_scoring import DilutionScoringEngine
+                from eqi.extraction import ExtractionPipeline, serialize_extraction_result
+                from eqi.state_machine import ConvertibleStateMachine, OfferingStateMachine, RegistrationStateMachine, WarrantStateMachine
 
-            extracted = ExtractionPipeline(confidence_threshold=float(self._settings.extraction_confidence_threshold)).extract(
-                accession=entry.accession,
-                form_type=entry.form_type,
-                text=payload_text,
-            )
-            self._cache.update_filing_event_extracted_facts(entry.accession, serialize_extraction_result(extracted))
-            facts = {fact.field: fact.value for fact in extracted.facts}
-            facts["form_type"] = entry.form_type
-            facts["filed_date"] = entry.filed_date
-            facts["overall_confidence"] = extracted.overall_confidence
-            facts["extraction_method"] = extracted.extraction_method
-            OfferingStateMachine(self._schema).process_filing(
-                cik=entry.cik,
-                accession=entry.accession,
-                form_type=entry.form_type,
-                filed_date=entry.filed_date,
-                extracted_facts=facts,
-            )
-            RegistrationStateMachine(self._schema).process_filing(
-                cik=entry.cik,
-                accession=entry.accession,
-                form_type=entry.form_type,
-                filed_date=entry.filed_date,
-                extracted_facts=facts,
-            )
-            if any(key in facts for key in ("warrant_exercise_price", "warrant_expiration", "shares_underlying", "warrants_amount", "exercise_price")):
-                WarrantStateMachine(self._schema).process_issuance(entry.cik, entry.accession, facts)
-            if any(key in facts for key in ("convertible_principal", "convertible_conversion_price", "conversion_ratio", "maturity_date")):
-                ConvertibleStateMachine(self._schema).process_issuance(entry.cik, entry.accession, facts, issued_date=entry.filed_date)
-            DilutionScoringEngine(self._schema, price_feed=self._price_feed).compute_dilution_rating(entry.cik, None, "v1.0")
+                extracted = ExtractionPipeline(confidence_threshold=float(self._settings.extraction_confidence_threshold)).extract(
+                    accession=entry.accession,
+                    form_type=entry.form_type,
+                    text=payload_text,
+                )
+                self._cache.update_filing_event_extracted_facts(entry.accession, serialize_extraction_result(extracted))
+                facts = {fact.field: fact.value for fact in extracted.facts}
+                facts["form_type"] = entry.form_type
+                facts["filed_date"] = entry.filed_date
+                facts["overall_confidence"] = extracted.overall_confidence
+                facts["extraction_method"] = extracted.extraction_method
+                OfferingStateMachine(self._schema).process_filing(
+                    cik=entry.cik,
+                    accession=entry.accession,
+                    form_type=entry.form_type,
+                    filed_date=entry.filed_date,
+                    extracted_facts=facts,
+                )
+                RegistrationStateMachine(self._schema).process_filing(
+                    cik=entry.cik,
+                    accession=entry.accession,
+                    form_type=entry.form_type,
+                    filed_date=entry.filed_date,
+                    extracted_facts=facts,
+                )
+                if any(key in facts for key in ("warrant_exercise_price", "warrant_expiration", "shares_underlying", "warrants_amount", "exercise_price")):
+                    WarrantStateMachine(self._schema).process_issuance(entry.cik, entry.accession, facts)
+                if any(key in facts for key in ("convertible_principal", "convertible_conversion_price", "conversion_ratio", "maturity_date")):
+                    ConvertibleStateMachine(self._schema).process_issuance(entry.cik, entry.accession, facts, issued_date=entry.filed_date)
+                DilutionScoringEngine(self._schema, price_feed=self._price_feed).compute_dilution_rating(entry.cik, None, "v1.0")
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("Backfill extraction repair failed for accession=%s", entry.accession, exc_info=True)
+                self._cache.mark_filing_document_error(
+                    entry.accession,
+                    error=str(exc),
+                    backoff_seconds=compute_backoff_seconds(1),
+                )
 
-        return True, True
+        return inserted, fetched
 
     def _process_month(self, month_start: date, *, start_date: str, end_date: str) -> BackfillResult:
         year, month = self._month_payload(month_start)

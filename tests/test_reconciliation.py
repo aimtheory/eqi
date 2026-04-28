@@ -28,6 +28,11 @@ class FakeSecClient:
         return value
 
 
+class RaisingSecClient:
+    def fetch_text(self, url: str, *, accept: str) -> str:
+        raise RuntimeError("synthetic reconciliation failure")
+
+
 class FakeLimiter:
     def __init__(self) -> None:
         self.calls = 0
@@ -141,6 +146,80 @@ def test_reconciliation_endpoint_records_status(tmp_path: Path) -> None:
 
     schema.close()
     cache.close()
+
+
+def test_reconciliation_repairs_existing_event_missing_extracted_facts(tmp_path: Path) -> None:
+    accn = "0000000000-21-000020"
+    day_url = master_idx_url(date(2021, 1, 30))
+    master = "CIK|Company Name|Form Type|Date Filed|File Name\n----\n" f"1234567|ACME|S-1|20210130|edgar/data/1234567/{accn}.txt\n"
+    cache, schema, service, _ = _service(tmp_path, {day_url: master})
+    cache.insert_filing_event(
+        {
+            "accession": accn,
+            "cik": "0001234567",
+            "ticker": "ACME",
+            "form_type": "S-1",
+            "filed_date": "2021-01-30",
+            "updated_at": "2021-01-30",
+            "index_url": "https://example.com/s1",
+            "company_name": "ACME",
+            "title": None,
+        }
+    )
+    doc_dir = tmp_path / "filings" / accn.replace("-", "")
+    doc_dir.mkdir(parents=True)
+    raw_path = doc_dir / "submission.txt"
+    text_path = doc_dir / "primary.txt"
+    raw_path.write_text("raw", encoding="utf-8")
+    text_path.write_text("ACME may sell common stock and warrants.", encoding="utf-8")
+    cache.upsert_filing_document_job(
+        accession=accn,
+        cik="0001234567",
+        submission_url="https://example.com/submission.txt",
+        storage_dir=str(doc_dir),
+    )
+    cache.mark_filing_document_ready(
+        accn,
+        raw_path=str(raw_path),
+        text_path=str(text_path),
+        primary_doc_type="S-1",
+        primary_doc_filename="primary.txt",
+        fetched_at=1_700_000_000,
+        size_bytes=3,
+        sha256="abc",
+    )
+
+    result = service.reconcile_range(start_date="2021-01-30", end_date="2021-01-30", mode="range")
+    repaired = cache.get_filing_event_by_accession(accn)
+
+    assert result.filings_existing == 1
+    assert result.filings_inserted == 0
+    assert result.documents_fetched == 0
+    assert repaired is not None
+    assert repaired.get("extracted_facts_json") is not None
+
+    schema.close()
+    cache.close()
+
+
+def test_reconciliation_failure_preserves_prior_success_timestamp(tmp_path: Path) -> None:
+    day_url = master_idx_url(date(2021, 1, 30))
+    cache, schema, service, _ = _service(tmp_path, {day_url: "CIK|Company Name|Form Type|Date Filed|File Name\n----\n"})
+    cache.set_state("reconciliation.last_successful_repair_at", 1_700_000_000)
+    service._pipeline._sec = RaisingSecClient()
+
+    try:
+        service.reconcile_range(start_date="2021-01-30", end_date="2021-01-30", mode="range")
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("expected synthetic reconciliation failure")
+
+    last_result = cache.get_state("reconciliation.last_result")
+    assert cache.get_state("reconciliation.in_progress") is False
+    assert cache.get_state("reconciliation.last_successful_repair_at") == 1_700_000_000
+    assert isinstance(last_result, dict)
+    assert last_result["stop_the_line"] is True
 
 
 def test_reconcile_job_posts_json(monkeypatch: Any, capsys: Any) -> None:

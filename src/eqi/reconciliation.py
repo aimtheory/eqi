@@ -93,47 +93,50 @@ class ReconciliationService:
         self._cache.set_state("reconciliation.start_date", start.isoformat())
         self._cache.set_state("reconciliation.end_date", end.isoformat())
 
-        scanned_days = 0
-        filings_seen = 0
-        filings_relevant = 0
-        filings_existing = 0
-        filings_inserted = 0
-        documents_fetched = 0
-        documents_failed = 0
+        try:
+            scanned_days = 0
+            filings_seen = 0
+            filings_relevant = 0
+            filings_existing = 0
+            filings_inserted = 0
+            documents_fetched = 0
+            documents_failed = 0
 
-        cur = start
-        while cur <= end:
-            idx_url = master_idx_url(cur)
-            try:
-                day_text = self._pipeline._fetch_text_with_retry(idx_url, accept="text/plain")
-            except httpx.HTTPStatusError as exc:
-                if exc.response.status_code in {403, 404}:
-                    LOGGER.info("Daily reconciliation index unavailable; skipping day=%s url=%s", cur.isoformat(), idx_url)
-                    cur = cur + timedelta(days=1)
-                    continue
-                raise
-            scanned_days += 1
-            entries: list[DailyIndexEntry] = parse_master_idx(day_text)
-            for daily_entry in entries:
-                filings_seen += 1
-                entry = _from_daily_index_entry(daily_entry)
-                if not _is_relevant_backfill_form(entry.form_type):
-                    continue
-                filings_relevant += 1
-                if self._cache.get_filing_event_by_accession(entry.accession):
-                    filings_existing += 1
-                    continue
+            cur = start
+            while cur <= end:
+                idx_url = master_idx_url(cur)
                 try:
-                    inserted, fetched = self._pipeline._process_filing(entry)
-                except httpx.HTTPError:
-                    documents_failed += 1
-                    LOGGER.warning("Reconciliation repair failed for accession=%s", entry.accession, exc_info=True)
-                    continue
-                if inserted:
-                    filings_inserted += 1
-                if fetched:
-                    documents_fetched += 1
-            cur = cur + timedelta(days=1)
+                    day_text = self._pipeline._fetch_text_with_retry(idx_url, accept="text/plain")
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code in {403, 404}:
+                        LOGGER.info("Daily reconciliation index unavailable; skipping day=%s url=%s", cur.isoformat(), idx_url)
+                        cur = cur + timedelta(days=1)
+                        continue
+                    raise
+                scanned_days += 1
+                entries: list[DailyIndexEntry] = parse_master_idx(day_text)
+                for daily_entry in entries:
+                    filings_seen += 1
+                    entry = _from_daily_index_entry(daily_entry)
+                    if not _is_relevant_backfill_form(entry.form_type):
+                        continue
+                    filings_relevant += 1
+                    if self._cache.get_filing_event_by_accession(entry.accession):
+                        filings_existing += 1
+                    try:
+                        inserted, fetched = self._pipeline._process_filing(entry)
+                    except httpx.HTTPError:
+                        documents_failed += 1
+                        LOGGER.warning("Reconciliation repair failed for accession=%s", entry.accession, exc_info=True)
+                        continue
+                    if inserted:
+                        filings_inserted += 1
+                    if fetched:
+                        documents_fetched += 1
+                cur = cur + timedelta(days=1)
+        except Exception as exc:
+            self._record_failure(mode=mode, error=str(exc), start_date=start.isoformat(), end_date=end.isoformat())
+            raise
 
         docs_backlog = self._cache.filing_document_backlog_summary(
             stale_fetching_after_seconds=int(self._pipeline._settings.filing_doc_fetching_stale_seconds)
@@ -142,7 +145,8 @@ class ReconciliationService:
         extraction_failures = _count_extraction_failures(self._cache, start_date=start.isoformat(), end_date=end.isoformat())
         manifest = self._cache.pit_dataset_manifest(source_start=start.isoformat(), source_end=end.isoformat())
         quality_status = str(manifest.get("quality_status") or "STOP")
-        stop_the_line = bool(manifest.get("stop_the_line")) or documents_failed > 0
+        repair_gaps_remaining = documents_failed > 0 or missing_documents > 0 or extraction_failures > 0
+        stop_the_line = bool(manifest.get("stop_the_line")) or repair_gaps_remaining
 
         result = ReconciliationResult(
             mode=mode,
@@ -185,7 +189,8 @@ class ReconciliationService:
         now = int(time.time())
         self._cache.set_state("reconciliation.in_progress", False)
         self._cache.set_state("reconciliation.finished_at", now)
-        self._cache.set_state("reconciliation.last_successful_repair_at", now if result.documents_failed == 0 else None)
+        if result.documents_failed == 0 and result.missing_documents == 0 and result.extraction_failures == 0:
+            self._cache.set_state("reconciliation.last_successful_repair_at", now)
         self._cache.set_state("reconciliation.last_result", result.__dict__)
         prefix = f"reconciliation.{result.mode}"
         self._cache.set_state(f"{prefix}.finished_at", now)
@@ -200,3 +205,22 @@ class ReconciliationService:
         self._cache.set_state(f"{prefix}.extraction_failures", result.extraction_failures)
         self._cache.set_state(f"{prefix}.manifest_quality_status", result.manifest_quality_status)
         self._cache.set_state(f"{prefix}.stop_the_line", result.stop_the_line)
+
+    def _record_failure(self, *, mode: str, error: str, start_date: str, end_date: str) -> None:
+        now = int(time.time())
+        self._cache.set_state("reconciliation.in_progress", False)
+        self._cache.set_state("reconciliation.finished_at", now)
+        self._cache.set_state("reconciliation.last_error", error)
+        self._cache.set_state(
+            "reconciliation.last_result",
+            {
+                "mode": mode,
+                "start_date": start_date,
+                "end_date": end_date,
+                "documents_failed": 1,
+                "missing_documents": None,
+                "extraction_failures": None,
+                "manifest_quality_status": "STOP",
+                "stop_the_line": True,
+            },
+        )
