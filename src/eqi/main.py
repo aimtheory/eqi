@@ -30,6 +30,7 @@ from eqi.filing_docs import (
 )
 from eqi.filings_watcher import FilingsWatcher
 from eqi.rate_limiter import TokenBucketRateLimiter
+from eqi.reconciliation import CANONICAL_DILUTION_FORM_SCOPE, ReconciliationService
 from eqi.scoring import score_filing_event, score_hotlist_item
 from eqi.sec_client import SecClient
 from eqi.service import CompanyService
@@ -47,6 +48,12 @@ class BackfillRequest(BaseModel):
     start_date: str | None = Field(default=None, description="Inclusive ISO start date")
     end_date: str | None = Field(default=None, description="Inclusive ISO end date")
     resume: bool = Field(default=False, description="Resume from the stored checkpoint")
+
+
+class ReconciliationRequest(BaseModel):
+    mode: str = Field(default="daily_and_rolling", pattern="^(daily_t_plus_one|rolling_repair|daily_and_rolling|range)$")
+    start_date: str | None = Field(default=None, description="Inclusive ISO start date for range mode")
+    end_date: str | None = Field(default=None, description="Inclusive ISO end date for range mode")
 
 def resolve_template_dir() -> str:
     env_dir = os.getenv("EQI_TEMPLATE_DIR")
@@ -112,6 +119,13 @@ def get_backfill_pipeline(
     settings: Settings = Depends(get_settings),
 ) -> BackfillPipeline:
     return BackfillPipeline(cache=cache, schema=schema, settings=settings)
+
+
+def get_reconciliation_service(
+    cache: CacheStore = Depends(get_cache),
+    pipeline: BackfillPipeline = Depends(get_backfill_pipeline),
+) -> ReconciliationService:
+    return ReconciliationService(cache=cache, pipeline=pipeline)
 
 
 def create_app() -> FastAPI:
@@ -783,6 +797,11 @@ def create_app() -> FastAPI:
         enrich_total_ciks_processed = cache.get_state("enrich.shares.total_ciks_processed")
         enrich_total_rows_updated = cache.get_state("enrich.shares.total_rows_updated")
         enrich_remaining_ciks = cache.get_state("enrich.shares.remaining_ciks")
+        reconciliation_in_progress = cache.get_state("reconciliation.in_progress")
+        reconciliation_started_at = cache.get_state("reconciliation.started_at")
+        reconciliation_finished_at = cache.get_state("reconciliation.finished_at")
+        reconciliation_last_result = cache.get_state("reconciliation.last_result")
+        reconciliation_last_successful_repair_at = cache.get_state("reconciliation.last_successful_repair_at")
         shares_coverage = cache.shares_enrichment_coverage_summary()
         offering_fact_coverage = cache.offering_fact_coverage_summary()
         pit_manifest = cache.pit_dataset_manifest()
@@ -841,6 +860,21 @@ def create_app() -> FastAPI:
                 "coverage": shares_coverage,
             },
             "ticker_mapping": ticker_mapping_quality,
+            "reconciliation": {
+                "canonical_form_scope": list(CANONICAL_DILUTION_FORM_SCOPE),
+                "daily_lag_days": int(settings.reconciliation_daily_lag_days),
+                "rolling_days": int(settings.reconciliation_rolling_days),
+                "in_progress": bool(reconciliation_in_progress) if reconciliation_in_progress is not None else False,
+                "started_at": reconciliation_started_at,
+                "finished_at": reconciliation_finished_at,
+                "last_successful_repair_at": reconciliation_last_successful_repair_at,
+                "last_result": reconciliation_last_result,
+                "watcher_freshness": {
+                    "last_poll_at": last_poll_at,
+                    "last_inserted_at": last_inserted_at,
+                    "last_poll_latest_updated_at": last_poll_latest_updated_at,
+                },
+            },
             "filing_docs": {
                 "enabled": bool(settings.enable_filing_doc_cache),
                 "cache_dir": settings.filing_doc_cache_dir,
@@ -895,6 +929,30 @@ def create_app() -> FastAPI:
         end_date = payload.end_date or settings.backfill_end_date or datetime.now(timezone.utc).date().isoformat()
         result = pipeline.resume_backfill() if payload.resume else pipeline.backfill_range(start_date, end_date)
         return {"ok": True, "result": result.__dict__}
+
+    @app.post("/api/v1/admin/reconcile")
+    def trigger_reconciliation(
+        payload: ReconciliationRequest = Body(default_factory=ReconciliationRequest),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        reconciliation: ReconciliationService = Depends(get_reconciliation_service),
+    ) -> dict[str, object]:
+        if payload.mode == "range":
+            if not payload.start_date or not payload.end_date:
+                raise HTTPException(status_code=400, detail="start_date and end_date are required for range mode")
+            result = reconciliation.reconcile_range(
+                start_date=payload.start_date,
+                end_date=payload.end_date,
+                mode="range",
+            )
+            return {"ok": True, "result": result.__dict__}
+        if payload.mode == "daily_t_plus_one":
+            result = reconciliation.reconcile_daily()
+            return {"ok": True, "result": result.__dict__}
+        if payload.mode == "rolling_repair":
+            result = reconciliation.reconcile_rolling()
+            return {"ok": True, "result": result.__dict__}
+        result_map = reconciliation.reconcile_daily_and_rolling()
+        return {"ok": True, "result": {name: result.__dict__ for name, result in result_map.items()}}
 
     @app.post("/api/v1/admin/retention/cleanup")
     def trigger_retention_cleanup(

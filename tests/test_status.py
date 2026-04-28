@@ -76,6 +76,10 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload["risk_readiness"]["risk_control_state"]["risk_metadata"]["owner_role"] == "portfolio-risk-manager"
     assert payload["ticker_mapping"]["total_rows"] == 0
     assert payload["ticker_mapping"]["row_mapping_ratio"] == 0.0
+    assert payload["reconciliation"]["daily_lag_days"] == 1
+    assert payload["reconciliation"]["rolling_days"] == 30
+    assert "S-1" in payload["reconciliation"]["canonical_form_scope"]
+    assert payload["reconciliation"]["last_result"] is None
     assert payload["filing_docs"]["backlog"]["total"] == 0
     assert payload["filing_docs"]["backlog"]["ready_ratio"] == 0.0
     assert isinstance(payload.get("hint"), str)
