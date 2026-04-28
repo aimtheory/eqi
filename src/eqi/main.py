@@ -48,6 +48,7 @@ class BackfillRequest(BaseModel):
     start_date: str | None = Field(default=None, description="Inclusive ISO start date")
     end_date: str | None = Field(default=None, description="Inclusive ISO end date")
     resume: bool = Field(default=False, description="Resume from the stored checkpoint")
+    max_months: int | None = Field(default=None, ge=1, description="Maximum calendar months to process in one bounded run")
 
 
 class ReconciliationRequest(BaseModel):
@@ -782,6 +783,17 @@ def create_app() -> FastAPI:
         backfill_relevant = cache.get_state("backfill.relevant")
         backfill_inserted = cache.get_state("backfill.inserted")
         backfill_latest_filed_date = cache.get_state("backfill.latest_filed_date")
+        historical_repair_in_progress = cache.get_state("historical_repair.in_progress")
+        historical_repair_started_at = cache.get_state("historical_repair.started_at")
+        historical_repair_finished_at = cache.get_state("historical_repair.finished_at")
+        historical_repair_current_month = cache.get_state("historical_repair.current_month")
+        historical_repair_last_result = cache.get_state("historical_repair.last_result")
+        historical_repair_last_error = cache.get_state("historical_repair.last_error")
+        historical_repair_checkpoint_year = cache.get_state("backfill_pipeline.last_year")
+        historical_repair_checkpoint_month = cache.get_state("backfill_pipeline.last_month")
+        historical_repair_checkpoint_start = cache.get_state("backfill_pipeline.range_start")
+        historical_repair_checkpoint_end = cache.get_state("backfill_pipeline.range_end")
+        historical_repair_checkpoint_updated_at = cache.get_state("backfill_pipeline.updated_at")
         last_poll_at = cache.get_state("watcher.last_poll_at")
         last_poll_seen = cache.get_state("watcher.last_poll_seen")
         last_poll_relevant = cache.get_state("watcher.last_poll_relevant")
@@ -831,6 +843,24 @@ def create_app() -> FastAPI:
                 "relevant": backfill_relevant,
                 "inserted": backfill_inserted,
                 "latest_filed_date": backfill_latest_filed_date,
+            },
+            "historical_repair": {
+                "start_date": settings.backfill_start_date,
+                "end_date": settings.backfill_end_date,
+                "max_months_per_run": int(settings.backfill_max_months_per_run),
+                "in_progress": bool(historical_repair_in_progress) if historical_repair_in_progress is not None else False,
+                "started_at": historical_repair_started_at,
+                "finished_at": historical_repair_finished_at,
+                "current_month": historical_repair_current_month,
+                "last_result": historical_repair_last_result,
+                "last_error": historical_repair_last_error,
+                "checkpoint": {
+                    "year": historical_repair_checkpoint_year,
+                    "month": historical_repair_checkpoint_month,
+                    "range_start": historical_repair_checkpoint_start,
+                    "range_end": historical_repair_checkpoint_end,
+                    "updated_at": historical_repair_checkpoint_updated_at,
+                },
             },
             "watcher": {
                 "enabled": bool(settings.enable_filing_watcher),
@@ -927,7 +957,8 @@ def create_app() -> FastAPI:
     ) -> dict[str, object]:
         start_date = payload.start_date or settings.backfill_start_date
         end_date = payload.end_date or settings.backfill_end_date or datetime.now(timezone.utc).date().isoformat()
-        result = pipeline.resume_backfill() if payload.resume else pipeline.backfill_range(start_date, end_date)
+        max_months = payload.max_months or settings.backfill_max_months_per_run
+        result = pipeline.resume_backfill(max_months=max_months) if payload.resume else pipeline.backfill_range(start_date, end_date, max_months=max_months)
         return {"ok": True, "result": result.__dict__}
 
     @app.post("/api/v1/admin/reconcile")

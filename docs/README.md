@@ -27,6 +27,9 @@ All configuration is via environment variables:
 - `EQI_BACKFILL_ON_START` (default: `false`; staging enables this)
 - `EQI_BACKFILL_DAYS` (default: `7`)
 - `EQI_BACKFILL_MAX_EVENTS` (default: `2000`)
+- `EQI_BACKFILL_START_DATE` (default: `2021-01-01`; lower bound for historical repair)
+- `EQI_BACKFILL_END_DATE` (default: unset; upper bound for historical repair, defaults to current date when unset)
+- `EQI_BACKFILL_MAX_MONTHS_PER_RUN` (default: `1`; bounded historical repair batch size)
 - `EQI_RECONCILIATION_DAILY_LAG_DAYS` (default: `1`; daily T+1 reconciliation target lag)
 - `EQI_RECONCILIATION_ROLLING_DAYS` (default: `30`; rolling repair reconciliation window)
 - `EQI_ENABLE_SHARES_ENRICHMENT` (default: `false`; staging enables this)
@@ -60,6 +63,7 @@ uvicorn eqi.main:app --reload
 - `GET /api/v1/filings/after?after_id=0&limit=250`
 - `GET /api/v1/filings/stream` (SSE)
 - `POST /api/v1/filings/poll` (one-shot poll; useful for PR previews)
+- `POST /api/v1/admin/backfill` (bounded historical repair/backfill; accepts `start_date`, `end_date`, `resume`, and `max_months`)
 - `POST /api/v1/admin/reconcile` (scheduled daily T+1 + rolling repair reconciliation)
 - `GET /api/v1/hotlist?window=24h&limit=50&sort=newest|score`
 - `GET /health`
@@ -81,6 +85,8 @@ Operational loop for automated consumers:
 3. The `daily_t_plus_one` pass checks the prior business day from SEC `master.idx`; the `rolling_repair` pass rechecks the recent configured window to catch outages, delayed filings, mapping changes, and document/extraction failures.
 4. Missing in-scope accessions are repaired through the same idempotent backfill/document/extraction path used by historical backfill.
 5. PIT manifests and quality gates are regenerated/validated after each reconciliation; `/api/v1/status` exposes watcher freshness, reconciliation coverage, missing documents, extraction failures, manifest status, and last successful repair.
+
+Historical repair for the 2021-present corpus is intentionally bounded. The `eqi.backfill_job` entrypoint calls `POST /api/v1/admin/backfill` with `resume=true` and `max_months=1` by default, so operators can run repeated Berlin Jobs without a single unbounded API process. Each run advances the durable monthly checkpoint under `/api/v1/status.historical_repair.checkpoint`, reuses the canonical `S-1`/`S-3`/`F-1`/`F-3`/`424B*` form scope, and repairs existing accessions through versioned event updates rather than in-place PIT mutation. Filing-document retries remain in the `filing_documents` queue with explicit `pending`/`fetching`/`error`/`ready` states, and unavailable share or extracted facts remain visible through the status coverage and risk readiness gates instead of being zero-filled.
 
 Backtesting/live consumers should fail closed for EQI-dependent checks when `/api/v1/status` reports stale watcher timestamps, reconciliation `stop_the_line=true`, missing documents/extraction failures that exceed the consumer's tolerance, or PIT/risk gates with `STOP`/`REJECTED`. Consumers that need reproducibility should pin the PIT manifest/version evidence rather than treating the latest repaired dataset as a silent replacement for prior research runs.
 

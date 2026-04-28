@@ -122,8 +122,8 @@ def test_filtering_processes_only_relevant_forms(tmp_path: Path) -> None:
             submission_url_s1: "<DOCUMENT><TYPE>S-1\n<FILENAME>x.txt\n<TEXT>hello</TEXT></DOCUMENT>",
             submission_url_s3: "<DOCUMENT><TYPE>S-3\n<FILENAME>x.txt\n<TEXT>world</TEXT></DOCUMENT>",
         }
-    )  # type: ignore[assignment]
-    pipeline._rate_limiter = FakeLimiter()  # type: ignore[attr-defined]
+    )
+    pipeline._rate_limiter = FakeLimiter()
 
     result = pipeline.backfill_range("2021-01-30", "2021-01-30")
     assert result.filings_relevant == 2
@@ -219,3 +219,73 @@ def test_rate_limiting_calls_acquire_for_each_request(tmp_path: Path) -> None:
 
     cache.close()
     schema.close()
+
+
+def test_backfill_range_honors_max_months_and_records_historical_repair_status(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    filings_dir = str(tmp_path / "filings")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    settings = _settings(db_path, filings_dir)
+    pipeline = BackfillPipeline(cache=cache, schema=schema, settings=settings)
+
+    jan_url = master_idx_url(date(2021, 1, 30))
+    jan_31_url = master_idx_url(date(2021, 1, 31))
+    feb_url = master_idx_url(date(2021, 2, 1))
+    pipeline._sec = FakeBackfillSecClient(
+        {
+            jan_url: "CIK|Company Name|Form Type|Date Filed|File Name\n----\n",
+            jan_31_url: "CIK|Company Name|Form Type|Date Filed|File Name\n----\n",
+            feb_url: "CIK|Company Name|Form Type|Date Filed|File Name\n----\n",
+        }
+    )
+    pipeline._rate_limiter = FakeLimiter()
+
+    result = pipeline.backfill_range("2021-01-30", "2021-02-01", max_months=1)
+
+    assert result.months_processed == 1
+    assert result.max_months_per_run == 1
+    assert result.stopped_after_max_months is True
+    assert result.remaining_months_estimate == 1
+    assert cache.get_state("historical_repair.in_progress") is False
+    assert cache.get_state("historical_repair.current_month") == "2021-01-01"
+    last_result = cache.get_state("historical_repair.last_result")
+    assert isinstance(last_result, dict)
+    assert last_result["stopped_after_max_months"] is True
+    assert cache.get_state("backfill_pipeline.last_year") == 2021
+    assert cache.get_state("backfill_pipeline.last_month") == 1
+
+    cache.close()
+    schema.close()
+
+
+def test_backfill_job_posts_bounded_repair_payload(monkeypatch: Any, capsys: Any) -> None:
+    from eqi import backfill_job
+
+    captured: dict[str, object] = {}
+
+    class FakeResponse:
+        def __enter__(self) -> "FakeResponse":
+            return self
+
+        def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b'{"ok": true, "result": {"months_processed": 1}}'
+
+    def fake_urlopen(req: object, timeout: int) -> FakeResponse:
+        captured["timeout"] = timeout
+        captured["url"] = getattr(req, "full_url")
+        captured["body"] = getattr(req, "data").decode("utf-8")
+        return FakeResponse()
+
+    monkeypatch.setattr(backfill_job.request, "urlopen", fake_urlopen)
+    exit_code = backfill_job.main(["--base-url", "http://eqi:8000", "--start-date", "2021-01-01", "--max-months", "1"])
+    out = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert captured["timeout"] == 3600
+    assert captured["url"] == "http://eqi:8000/api/v1/admin/backfill"
+    assert captured["body"] == '{"resume": true, "max_months": 1, "start_date": "2021-01-01"}'
+    assert "months_processed" in out

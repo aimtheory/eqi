@@ -14,6 +14,8 @@ spec:
               value: "7"
             - name: EQI_BACKFILL_MAX_EVENTS
               value: "2000"
+            - name: EQI_BACKFILL_MAX_MONTHS_PER_RUN
+              value: "1"
             - name: EQI_ENABLE_SHARES_ENRICHMENT
               value: "true"
             - name: EQI_SHARES_ENRICH_BATCH_CIKS

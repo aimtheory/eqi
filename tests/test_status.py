@@ -20,6 +20,8 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     cache.set_state("watcher.last_poll_inserted", 1)
     cache.set_state("watcher.last_inserted_at", 1700000001)
     cache.set_state("watcher.last_poll_latest_updated_at", "2026-01-30T12:00:00Z")
+    cache.set_state("historical_repair.in_progress", True)
+    cache.set_state("historical_repair.current_month", "2021-01-01")
 
     settings = Settings(
         sec_user_agent="test",
@@ -47,6 +49,11 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload["backfill"]["configured_on_start"] is True
     assert payload["backfill"]["days"] == 1
     assert payload["backfill"]["max_events"] == 100
+    assert payload["historical_repair"]["start_date"] == "2021-01-01"
+    assert payload["historical_repair"]["max_months_per_run"] == 1
+    assert payload["historical_repair"]["in_progress"] is True
+    assert payload["historical_repair"]["current_month"] == "2021-01-01"
+    assert payload["historical_repair"]["checkpoint"]["year"] is None
     assert payload["watcher"]["enabled"] is True
     assert payload["watcher"]["last_poll_at"] == 1700000000
     assert payload["watcher"]["last_poll_seen"] == 50
