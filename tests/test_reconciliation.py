@@ -202,6 +202,52 @@ def test_reconciliation_repairs_existing_event_missing_extracted_facts(tmp_path:
     cache.close()
 
 
+def test_reconciliation_repairs_existing_event_missing_document(tmp_path: Path) -> None:
+    accn = "0000000000-21-000030"
+    day_url = master_idx_url(date(2021, 1, 30))
+    submission_url = f"https://www.sec.gov/Archives/edgar/data/1234567/{accn.replace('-', '')}/{accn}.txt"
+    master = "CIK|Company Name|Form Type|Date Filed|File Name\n----\n" f"1234567|ACME|S-3|20210130|edgar/data/1234567/{accn}.txt\n"
+    raw = """
+<DOCUMENT>
+<TYPE>S-3
+<FILENAME>primary.htm
+<TEXT>
+<html><body><p>ACME may sell common stock and warrants.</p></body></html>
+</TEXT>
+</DOCUMENT>
+"""
+    cache, schema, service, fake_sec = _service(tmp_path, {day_url: master, submission_url: raw})
+    cache.insert_filing_event(
+        {
+            "accession": accn,
+            "cik": "0001234567",
+            "ticker": "ACME",
+            "form_type": "S-3",
+            "filed_date": "2021-01-30",
+            "updated_at": "2021-01-30",
+            "index_url": "https://example.com/s3",
+            "company_name": "ACME",
+            "title": None,
+        }
+    )
+
+    result = service.reconcile_range(start_date="2021-01-30", end_date="2021-01-30", mode="range")
+    repaired = cache.get_filing_event_by_accession(accn)
+    doc = cache.get_filing_document(accn)
+
+    assert result.filings_existing == 1
+    assert result.filings_inserted == 0
+    assert result.documents_fetched == 1
+    assert doc is not None
+    assert doc["status"] == "ready"
+    assert repaired is not None
+    assert repaired.get("extracted_facts_json") is not None
+    assert len([fetch for fetch in fake_sec.fetches if fetch[0] == submission_url]) == 1
+
+    schema.close()
+    cache.close()
+
+
 def test_reconciliation_failure_preserves_prior_success_timestamp(tmp_path: Path) -> None:
     day_url = master_idx_url(date(2021, 1, 30))
     cache, schema, service, _ = _service(tmp_path, {day_url: "CIK|Company Name|Form Type|Date Filed|File Name\n----\n"})
