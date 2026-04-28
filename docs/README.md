@@ -27,6 +27,8 @@ All configuration is via environment variables:
 - `EQI_BACKFILL_ON_START` (default: `false`; staging enables this)
 - `EQI_BACKFILL_DAYS` (default: `7`)
 - `EQI_BACKFILL_MAX_EVENTS` (default: `2000`)
+- `EQI_RECONCILIATION_DAILY_LAG_DAYS` (default: `1`; daily T+1 reconciliation target lag)
+- `EQI_RECONCILIATION_ROLLING_DAYS` (default: `30`; rolling repair reconciliation window)
 - `EQI_ENABLE_SHARES_ENRICHMENT` (default: `false`; staging enables this)
 - `EQI_SHARES_ENRICH_BATCH_CIKS` (default: `5`)
 - `EQI_SHARES_ENRICH_INTERVAL_SECONDS` (default: `60`)
@@ -58,11 +60,29 @@ uvicorn eqi.main:app --reload
 - `GET /api/v1/filings/after?after_id=0&limit=250`
 - `GET /api/v1/filings/stream` (SSE)
 - `POST /api/v1/filings/poll` (one-shot poll; useful for PR previews)
+- `POST /api/v1/admin/reconcile` (scheduled daily T+1 + rolling repair reconciliation)
 - `GET /api/v1/hotlist?window=24h&limit=50&sort=newest|score`
 - `GET /health`
 
 Notes:
 - `forms=` filters are treated as prefix matches by default (e.g., `S-1` matches `S-1/A`).
+
+## EQI reconciliation and repair semantics
+EQI is the source of truth for EQI dilution-intelligence inputs. It retains live watcher events in the local append-only/PIT SQLite store and uses scheduled SEC daily-index reconciliation to prove and repair completeness. EQI does **not** harvest or replicate this data into `quantifai-engine` or any other foundational-data database.
+
+Canonical in-scope SEC forms/data products for EQI dilution intelligence are:
+- registration/offering forms: `S-1`, `S-1/A`, `S-3`, `S-3/A`, `S-3ASR`, `F-1`, `F-1/A`, `F-3`, `F-3/A`
+- prospectus supplements: `424B*`
+- live watcher context forms exposed in the feed/status path: `8-K`, `10-Q`, `10-K`, `S-8`, and proxy forms (`DEF 14A`, `DEFA14A`, `PRE 14A`, `PREM14A`) when they are dilution-relevant
+
+Operational loop for automated consumers:
+1. The live watcher continuously retains in-scope EDGAR current-feed events with accession/provenance uniqueness.
+2. The scheduled reconciliation job runs daily after SEC index publication and calls `POST /api/v1/admin/reconcile` in `daily_and_rolling` mode.
+3. The `daily_t_plus_one` pass checks the prior business day from SEC `master.idx`; the `rolling_repair` pass rechecks the recent configured window to catch outages, delayed filings, mapping changes, and document/extraction failures.
+4. Missing in-scope accessions are repaired through the same idempotent backfill/document/extraction path used by historical backfill.
+5. PIT manifests and quality gates are regenerated/validated after each reconciliation; `/api/v1/status` exposes watcher freshness, reconciliation coverage, missing documents, extraction failures, manifest status, and last successful repair.
+
+Backtesting/live consumers should fail closed for EQI-dependent checks when `/api/v1/status` reports stale watcher timestamps, reconciliation `stop_the_line=true`, missing documents/extraction failures that exceed the consumer's tolerance, or PIT/risk gates with `STOP`/`REJECTED`. Consumers that need reproducibility should pin the PIT manifest/version evidence rather than treating the latest repaired dataset as a silent replacement for prior research runs.
 
 ## Reference docs
 - [Complete design](design.md)

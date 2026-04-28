@@ -6,6 +6,7 @@ resources:
   - ../../bases/eqi
   - ingress-eqi.yaml
   - pvc-eqi-data.yaml
+  - cronjob-reconcile.yaml
 
 commonLabels:
   app.kubernetes.io/managed-by: kustomize

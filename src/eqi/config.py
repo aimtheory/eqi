@@ -56,6 +56,8 @@ class Settings:
     polygon_api_key: str = ""
     polygon_base_url: str = "https://api.polygon.io"
     price_feed_timeout_seconds: float = 10.0
+    reconciliation_daily_lag_days: int = 1
+    reconciliation_rolling_days: int = 30
 
 
 def load_settings() -> Settings:
@@ -146,6 +148,8 @@ def load_settings() -> Settings:
     polygon_api_key = os.getenv("EQI_POLYGON_API_KEY", "")
     polygon_base_url = os.getenv("EQI_POLYGON_BASE_URL", "https://api.polygon.io")
     price_feed_timeout_seconds = float(os.getenv("EQI_PRICE_FEED_TIMEOUT_SECONDS", "10"))
+    reconciliation_daily_lag_days = int(os.getenv("EQI_RECONCILIATION_DAILY_LAG_DAYS", "1"))
+    reconciliation_rolling_days = int(os.getenv("EQI_RECONCILIATION_ROLLING_DAYS", "30"))
 
     if (auth_enabled or api_auth_enabled) and not auth_secret:
         raise ValueError("EQI_AUTH_SECRET is required when EQI_AUTH_ENABLED or EQI_API_AUTH_ENABLED is true")
@@ -203,4 +207,6 @@ def load_settings() -> Settings:
         polygon_api_key=polygon_api_key,
         polygon_base_url=polygon_base_url,
         price_feed_timeout_seconds=price_feed_timeout_seconds,
+        reconciliation_daily_lag_days=reconciliation_daily_lag_days,
+        reconciliation_rolling_days=reconciliation_rolling_days,
     )
