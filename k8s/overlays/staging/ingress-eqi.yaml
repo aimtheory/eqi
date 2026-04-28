@@ -2,6 +2,8 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: eqi
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: eqi-eqi-dashboard-cors@kubernetescrd
   labels:
     app.kubernetes.io/name: eqi
     app.kubernetes.io/component: api
