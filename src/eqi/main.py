@@ -777,6 +777,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/v1/status")
     def get_status(
+        detail: str = Query("summary", pattern="^(summary|full)$"),
         settings: Settings = Depends(get_settings),
         cache: CacheStore = Depends(get_cache),
     ) -> dict[str, object]:
@@ -833,12 +834,31 @@ def create_app() -> FastAPI:
         reconciliation_last_result = cache.get_state("reconciliation.last_result")
         reconciliation_last_successful_repair_at = cache.get_state("reconciliation.last_successful_repair_at")
         shares_coverage = cache.shares_enrichment_coverage_summary()
-        offering_fact_coverage = cache.offering_fact_coverage_summary()
-        pit_manifest = cache.pit_dataset_manifest()
-        walk_forward_validation = cache.walk_forward_validation_evidence_pack()
-        signal_contract = cache.deterministic_signal_contract()
-        signal_paper_gate = cache.paper_shadow_gate()
-        risk_readiness = cache.risk_readiness_gate(target_stage="paper")
+        full_detail = detail == "full"
+        offering_fact_coverage = cache.offering_fact_coverage_summary() if full_detail else cache.offering_fact_counts_summary()
+        pit_manifest = cache.pit_dataset_manifest() if full_detail else None
+        walk_forward_validation = cache.walk_forward_validation_evidence_pack() if full_detail else None
+        signal_contract = cache.deterministic_signal_contract() if full_detail else None
+        signal_paper_gate = cache.paper_shadow_gate() if full_detail else None
+        risk_readiness = cache.risk_readiness_gate(target_stage="paper") if full_detail else None
+
+        historical_repair_active = bool(historical_repair_in_progress) if historical_repair_in_progress is not None else False
+        remaining_months = None
+        if isinstance(historical_repair_last_result, dict):
+            try:
+                remaining_months = int(historical_repair_last_result.get("remaining_months_estimate") or 0)
+            except (TypeError, ValueError):
+                remaining_months = None
+        if historical_repair_active:
+            historical_repair_state = "running"
+        elif historical_repair_last_error is not None:
+            historical_repair_state = "error"
+        elif remaining_months is not None and remaining_months > 0:
+            historical_repair_state = "waiting_next_run"
+        elif remaining_months == 0 and historical_repair_last_result is not None:
+            historical_repair_state = "complete"
+        else:
+            historical_repair_state = "not_started"
 
         hint = None
         if total_events == 0:
@@ -848,7 +868,8 @@ def create_app() -> FastAPI:
                 "or after the daily-index backfill completes."
             )
 
-        return {
+        payload: dict[str, object] = {
+            "detail": detail,
             "backfill": {
                 "configured_on_start": bool(settings.backfill_on_start),
                 "days": int(settings.backfill_days),
@@ -867,6 +888,7 @@ def create_app() -> FastAPI:
                 "end_date": historical_repair_end_date or settings.backfill_end_date,
                 "max_months_per_run": int(historical_repair_max_months or settings.backfill_max_months_per_run),
                 "in_progress": bool(historical_repair_in_progress) if historical_repair_in_progress is not None else False,
+                "state": historical_repair_state,
                 "started_at": historical_repair_started_at,
                 "finished_at": historical_repair_finished_at,
                 "heartbeat_at": historical_repair_heartbeat_at,
@@ -874,6 +896,13 @@ def create_app() -> FastAPI:
                 "current_month": historical_repair_current_month,
                 "last_result": historical_repair_last_result,
                 "last_error": historical_repair_last_error,
+                "restart": {
+                    "safe_to_start": not historical_repair_active,
+                    "mode": "cronjob",
+                    "name": "eqi-historical-repair",
+                    "max_months_per_run": int(historical_repair_max_months or settings.backfill_max_months_per_run),
+                    "reason": "bounded repair processes one checkpoint month per run and resumes from stored checkpoint",
+                },
                 "checkpoint": {
                     "year": historical_repair_checkpoint_year,
                     "month": historical_repair_checkpoint_month,
@@ -938,35 +967,49 @@ def create_app() -> FastAPI:
                 "backlog": docs_backlog,
             },
             "offering_facts": {"coverage": offering_fact_coverage},
-            "pit_manifest": pit_manifest,
-            "walk_forward_validation": {
-                "validation_status": walk_forward_validation["validation_status"],
-                "stop_the_line": walk_forward_validation["stop_the_line"],
-                "paper_trading_eligibility": walk_forward_validation["paper_trading_eligibility"],
-                "walk_forward_results": walk_forward_validation["walk_forward_results"],
-            },
-            "signal_contract": {
-                "contract_name": signal_contract["contract_name"],
-                "contract_version": signal_contract["contract_version"],
-                "sha256": signal_contract["serialization"]["sha256"],
-                "deterministic": signal_contract["deterministic"],
-                "execution_path": signal_contract["execution_path"],
-            },
-            "signal_paper_gate": {
-                "decision": signal_paper_gate["decision"],
-                "stop_the_line": signal_paper_gate["stop_the_line"],
-                "contract_sha256": signal_paper_gate["contract_sha256"],
-            },
-            "risk_readiness": {
-                "decision": risk_readiness["decision"],
-                "stop_the_line": risk_readiness["stop_the_line"],
-                "target_stage": risk_readiness["target_stage"],
-                "risk_control_state": risk_readiness["risk_control_state"],
-                "signal_gate_decision": risk_readiness["signal_gate_decision"],
-            },
             "store": {"total_events": int(total_events)},
             "hint": hint,
         }
+        if full_detail:
+            if (
+                pit_manifest is None
+                or walk_forward_validation is None
+                or signal_contract is None
+                or signal_paper_gate is None
+                or risk_readiness is None
+            ):
+                raise RuntimeError("full status detail was requested but diagnostics were not computed")
+            payload.update(
+                {
+                "pit_manifest": pit_manifest,
+                "walk_forward_validation": {
+                    "validation_status": walk_forward_validation["validation_status"],
+                    "stop_the_line": walk_forward_validation["stop_the_line"],
+                    "paper_trading_eligibility": walk_forward_validation["paper_trading_eligibility"],
+                    "walk_forward_results": walk_forward_validation["walk_forward_results"],
+                },
+                "signal_contract": {
+                    "contract_name": signal_contract["contract_name"],
+                    "contract_version": signal_contract["contract_version"],
+                    "sha256": signal_contract["serialization"]["sha256"],
+                    "deterministic": signal_contract["deterministic"],
+                    "execution_path": signal_contract["execution_path"],
+                },
+                "signal_paper_gate": {
+                    "decision": signal_paper_gate["decision"],
+                    "stop_the_line": signal_paper_gate["stop_the_line"],
+                    "contract_sha256": signal_paper_gate["contract_sha256"],
+                },
+                "risk_readiness": {
+                    "decision": risk_readiness["decision"],
+                    "stop_the_line": risk_readiness["stop_the_line"],
+                    "target_stage": risk_readiness["target_stage"],
+                    "risk_control_state": risk_readiness["risk_control_state"],
+                    "signal_gate_decision": risk_readiness["signal_gate_decision"],
+                },
+            }
+            )
+        return payload
 
     @app.post("/api/v1/admin/backfill")
     def trigger_backfill(
