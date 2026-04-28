@@ -95,6 +95,54 @@ def _repair_error(status: dict[str, object]) -> object | None:
     return _historical_repair_payload(status).get("last_error")
 
 
+def _status_marker(status: dict[str, object]) -> tuple[object, object, object, object, object]:
+    repair = _historical_repair_payload(status)
+    checkpoint = repair.get("checkpoint")
+    checkpoint_marker = None
+    if isinstance(checkpoint, dict):
+        checkpoint_marker = (checkpoint.get("year"), checkpoint.get("month"), checkpoint.get("updated_at"))
+    return (
+        repair.get("started_at"),
+        repair.get("finished_at"),
+        repair.get("heartbeat_at"),
+        repair.get("last_result"),
+        checkpoint_marker,
+    )
+
+
+def _status_advanced(status: dict[str, object], baseline_status: dict[str, object] | None) -> bool:
+    if baseline_status is None:
+        return False
+    return _status_marker(status) != _status_marker(baseline_status)
+
+
+def _is_observable_timeout(exc: BaseException) -> bool:
+    if isinstance(exc, TimeoutError):
+        return True
+    if isinstance(exc, error.URLError):
+        return isinstance(exc.reason, TimeoutError)
+    return False
+
+
+def _read_status_or_none(
+    status_url: str,
+    *,
+    api_key_header: str,
+    api_key: str | None,
+    request_timeout_seconds: float | None,
+) -> dict[str, object] | None:
+    try:
+        return _get_json(
+            status_url,
+            api_key_header=api_key_header,
+            api_key=api_key,
+            timeout_seconds=request_timeout_seconds,
+        )
+    except (TimeoutError, OSError, error.URLError) as exc:
+        print(json.dumps({"warning": f"could not read baseline historical_repair status: {exc}"}, sort_keys=True), flush=True)
+        return None
+
+
 def _wait_for_repair_completion(
     status_url: str,
     *,
@@ -103,19 +151,34 @@ def _wait_for_repair_completion(
     request_timeout_seconds: float | None,
     poll_interval_seconds: float,
     poll_timeout_seconds: float,
+    baseline_status: dict[str, object] | None,
 ) -> dict[str, object]:
     deadline = time.monotonic() + poll_timeout_seconds
+    observed_active_run = False
     last_status: dict[str, object] | None = None
+    last_poll_error = ""
     while True:
-        last_status = _get_json(
-            status_url,
-            api_key_header=api_key_header,
-            api_key=api_key,
-            timeout_seconds=request_timeout_seconds,
-        )
+        try:
+            last_status = _get_json(
+                status_url,
+                api_key_header=api_key_header,
+                api_key=api_key,
+                timeout_seconds=request_timeout_seconds,
+            )
+        except (TimeoutError, OSError, error.URLError) as exc:
+            last_poll_error = str(exc)
+            print(json.dumps({"warning": f"historical_repair status poll failed: {last_poll_error}"}, sort_keys=True), flush=True)
+            if time.monotonic() >= deadline:
+                return {"ok": False, "error": "timed out waiting for historical repair status", "last_poll_error": last_poll_error, "observed_via_status": True}
+            time.sleep(poll_interval_seconds)
+            continue
+
         repair = _historical_repair_payload(last_status)
+        if bool(repair.get("in_progress")):
+            observed_active_run = True
         print(json.dumps({"historical_repair": repair}, sort_keys=True), flush=True)
-        if _repair_succeeded(last_status):
+        fresh_completion = observed_active_run or _status_advanced(last_status, baseline_status)
+        if _repair_succeeded(last_status) and fresh_completion:
             return {"ok": True, "result": repair.get("last_result"), "observed_via_status": True}
         repair_error = _repair_error(last_status)
         if repair_error is not None and not _repair_is_in_progress(last_status):
@@ -138,6 +201,12 @@ def _backfill_result(
 ) -> dict[str, object]:
     backfill_url = f"{base_url}/api/v1/admin/backfill"
     status_url = f"{base_url}/api/v1/status"
+    baseline_status = _read_status_or_none(
+        status_url,
+        api_key_header=api_key_header,
+        api_key=api_key,
+        request_timeout_seconds=request_timeout_seconds,
+    )
     try:
         return _post_json(
             backfill_url,
@@ -157,6 +226,7 @@ def _backfill_result(
             request_timeout_seconds=request_timeout_seconds,
             poll_interval_seconds=poll_interval_seconds,
             poll_timeout_seconds=poll_timeout_seconds,
+            baseline_status=baseline_status,
         )
     except error.HTTPError as exc:
         if exc.code != 409:
@@ -171,6 +241,20 @@ def _backfill_result(
             request_timeout_seconds=request_timeout_seconds,
             poll_interval_seconds=poll_interval_seconds,
             poll_timeout_seconds=poll_timeout_seconds,
+            baseline_status=baseline_status,
+        )
+    except (OSError, error.URLError) as exc:
+        if not observe_on_timeout or not _is_observable_timeout(exc):
+            raise
+        print(json.dumps({"warning": "backfill request timed out; observing durable historical_repair status"}, sort_keys=True), flush=True)
+        return _wait_for_repair_completion(
+            status_url,
+            api_key_header=api_key_header,
+            api_key=api_key,
+            request_timeout_seconds=request_timeout_seconds,
+            poll_interval_seconds=poll_interval_seconds,
+            poll_timeout_seconds=poll_timeout_seconds,
+            baseline_status=baseline_status,
         )
 
 
