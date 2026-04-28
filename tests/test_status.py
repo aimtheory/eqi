@@ -25,6 +25,8 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     cache.set_state("historical_repair.start_date", "2021-01-30")
     cache.set_state("historical_repair.end_date", "2021-02-28")
     cache.set_state("historical_repair.max_months_per_run", 2)
+    cache.set_state("historical_repair.heartbeat_at", 1700000002)
+    cache.set_state("historical_repair.lease_ttl_seconds", 60)
 
     settings = Settings(
         sec_user_agent="test",
@@ -56,6 +58,8 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload["historical_repair"]["end_date"] == "2021-02-28"
     assert payload["historical_repair"]["max_months_per_run"] == 2
     assert payload["historical_repair"]["in_progress"] is True
+    assert payload["historical_repair"]["heartbeat_at"] == 1700000002
+    assert payload["historical_repair"]["lease_ttl_seconds"] == 60
     assert payload["historical_repair"]["current_month"] == "2021-01-01"
     assert payload["historical_repair"]["checkpoint"]["year"] is None
     assert payload["watcher"]["enabled"] is True

@@ -361,13 +361,19 @@ class BackfillPipeline:
         return inserted, fetched
 
     def _record_run_start(self, *, start_date: str, end_date: str, max_months: int | None) -> None:
-        if not self._cache.try_start_historical_repair_run(start_date=start_date, end_date=end_date, max_months=max_months or 1):
+        if not self._cache.try_start_historical_repair_run(
+            start_date=start_date,
+            end_date=end_date,
+            max_months=max_months or 1,
+            lease_ttl_seconds=int(self._settings.backfill_repair_lease_ttl_seconds),
+        ):
             raise HistoricalRepairAlreadyRunning("historical repair is already running")
 
     def _record_run_finish(self, result: BackfillResult) -> None:
         now = int(datetime.now(tz=timezone.utc).timestamp())
         self._cache.set_state("historical_repair.in_progress", False)
         self._cache.set_state("historical_repair.finished_at", now)
+        self._cache.set_state("historical_repair.heartbeat_at", now)
         self._cache.set_state("historical_repair.last_error", None)
         self._cache.set_state("historical_repair.last_result", result.__dict__)
 
@@ -375,6 +381,7 @@ class BackfillPipeline:
         now = int(datetime.now(tz=timezone.utc).timestamp())
         self._cache.set_state("historical_repair.in_progress", False)
         self._cache.set_state("historical_repair.finished_at", now)
+        self._cache.set_state("historical_repair.heartbeat_at", now)
         self._cache.set_state("historical_repair.last_error", error)
         self._cache.set_state(
             "historical_repair.last_result",
@@ -395,6 +402,7 @@ class BackfillPipeline:
         scan_start = max(month_start, requested_start)
         scan_end = min(month_end, requested_end)
         self._cache.set_state("historical_repair.current_month", month_start.isoformat())
+        self._cache.heartbeat_historical_repair_run()
 
         filings_seen = 0
         filings_relevant = 0
@@ -403,6 +411,7 @@ class BackfillPipeline:
         documents_failed = 0
 
         for day in _iter_days(scan_start, scan_end):
+            self._cache.heartbeat_historical_repair_run()
             idx_url = master_idx_url(day)
             try:
                 day_text = self._fetch_text_with_retry(idx_url, accept="text/plain")

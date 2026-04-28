@@ -790,6 +790,8 @@ def create_app() -> FastAPI:
         historical_repair_start_date = cache.get_state("historical_repair.start_date")
         historical_repair_end_date = cache.get_state("historical_repair.end_date")
         historical_repair_max_months = cache.get_state("historical_repair.max_months_per_run")
+        historical_repair_heartbeat_at = cache.get_state("historical_repair.heartbeat_at")
+        historical_repair_lease_ttl_seconds = cache.get_state("historical_repair.lease_ttl_seconds")
         historical_repair_last_result = cache.get_state("historical_repair.last_result")
         historical_repair_last_error = cache.get_state("historical_repair.last_error")
         historical_repair_checkpoint_year = cache.get_state("backfill_pipeline.last_year")
@@ -854,6 +856,8 @@ def create_app() -> FastAPI:
                 "in_progress": bool(historical_repair_in_progress) if historical_repair_in_progress is not None else False,
                 "started_at": historical_repair_started_at,
                 "finished_at": historical_repair_finished_at,
+                "heartbeat_at": historical_repair_heartbeat_at,
+                "lease_ttl_seconds": int(historical_repair_lease_ttl_seconds or settings.backfill_repair_lease_ttl_seconds),
                 "current_month": historical_repair_current_month,
                 "last_result": historical_repair_last_result,
                 "last_error": historical_repair_last_error,

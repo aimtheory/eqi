@@ -318,7 +318,7 @@ class CacheStore:
             (key, payload_json, now),
         )
 
-    def try_start_historical_repair_run(self, *, start_date: str, end_date: str, max_months: int) -> bool:
+    def try_start_historical_repair_run(self, *, start_date: str, end_date: str, max_months: int, lease_ttl_seconds: int) -> bool:
         """Atomically acquire the historical repair run lease and record run parameters."""
 
         def op() -> bool:
@@ -329,12 +329,30 @@ class CacheStore:
                 ("historical_repair.in_progress",),
             ).fetchone()
             if row and bool(json.loads(row["state_value_json"])):
-                self._conn.rollback()
-                return False
+                heartbeat = self._conn.execute(
+                    "SELECT state_value_json FROM app_state WHERE state_key = ?",
+                    ("historical_repair.heartbeat_at",),
+                ).fetchone()
+                started = self._conn.execute(
+                    "SELECT state_value_json FROM app_state WHERE state_key = ?",
+                    ("historical_repair.started_at",),
+                ).fetchone()
+                heartbeat_at = json.loads(heartbeat["state_value_json"]) if heartbeat else None
+                started_at = json.loads(started["state_value_json"]) if started else None
+                lease_anchor = heartbeat_at or started_at or now
+                try:
+                    stale = now - int(lease_anchor) > max(1, int(lease_ttl_seconds))
+                except (TypeError, ValueError):
+                    stale = False
+                if not stale:
+                    self._conn.rollback()
+                    return False
 
             values: dict[str, Any] = {
                 "historical_repair.in_progress": True,
                 "historical_repair.started_at": now,
+                "historical_repair.heartbeat_at": now,
+                "historical_repair.lease_ttl_seconds": max(1, int(lease_ttl_seconds)),
                 "historical_repair.start_date": start_date,
                 "historical_repair.end_date": end_date,
                 "historical_repair.max_months_per_run": int(max_months),
@@ -355,6 +373,9 @@ class CacheStore:
             return True
 
         return self._retry_locked_write(op)
+
+    def heartbeat_historical_repair_run(self) -> None:
+        self.set_state("historical_repair.heartbeat_at", int(time.time()))
 
     def create_user(
         self,

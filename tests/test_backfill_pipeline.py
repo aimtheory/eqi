@@ -324,6 +324,35 @@ def test_historical_repair_rejects_overlapping_run_and_clears_stale_error(tmp_pa
     schema.close()
 
 
+def test_historical_repair_recovers_stale_lease(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    filings_dir = str(tmp_path / "filings")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    settings = _settings(db_path, filings_dir)
+    settings = Settings(**{**settings.__dict__, "backfill_repair_lease_ttl_seconds": 1})
+    pipeline = BackfillPipeline(cache=cache, schema=schema, settings=settings)
+
+    day_url = master_idx_url(date(2021, 1, 30))
+    cache.set_state("historical_repair.in_progress", True)
+    cache.set_state("historical_repair.started_at", 1)
+    cache.set_state("historical_repair.heartbeat_at", 1)
+    pipeline._sec = FakeBackfillSecClient({day_url: "CIK|Company Name|Form Type|Date Filed|File Name\n----\n"})
+    pipeline._rate_limiter = FakeLimiter()
+
+    result = pipeline.backfill_range("2021-01-30", "2021-01-30", max_months=1)
+
+    assert result.months_processed == 1
+    assert cache.get_state("historical_repair.in_progress") is False
+    heartbeat_at = cache.get_state("historical_repair.heartbeat_at")
+    assert heartbeat_at is not None
+    assert int(heartbeat_at) > 1
+    assert cache.get_state("historical_repair.lease_ttl_seconds") == 1
+
+    cache.close()
+    schema.close()
+
+
 def test_backfill_job_posts_bounded_repair_payload(monkeypatch: Any, capsys: Any) -> None:
     from eqi import backfill_job
 
