@@ -60,3 +60,19 @@ def test_search_companies():
     payload = response.json()
     assert payload["query"] == "app"
     assert len(payload["results"]) == 2
+
+
+def test_status_allows_quantifai_dashboard_cors():
+    app = create_app()
+    client = TestClient(app)
+
+    response = client.options(
+        "/api/v1/status",
+        headers={
+            "Origin": "https://staging.quantifai.aimtheory.com",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "https://staging.quantifai.aimtheory.com"

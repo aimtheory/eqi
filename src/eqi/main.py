@@ -11,6 +11,7 @@ from typing import Any, Generator
 from urllib.parse import quote
 import httpx
 from fastapi import Body, Depends, FastAPI, Form, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -38,6 +39,12 @@ from eqi.service import CompanyService
 import logging
 
 LOGGER = logging.getLogger(__name__)
+
+ALLOWED_CORS_ORIGINS = [
+    "https://staging.quantifai.aimtheory.com",
+    "https://dashboard.quantifai.aimtheory.com",
+    "http://localhost:5173",
+]
 
 class AIAskRequest(BaseModel):
     ticker: str = Field(..., min_length=1, description="Ticker symbol (e.g., AAPL)")
@@ -131,6 +138,12 @@ def get_reconciliation_service(
 
 def create_app() -> FastAPI:
     app = FastAPI(title="EQI", version="0.1.0")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=ALLOWED_CORS_ORIGINS,
+        allow_methods=["GET", "OPTIONS"],
+        allow_headers=["*"],
+    )
     watcher_stop = threading.Event()
     docs_stop = threading.Event()
 
