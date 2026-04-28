@@ -37,6 +37,12 @@ spec:
               value: "2021-01-01"
             - name: EQI_BACKFILL_MAX_MONTHS_PER_RUN
               value: "1"
+            - name: EQI_BACKFILL_REQUEST_TIMEOUT_SECONDS
+              value: "3600"
+            - name: EQI_BACKFILL_POLL_INTERVAL_SECONDS
+              value: "60"
+            - name: EQI_BACKFILL_POLL_TIMEOUT_SECONDS
+              value: "86400"
             - name: EQI_API_KEY_HEADER
               value: X-EQI-API-Key
             - name: EQI_BACKFILL_API_KEY

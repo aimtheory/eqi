@@ -356,7 +356,7 @@ def test_historical_repair_recovers_stale_lease(tmp_path: Path) -> None:
 def test_backfill_job_posts_bounded_repair_payload(monkeypatch: Any, capsys: Any) -> None:
     from eqi import backfill_job
 
-    captured: dict[str, object] = {}
+    captured: list[dict[str, object]] = []
 
     class FakeResponse:
         def __enter__(self) -> "FakeResponse":
@@ -369,9 +369,14 @@ def test_backfill_job_posts_bounded_repair_payload(monkeypatch: Any, capsys: Any
             return b'{"ok": true, "result": {"months_processed": 1}}'
 
     def fake_urlopen(req: object, timeout: int) -> FakeResponse:
-        captured["timeout"] = timeout
-        captured["url"] = getattr(req, "full_url")
-        captured["body"] = getattr(req, "data").decode("utf-8")
+        data = getattr(req, "data")
+        captured.append(
+            {
+                "timeout": timeout,
+                "url": getattr(req, "full_url"),
+                "body": data.decode("utf-8") if data is not None else None,
+            }
+        )
         return FakeResponse()
 
     monkeypatch.setattr(backfill_job.request, "urlopen", fake_urlopen)
@@ -379,9 +384,12 @@ def test_backfill_job_posts_bounded_repair_payload(monkeypatch: Any, capsys: Any
     out = capsys.readouterr().out
 
     assert exit_code == 0
-    assert captured["timeout"] == 3600
-    assert captured["url"] == "http://eqi:8000/api/v1/admin/backfill"
-    assert captured["body"] == '{"resume": true, "max_months": 1, "start_date": "2021-01-01"}'
+    assert captured[0]["timeout"] == 3600
+    assert captured[0]["url"] == "http://eqi:8000/api/v1/status"
+    assert captured[0]["body"] is None
+    assert captured[1]["timeout"] == 3600
+    assert captured[1]["url"] == "http://eqi:8000/api/v1/admin/backfill"
+    assert captured[1]["body"] == '{"resume": true, "max_months": 1, "start_date": "2021-01-01"}'
     assert "months_processed" in out
 
 
