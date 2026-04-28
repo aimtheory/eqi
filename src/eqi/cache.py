@@ -1088,6 +1088,26 @@ class CacheStore:
             "queryable_convertibles": int(table_counts["convertibles"] or 0) if table_counts else 0,
         }
 
+    def offering_fact_counts_summary(self) -> dict[str, int | float]:
+        """Return lightweight extracted/queryable fact counts for hot status paths."""
+        row = self._conn.execute(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM filing_events WHERE effective_until IS NULL AND extracted_facts_json IS NOT NULL) AS extracted_rows,
+                (SELECT COUNT(*) FROM offerings) AS offerings,
+                (SELECT COUNT(*) FROM registrations) AS registrations,
+                (SELECT COUNT(*) FROM warrants) AS warrants,
+                (SELECT COUNT(*) FROM convertibles) AS convertibles
+            """
+        ).fetchone()
+        return {
+            "extracted_rows": int(row["extracted_rows"] or 0) if row else 0,
+            "queryable_offerings": int(row["offerings"] or 0) if row else 0,
+            "queryable_registrations": int(row["registrations"] or 0) if row else 0,
+            "queryable_warrants": int(row["warrants"] or 0) if row else 0,
+            "queryable_convertibles": int(row["convertibles"] or 0) if row else 0,
+        }
+
     def pit_dataset_manifest(
         self,
         *,

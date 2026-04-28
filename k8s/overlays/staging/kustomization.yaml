@@ -8,7 +8,7 @@ resources:
   - middleware-dashboard-cors.yaml
   - pvc-eqi-data.yaml
   - cronjob-reconcile.yaml
-  - job-historical-repair.yaml
+  - cronjob-historical-repair.yaml
 
 commonLabels:
   app.kubernetes.io/managed-by: kustomize
