@@ -11,6 +11,10 @@ from eqi.main import create_app, get_cache, get_settings
 
 def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     db_path = str(tmp_path / "eqi.sqlite")
+    filings_dir = tmp_path / "filings"
+    filing_doc = filings_dir / "0000000000-25-000001" / "primary.txt"
+    filing_doc.parent.mkdir(parents=True)
+    filing_doc.write_bytes(b"x" * 1536)
     cache = CacheStore(db_path)
     schema = DilutionSchema(db_path)
 
@@ -35,6 +39,7 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
         cache_db_path=db_path,
         sec_timeout_seconds=5.0,
         sec_rate_limit_rps=10.0,
+        filing_doc_cache_dir=str(filings_dir),
         enable_filing_watcher=True,
         edgar_poll_interval_seconds=1.0,
         edgar_atom_count=10,
@@ -73,6 +78,11 @@ def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
     assert payload["watcher"]["last_inserted_at"] == 1700000001
     assert payload["watcher"]["last_poll_latest_updated_at"] == "2026-01-30T12:00:00Z"
     assert payload["store"]["total_events"] == 0
+    assert payload["storage"]["total_bytes"] >= 1536
+    assert isinstance(payload["storage"]["total_human"], str)
+    assert payload["storage"]["components"]["filing_docs"]["bytes"] == 1536
+    assert payload["storage"]["components"]["filing_docs"]["human"] == "1.5 KiB"
+    assert payload["storage"]["components"]["cache_db"]["bytes"] > 0
     assert payload["shares_enrichment"]["coverage"]["total_rows"] == 0
     assert payload["shares_enrichment"]["coverage"]["row_complete_ratio"] == 0.0
     assert payload["offering_facts"]["coverage"]["extracted_rows"] == 0

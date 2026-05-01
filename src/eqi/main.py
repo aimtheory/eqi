@@ -121,6 +121,55 @@ def get_dilution_schema(settings: Settings = Depends(get_settings)) -> Generator
         schema.close()
 
 
+def _format_bytes(value: int) -> str:
+    units = ["B", "KiB", "MiB", "GiB", "TiB"]
+    size = float(max(value, 0))
+    for unit in units:
+        if size < 1024 or unit == units[-1]:
+            if unit == "B":
+                return f"{int(size)} B"
+            return f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{int(size)} B"
+
+
+def _path_size_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    if path.is_file():
+        return path.stat().st_size
+    total = 0
+    for item in path.rglob("*"):
+        if item.is_file():
+            total += item.stat().st_size
+    return total
+
+
+def _eqi_storage_summary(settings: Settings) -> dict[str, object]:
+    cache_db = Path(settings.cache_db_path)
+    cache_db_paths = [cache_db, Path(f"{settings.cache_db_path}-wal"), Path(f"{settings.cache_db_path}-shm")]
+    cache_db_bytes = sum(_path_size_bytes(path) for path in cache_db_paths)
+    filing_docs = Path(settings.filing_doc_cache_dir)
+    filing_docs_bytes = _path_size_bytes(filing_docs)
+    total_bytes = cache_db_bytes + filing_docs_bytes
+    return {
+        "total_bytes": total_bytes,
+        "total_human": _format_bytes(total_bytes),
+        "components": {
+            "cache_db": {
+                "path": str(cache_db),
+                "bytes": cache_db_bytes,
+                "human": _format_bytes(cache_db_bytes),
+            },
+            "filing_docs": {
+                "path": str(filing_docs),
+                "bytes": filing_docs_bytes,
+                "human": _format_bytes(filing_docs_bytes),
+            },
+        },
+    }
+
+
 def get_backfill_pipeline(
     cache: CacheStore = Depends(get_cache),
     schema: DilutionSchema = Depends(get_dilution_schema),
@@ -786,6 +835,7 @@ def create_app() -> FastAPI:
         ticker_mapping_quality = cache.ticker_mapping_quality_summary()
         total_docs = cache.count_filing_documents()
         docs_by_status = cache.count_filing_documents_by_status()
+        storage_summary = _eqi_storage_summary(settings)
         docs_backlog = cache.filing_document_backlog_summary(
             stale_fetching_after_seconds=settings.filing_doc_fetching_stale_seconds
         )
@@ -968,6 +1018,7 @@ def create_app() -> FastAPI:
             },
             "offering_facts": {"coverage": offering_fact_coverage},
             "store": {"total_events": int(total_events)},
+            "storage": storage_summary,
             "hint": hint,
         }
         if full_detail:
