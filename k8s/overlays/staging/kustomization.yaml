@@ -15,8 +15,8 @@ commonLabels:
 
 images:
   - name: eqi
-    newName: gitea.aimtheory.com/quantifai/eqi
-    newTag: latest
+    newName: gitea.quantifai.aimtheory.com/quantifai/eqi
+    newTag: b0a3fd2
 
 patches:
   - path: patches/nodeport-eqi.yaml
