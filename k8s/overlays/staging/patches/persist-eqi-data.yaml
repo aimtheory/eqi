@@ -5,13 +5,37 @@ metadata:
 spec:
   template:
     spec:
+      imagePullSecrets:
+        - name: eqi-registry-build
+      nodeSelector:
+        kubernetes.io/hostname: backbeast01
+      tolerations:
+        - key: quantifai.io/role
+          operator: Equal
+          value: market-data
+          effect: NoSchedule
       volumes:
         - name: eqi-data
-          persistentVolumeClaim:
-            claimName: eqi-data
+          hostPath:
+            path: /data/ssd_raid0/market-data/eqi
+            type: Directory
       containers:
         - name: eqi
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "512Mi"
+            limits:
+              cpu: "500m"
+              memory: "2Gi"
+          env:
+            - name: EQI_CACHE_DB_PATH
+              value: /app/.eqi-data/eqi.sqlite
+            - name: EQI_BACKFILL_ON_START
+              value: "false"
+            - name: EQI_EDGAR_POLL_INTERVAL_SECONDS
+              value: "60"
           volumeMounts:
             - name: eqi-data
               mountPath: /app/.eqi-data
-
