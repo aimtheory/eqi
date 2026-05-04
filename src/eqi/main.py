@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import subprocess
 import threading
 import time
 from typing import Any, Generator
@@ -39,6 +40,9 @@ from eqi.service import CompanyService
 import logging
 
 LOGGER = logging.getLogger(__name__)
+
+_STORAGE_SUMMARY_LOCK = threading.Lock()
+_STORAGE_SUMMARY_CACHE: dict[str, Any] = {"expires_at": 0.0, "value": None}
 
 ALLOWED_CORS_ORIGINS = [
     "https://staging.quantifai.aimtheory.com",
@@ -138,6 +142,27 @@ def _path_size_bytes(path: Path) -> int:
         return 0
     if path.is_file():
         return path.stat().st_size
+
+    # Large filing-document caches can contain enough files that pathlib.rglob()
+    # makes /api/v1/status unusably slow. Prefer GNU du's apparent-size scan in
+    # production; fall back to Python for local/dev platforms that lack `du -sb`.
+    try:
+        timeout_seconds = float(os.getenv("EQI_STORAGE_DU_TIMEOUT_SECONDS", "45"))
+    except ValueError:
+        timeout_seconds = 45.0
+    try:
+        result = subprocess.run(
+            ["du", "-sb", str(path)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=max(timeout_seconds, 1.0),
+        )
+        first_field = result.stdout.split(maxsplit=1)[0]
+        return int(first_field)
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        pass
+
     total = 0
     for item in path.rglob("*"):
         if item.is_file():
@@ -146,6 +171,37 @@ def _path_size_bytes(path: Path) -> int:
 
 
 def _eqi_storage_summary(settings: Settings) -> dict[str, object]:
+    now = time.monotonic()
+    cached_value = _STORAGE_SUMMARY_CACHE.get("value")
+    cache_expires_at = float(_STORAGE_SUMMARY_CACHE.get("expires_at", 0.0))
+    if isinstance(cached_value, dict) and now < cache_expires_at:
+        return cached_value
+
+    if not _STORAGE_SUMMARY_LOCK.acquire(blocking=False):
+        if isinstance(cached_value, dict):
+            return cached_value
+        _STORAGE_SUMMARY_LOCK.acquire()
+
+    try:
+        cached_value = _STORAGE_SUMMARY_CACHE.get("value")
+        cache_expires_at = float(_STORAGE_SUMMARY_CACHE.get("expires_at", 0.0))
+        if isinstance(cached_value, dict) and now < cache_expires_at:
+            return cached_value
+
+        try:
+            ttl_seconds = float(os.getenv("EQI_STORAGE_STATUS_CACHE_SECONDS", "300"))
+        except ValueError:
+            ttl_seconds = 300.0
+
+        summary = _compute_eqi_storage_summary(settings)
+        _STORAGE_SUMMARY_CACHE["value"] = summary
+        _STORAGE_SUMMARY_CACHE["expires_at"] = time.monotonic() + max(ttl_seconds, 1.0)
+        return summary
+    finally:
+        _STORAGE_SUMMARY_LOCK.release()
+
+
+def _compute_eqi_storage_summary(settings: Settings) -> dict[str, object]:
     cache_db = Path(settings.cache_db_path)
     cache_db_paths = [cache_db, Path(f"{settings.cache_db_path}-wal"), Path(f"{settings.cache_db_path}-shm")]
     cache_db_bytes = sum(_path_size_bytes(path) for path in cache_db_paths)
