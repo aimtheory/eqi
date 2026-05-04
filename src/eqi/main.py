@@ -227,27 +227,19 @@ def _compute_eqi_storage_summary(settings: Settings) -> dict[str, object]:
 
 
 def _refresh_status_summary_snapshot(settings: Settings) -> dict[str, Any]:
-    """Rebuild the expensive status read model outside the request path."""
+    """Refresh bounded status snapshot fields outside the request path.
+
+    This deliberately avoids raw SQLite aggregate scans. Broader exact counts
+    must be maintained by write-through projections, not periodic table scans.
+    """
 
     cache = CacheStore(settings.cache_db_path)
     try:
         storage_summary = _eqi_storage_summary(settings)
-        snapshot: dict[str, Any] = {
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "source": "rebuild",
-            "store": {"total_events": int(cache.count_filing_events())},
-            "ticker_mapping": cache.ticker_mapping_quality_summary(),
-            "shares_enrichment_coverage": cache.shares_enrichment_coverage_summary(),
-            "offering_fact_counts": cache.offering_fact_counts_summary(),
-            "filing_docs": {
-                "total": int(cache.count_filing_documents()),
-                "by_status": cache.count_filing_documents_by_status(),
-                "backlog": cache.filing_document_backlog_summary(
-                    stale_fetching_after_seconds=settings.filing_doc_fetching_stale_seconds
-                ),
-            },
-            "storage": storage_summary,
-        }
+        snapshot = cache.get_status_summary_snapshot()
+        snapshot["generated_at"] = datetime.now(timezone.utc).isoformat()
+        snapshot["source"] = "bounded-refresh"
+        snapshot["storage"] = storage_summary
         cache.set_status_summary_snapshot(snapshot)
         return snapshot
     finally:

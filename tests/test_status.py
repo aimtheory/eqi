@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from eqi.cache import CacheStore
 from eqi.config import Settings
 from eqi.dilution_schema import DilutionSchema
-from eqi.main import create_app, get_cache, get_settings
+from eqi.main import _refresh_status_summary_snapshot, create_app, get_cache, get_settings
 
 
 def test_status_reports_watcher_state_and_store_count(tmp_path: Path) -> None:
@@ -376,3 +376,50 @@ def test_status_summary_reads_snapshot_without_live_scans(tmp_path: Path, monkey
     assert payload["storage"]["total_human"] == "2.0 KiB"
 
     cache.close()
+
+
+def test_status_snapshot_refresh_does_not_rebuild_live_aggregates(tmp_path: Path, monkeypatch) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    filings_dir = tmp_path / "filings"
+    filings_dir.mkdir()
+    (filings_dir / "doc.txt").write_bytes(b"x" * 512)
+
+    cache = CacheStore(db_path)
+    cache.set_status_summary_snapshot({"store": {"total_events": 11}, "storage": {"total_bytes": 0}})
+    cache.close()
+
+    def fail_scan(*_args, **_kwargs):
+        raise AssertionError("snapshot refresh must not rebuild live aggregate scans")
+
+    for name in [
+        "count_filing_events",
+        "ticker_mapping_quality_summary",
+        "count_filing_documents",
+        "count_filing_documents_by_status",
+        "filing_document_backlog_summary",
+        "shares_enrichment_coverage_summary",
+        "offering_fact_counts_summary",
+    ]:
+        monkeypatch.setattr(CacheStore, name, fail_scan)
+
+    settings = Settings(
+        sec_user_agent="test",
+        cache_ttl_seconds=60,
+        tickers_cache_ttl_seconds=60,
+        cache_db_path=db_path,
+        sec_timeout_seconds=5.0,
+        sec_rate_limit_rps=10.0,
+        enable_filing_watcher=False,
+        edgar_poll_interval_seconds=1.0,
+        edgar_atom_count=10,
+        backfill_on_start=False,
+        backfill_days=1,
+        backfill_max_events=100,
+        filing_doc_cache_dir=str(filings_dir),
+    )
+
+    snapshot = _refresh_status_summary_snapshot(settings)
+
+    assert snapshot["source"] == "bounded-refresh"
+    assert snapshot["store"] == {"total_events": 11}
+    assert snapshot["storage"]["total_bytes"] >= 512
