@@ -253,3 +253,126 @@ def test_status_summary_skips_full_readiness_pack_and_reports_waiting_repair(tmp
 
     schema.close()
     cache.close()
+
+
+def test_status_summary_reads_snapshot_without_live_scans(tmp_path: Path, monkeypatch) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    cache.set_status_summary_snapshot(
+        {
+            "generated_at": "2026-05-04T21:00:00+00:00",
+            "source": "test",
+            "store": {"total_events": 7},
+            "ticker_mapping": {
+                "total_rows": 7,
+                "mapped_rows": 6,
+                "rows_without_ticker": 1,
+                "row_mapping_ratio": 6 / 7,
+                "distinct_ciks": 7,
+                "mapped_ciks": 6,
+                "unmapped_ciks": 1,
+                "cik_mapping_ratio": 6 / 7,
+                "distinct_tickers": 6,
+                "remediation": {
+                    "source": "SEC company_tickers.json via SecClient.get_company_tickers",
+                    "method": "normalize CIK to 10 digits, map exact CIK to ticker, preserve null ticker when SEC has no public ticker",
+                },
+            },
+            "shares_enrichment_coverage": {
+                "total_rows": 6,
+                "rows_with_outstanding": 5,
+                "rows_with_authorized": 4,
+                "rows_with_both": 4,
+                "rows_missing_any": 2,
+                "row_complete_ratio": 4 / 6,
+                "distinct_ciks": 6,
+                "ciks_with_both": 4,
+                "ciks_missing_any": 2,
+                "cik_complete_ratio": 4 / 6,
+            },
+            "offering_fact_counts": {
+                "extracted_rows": 3,
+                "queryable_offerings": 1,
+                "queryable_registrations": 2,
+                "queryable_warrants": 3,
+                "queryable_convertibles": 4,
+            },
+            "filing_docs": {
+                "total": 5,
+                "by_status": {"ready": 4, "pending": 1},
+                "backlog": {
+                    "total": 5,
+                    "ready": 4,
+                    "pending": 1,
+                    "retryable_pending": 1,
+                    "deferred_pending": 0,
+                    "fetching": 0,
+                    "stale_fetching": 0,
+                    "error": 0,
+                    "backlog": 1,
+                    "ready_ratio": 0.8,
+                },
+            },
+            "storage": {
+                "total_bytes": 2048,
+                "total_human": "2.0 KiB",
+                "components": {
+                    "cache_db": {"path": db_path, "bytes": 1024, "human": "1.0 KiB"},
+                    "filing_docs": {"path": str(tmp_path / "filings"), "bytes": 1024, "human": "1.0 KiB"},
+                },
+            },
+        }
+    )
+
+    def fail_scan(*_args, **_kwargs):
+        raise AssertionError("summary status must not call live aggregate scans")
+
+    for name in [
+        "count_filing_events",
+        "ticker_mapping_quality_summary",
+        "count_filing_documents",
+        "count_filing_documents_by_status",
+        "filing_document_backlog_summary",
+        "shares_enrichment_coverage_summary",
+        "offering_fact_counts_summary",
+        "offering_fact_coverage_summary",
+        "pit_dataset_manifest",
+        "walk_forward_validation_evidence_pack",
+        "deterministic_signal_contract",
+        "paper_shadow_gate",
+        "risk_readiness_gate",
+    ]:
+        monkeypatch.setattr(cache, name, fail_scan)
+
+    settings = Settings(
+        sec_user_agent="test",
+        cache_ttl_seconds=60,
+        tickers_cache_ttl_seconds=60,
+        cache_db_path=db_path,
+        sec_timeout_seconds=5.0,
+        sec_rate_limit_rps=10.0,
+        enable_filing_watcher=True,
+        edgar_poll_interval_seconds=1.0,
+        edgar_atom_count=10,
+        backfill_on_start=False,
+        backfill_days=1,
+        backfill_max_events=100,
+    )
+
+    app = create_app()
+    app.dependency_overrides[get_cache] = lambda: cache
+    app.dependency_overrides[get_settings] = lambda: settings
+    client = TestClient(app)
+
+    payload = client.get("/api/v1/status").json()
+
+    assert payload["detail"] == "summary"
+    assert payload["store"]["total_events"] == 7
+    assert payload["ticker_mapping"]["mapped_rows"] == 6
+    assert payload["shares_enrichment"]["coverage"]["rows_with_both"] == 4
+    assert payload["offering_facts"]["coverage"]["queryable_convertibles"] == 4
+    assert payload["filing_docs"]["total"] == 5
+    assert payload["filing_docs"]["by_status"] == {"ready": 4, "pending": 1}
+    assert payload["storage"]["total_human"] == "2.0 KiB"
+
+    cache.close()

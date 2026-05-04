@@ -226,6 +226,50 @@ def _compute_eqi_storage_summary(settings: Settings) -> dict[str, object]:
     }
 
 
+def _refresh_status_summary_snapshot(settings: Settings) -> dict[str, Any]:
+    """Rebuild the expensive status read model outside the request path."""
+
+    cache = CacheStore(settings.cache_db_path)
+    try:
+        storage_summary = _eqi_storage_summary(settings)
+        snapshot: dict[str, Any] = {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "source": "rebuild",
+            "store": {"total_events": int(cache.count_filing_events())},
+            "ticker_mapping": cache.ticker_mapping_quality_summary(),
+            "shares_enrichment_coverage": cache.shares_enrichment_coverage_summary(),
+            "offering_fact_counts": cache.offering_fact_counts_summary(),
+            "filing_docs": {
+                "total": int(cache.count_filing_documents()),
+                "by_status": cache.count_filing_documents_by_status(),
+                "backlog": cache.filing_document_backlog_summary(
+                    stale_fetching_after_seconds=settings.filing_doc_fetching_stale_seconds
+                ),
+            },
+            "storage": storage_summary,
+        }
+        cache.set_status_summary_snapshot(snapshot)
+        return snapshot
+    finally:
+        cache.close()
+
+
+def _run_status_summary_refresher(settings: Settings, stop: threading.Event) -> None:
+    try:
+        interval_seconds = float(os.getenv("EQI_STATUS_SUMMARY_REFRESH_SECONDS", "600"))
+    except ValueError:
+        interval_seconds = 600.0
+    interval_seconds = max(interval_seconds, 60.0)
+    while not stop.is_set():
+        started = time.monotonic()
+        try:
+            _refresh_status_summary_snapshot(settings)
+            LOGGER.info("Refreshed EQI status summary snapshot in %.1fs", time.monotonic() - started)
+        except Exception:
+            LOGGER.exception("Failed to refresh EQI status summary snapshot")
+        stop.wait(interval_seconds)
+
+
 def get_backfill_pipeline(
     cache: CacheStore = Depends(get_cache),
     schema: DilutionSchema = Depends(get_dilution_schema),
@@ -251,6 +295,7 @@ def create_app() -> FastAPI:
     )
     watcher_stop = threading.Event()
     docs_stop = threading.Event()
+    status_stop = threading.Event()
 
     def _get_session_user(
         request: Request,
@@ -887,14 +932,36 @@ def create_app() -> FastAPI:
         cache: CacheStore = Depends(get_cache),
     ) -> dict[str, object]:
         # app_state is a durable, local cache-only status record (no SEC calls).
-        total_events = cache.count_filing_events()
-        ticker_mapping_quality = cache.ticker_mapping_quality_summary()
-        total_docs = cache.count_filing_documents()
-        docs_by_status = cache.count_filing_documents_by_status()
-        storage_summary = _eqi_storage_summary(settings)
-        docs_backlog = cache.filing_document_backlog_summary(
-            stale_fetching_after_seconds=settings.filing_doc_fetching_stale_seconds
-        )
+        full_detail = detail == "full"
+        status_snapshot = cache.get_status_summary_snapshot()
+        if full_detail:
+            # Full detail remains an explicit diagnostics path. The default
+            # summary endpoint must only read the bounded-latency snapshot.
+            total_events = cache.count_filing_events()
+            ticker_mapping_quality = cache.ticker_mapping_quality_summary()
+            total_docs = cache.count_filing_documents()
+            docs_by_status = cache.count_filing_documents_by_status()
+            storage_summary = _eqi_storage_summary(settings)
+            docs_backlog = cache.filing_document_backlog_summary(
+                stale_fetching_after_seconds=settings.filing_doc_fetching_stale_seconds
+            )
+            shares_coverage = cache.shares_enrichment_coverage_summary()
+            offering_fact_coverage = cache.offering_fact_coverage_summary()
+        else:
+            store_raw = status_snapshot.get("store")
+            store_snapshot: dict[str, Any] = store_raw if isinstance(store_raw, dict) else {}
+            total_events = int(store_snapshot.get("total_events") or 0)
+            ticker_mapping_quality = status_snapshot.get("ticker_mapping") or cache._empty_ticker_mapping_summary()
+            filing_docs_raw = status_snapshot.get("filing_docs")
+            filing_docs_snapshot: dict[str, Any] = filing_docs_raw if isinstance(filing_docs_raw, dict) else {}
+            total_docs = int(filing_docs_snapshot.get("total") or 0)
+            by_status_raw = filing_docs_snapshot.get("by_status")
+            docs_by_status = by_status_raw if isinstance(by_status_raw, dict) else {}
+            backlog_raw = filing_docs_snapshot.get("backlog")
+            docs_backlog = backlog_raw if isinstance(backlog_raw, dict) else cache._empty_filing_document_backlog_summary()
+            storage_summary = status_snapshot.get("storage") or cache._empty_storage_summary()
+            shares_coverage = status_snapshot.get("shares_enrichment_coverage") or cache._empty_shares_enrichment_summary()
+            offering_fact_coverage = status_snapshot.get("offering_fact_counts") or cache._empty_offering_fact_counts_summary()
         backfill_in_progress = cache.get_state("backfill.in_progress")
         backfill_started_at = cache.get_state("backfill.started_at")
         backfill_finished_at = cache.get_state("backfill.finished_at")
@@ -939,9 +1006,6 @@ def create_app() -> FastAPI:
         reconciliation_finished_at = cache.get_state("reconciliation.finished_at")
         reconciliation_last_result = cache.get_state("reconciliation.last_result")
         reconciliation_last_successful_repair_at = cache.get_state("reconciliation.last_successful_repair_at")
-        shares_coverage = cache.shares_enrichment_coverage_summary()
-        full_detail = detail == "full"
-        offering_fact_coverage = cache.offering_fact_coverage_summary() if full_detail else cache.offering_fact_counts_summary()
         pit_manifest = cache.pit_dataset_manifest() if full_detail else None
         walk_forward_validation = cache.walk_forward_validation_evidence_pack() if full_detail else None
         signal_contract = cache.deterministic_signal_contract() if full_detail else None
@@ -1890,6 +1954,18 @@ def create_app() -> FastAPI:
         thread.start()
         app.state.filing_doc_worker_thread = thread
 
+    @app.on_event("startup")
+    def start_status_summary_refresher() -> None:
+        settings = load_settings()
+        thread = threading.Thread(
+            target=_run_status_summary_refresher,
+            args=(settings, status_stop),
+            name="eqi-status-summary-refresher",
+            daemon=True,
+        )
+        thread.start()
+        app.state.status_summary_refresher_thread = thread
+
     @app.on_event("shutdown")
     def stop_filings_watcher() -> None:
         watcher_stop.set()
@@ -1901,6 +1977,13 @@ def create_app() -> FastAPI:
     def stop_filing_doc_worker() -> None:
         docs_stop.set()
         thread = getattr(app.state, "filing_doc_worker_thread", None)
+        if thread is not None:
+            thread.join(timeout=5)
+
+    @app.on_event("shutdown")
+    def stop_status_summary_refresher() -> None:
+        status_stop.set()
+        thread = getattr(app.state, "status_summary_refresher_thread", None)
         if thread is not None:
             thread.join(timeout=5)
 

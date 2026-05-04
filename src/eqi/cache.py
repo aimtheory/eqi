@@ -318,6 +318,102 @@ class CacheStore:
             (key, payload_json, now),
         )
 
+    def get_status_summary_snapshot(self) -> dict[str, Any]:
+        """Return the bounded-latency status read model.
+
+        This accessor is intentionally backed by a single app_state row. The
+        HTTP summary endpoint must never rebuild this snapshot inline because
+        live production databases can make raw aggregate scans take minutes.
+        """
+
+        snapshot = self.get_state("status.summary.v1")
+        if isinstance(snapshot, dict):
+            return snapshot
+        return self._empty_status_summary_snapshot()
+
+    def set_status_summary_snapshot(self, snapshot: dict[str, Any]) -> None:
+        self.set_state("status.summary.v1", snapshot)
+
+    def _empty_status_summary_snapshot(self) -> dict[str, Any]:
+        return {
+            "generated_at": None,
+            "source": "empty",
+            "store": {"total_events": 0},
+            "ticker_mapping": self._empty_ticker_mapping_summary(),
+            "shares_enrichment_coverage": self._empty_shares_enrichment_summary(),
+            "offering_fact_counts": self._empty_offering_fact_counts_summary(),
+            "filing_docs": {
+                "total": 0,
+                "by_status": {},
+                "backlog": self._empty_filing_document_backlog_summary(),
+            },
+            "storage": self._empty_storage_summary(),
+        }
+
+    def _empty_ticker_mapping_summary(self) -> dict[str, Any]:
+        return {
+            "total_rows": 0,
+            "mapped_rows": 0,
+            "rows_without_ticker": 0,
+            "row_mapping_ratio": 0.0,
+            "distinct_ciks": 0,
+            "mapped_ciks": 0,
+            "unmapped_ciks": 0,
+            "cik_mapping_ratio": 0.0,
+            "distinct_tickers": 0,
+            "remediation": {
+                "source": "SEC company_tickers.json via SecClient.get_company_tickers",
+                "method": "normalize CIK to 10 digits, map exact CIK to ticker, preserve null ticker when SEC has no public ticker",
+            },
+        }
+
+    def _empty_shares_enrichment_summary(self) -> dict[str, Any]:
+        return {
+            "total_rows": 0,
+            "rows_with_outstanding": 0,
+            "rows_with_authorized": 0,
+            "rows_with_both": 0,
+            "rows_missing_any": 0,
+            "row_complete_ratio": 0.0,
+            "distinct_ciks": 0,
+            "ciks_with_both": 0,
+            "ciks_missing_any": 0,
+            "cik_complete_ratio": 0.0,
+        }
+
+    def _empty_offering_fact_counts_summary(self) -> dict[str, Any]:
+        return {
+            "extracted_rows": 0,
+            "queryable_offerings": 0,
+            "queryable_registrations": 0,
+            "queryable_warrants": 0,
+            "queryable_convertibles": 0,
+        }
+
+    def _empty_filing_document_backlog_summary(self) -> dict[str, Any]:
+        return {
+            "total": 0,
+            "ready": 0,
+            "pending": 0,
+            "retryable_pending": 0,
+            "deferred_pending": 0,
+            "fetching": 0,
+            "stale_fetching": 0,
+            "error": 0,
+            "backlog": 0,
+            "ready_ratio": 0.0,
+        }
+
+    def _empty_storage_summary(self) -> dict[str, Any]:
+        return {
+            "total_bytes": 0,
+            "total_human": "0 B",
+            "components": {
+                "cache_db": {"path": "", "bytes": 0, "human": "0 B"},
+                "filing_docs": {"path": "", "bytes": 0, "human": "0 B"},
+            },
+        }
+
     def try_start_historical_repair_run(self, *, start_date: str, end_date: str, max_months: int, lease_ttl_seconds: int) -> bool:
         """Atomically acquire the historical repair run lease and record run parameters."""
 
