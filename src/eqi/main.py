@@ -229,16 +229,31 @@ def _compute_eqi_storage_summary(settings: Settings) -> dict[str, object]:
 def _refresh_status_summary_snapshot(settings: Settings) -> dict[str, Any]:
     """Refresh bounded status snapshot fields outside the request path.
 
-    This deliberately avoids raw SQLite aggregate scans. Broader exact counts
-    must be maintained by write-through projections, not periodic table scans.
+    This deliberately keeps aggregate work out of the HTTP request path. The
+    filing document readiness query is refreshed here so the dashboard can show
+    the real cache-readiness progress without making /api/v1/status rebuild it
+    inline on every request.
     """
 
     cache = CacheStore(settings.cache_db_path)
     try:
         storage_summary = _eqi_storage_summary(settings)
+        docs_backlog = cache.filing_document_backlog_summary(
+            stale_fetching_after_seconds=settings.filing_doc_fetching_stale_seconds
+        )
+        docs_by_status = {
+            status: int(docs_backlog.get(status, 0) or 0)
+            for status in ("ready", "pending", "fetching", "error")
+            if int(docs_backlog.get(status, 0) or 0) > 0
+        }
         snapshot = cache.get_status_summary_snapshot()
         snapshot["generated_at"] = datetime.now(timezone.utc).isoformat()
         snapshot["source"] = "bounded-refresh"
+        snapshot["filing_docs"] = {
+            "total": int(docs_backlog.get("total", 0) or 0),
+            "by_status": docs_by_status,
+            "backlog": docs_backlog,
+        }
         snapshot["storage"] = storage_summary
         cache.set_status_summary_snapshot(snapshot)
         return snapshot
