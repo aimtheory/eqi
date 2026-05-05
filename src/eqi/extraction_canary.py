@@ -39,6 +39,40 @@ _TRACKED_FACT_FIELDS = {
     "conversion_ratio",
     "maturity_date",
 }
+_OFFERING_FACT_FIELDS = {
+    "offering_shares",
+    "gross_proceeds",
+    "net_proceeds",
+    "completion",
+    "completed",
+    "offering_completed",
+    "closing",
+    "effective",
+    "effect_declared",
+    "registration_effective",
+    "prospectus_terms",
+    "prospectus",
+    "withdrawn",
+    "withdrawal",
+}
+_REGISTRATION_FACT_FIELDS = {
+    "total_shares_registered",
+    "shares_registered",
+    "shares_remaining",
+    "expiration_date",
+    "expiration",
+    "effective",
+    "effect_declared",
+    "registration_effective",
+    "shares_drawn",
+    "takedown_shares",
+    "amount_drawn",
+    "completion",
+    "completed",
+    "fully_drawn",
+}
+_WARRANT_FACT_FIELDS = {"warrant_exercise_price", "warrant_expiration", "shares_underlying", "warrants_amount", "exercise_price"}
+_CONVERTIBLE_FACT_FIELDS = {"convertible_principal", "convertible_conversion_price", "conversion_ratio", "maturity_date"}
 
 
 @dataclass(frozen=True)
@@ -82,7 +116,7 @@ def run_cached_extraction_canary(
     accessions: list[str],
     confidence_threshold: float = 0.7,
     allow_existing: bool = False,
-    compute_scores: bool = True,
+    compute_scores: bool = False,
 ) -> CanaryRunReport:
     """Run a bounded structured-extraction canary against cached filing docs.
 
@@ -191,8 +225,6 @@ def _process_accession(
             form_type=form_type_value,
         )
 
-    serialized = serialize_extraction_result(result)
-    cache.update_filing_event_extracted_facts(accession, serialized)
     facts = _fact_map(result)
     facts["form_type"] = str(event.get("form_type") or "")
     facts["filed_date"] = event.get("filed_date")
@@ -202,21 +234,24 @@ def _process_accession(
     cik = str(event.get("cik") or "")
     filed_date = str(event.get("filed_date") or "") or None
 
-    if form in _OFFERING_FORMS:
+    if form in _OFFERING_FORMS and _has_offering_state_signal(facts):
         OfferingStateMachine(schema).process_filing(cik=cik, accession=accession, form_type=form, filed_date=filed_date, extracted_facts=facts)
-    if form in _REGISTRATION_FORMS:
+    if form in _REGISTRATION_FORMS and _has_any(facts, _REGISTRATION_FACT_FIELDS):
         RegistrationStateMachine(schema).process_filing(cik=cik, accession=accession, form_type=form, filed_date=filed_date, extracted_facts=facts)
-    if _has_any(facts, {"warrant_exercise_price", "warrant_expiration", "shares_underlying", "warrants_amount", "exercise_price"}):
+    if _has_any(facts, _WARRANT_FACT_FIELDS):
         WarrantStateMachine(schema).process_issuance(cik, accession, facts)
-    if _has_any(facts, {"convertible_principal", "convertible_conversion_price", "conversion_ratio", "maturity_date"}):
+    if _has_any(facts, _CONVERTIBLE_FACT_FIELDS):
         ConvertibleStateMachine(schema).process_issuance(cik, accession, facts, issued_date=filed_date)
 
     score_id = None
     rating = None
-    if compute_scores:
+    if compute_scores and _score_inputs_ready(schema, cik):
         score = DilutionScoringEngine(schema).compute_dilution_rating(cik=cik, ticker=ticker_value, score_version_id="v1.0")
         score_id = int(score.get("score_id") or 0) or None
         rating = str(score.get("rating") or "") or None
+
+    serialized = serialize_extraction_result(result)
+    cache.update_filing_event_extracted_facts(accession, serialized)
 
     return CanaryFilingResult(
         accession=accession,
@@ -258,6 +293,25 @@ def _tracked_fields(result: ExtractionResult) -> list[str]:
 
 def _has_any(values: dict[str, Any], keys: set[str]) -> bool:
     return any(key in values for key in keys)
+
+
+def _has_offering_state_signal(facts: dict[str, Any]) -> bool:
+    if _has_any(facts, _OFFERING_FACT_FIELDS):
+        return True
+    return "offering_price" in facts and "offering_shares" in facts
+
+
+def _score_inputs_ready(schema: DilutionSchema, cik: str) -> bool:
+    if not schema.get_latest_issuer_state(cik):
+        return False
+    return any(
+        (
+            schema.list_offerings(cik),
+            schema.list_registrations(cik),
+            schema.list_warrants(cik),
+            schema.list_convertibles(cik),
+        )
+    )
 
 
 def _fingerprint(payload: Any) -> str:
