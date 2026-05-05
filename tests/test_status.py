@@ -378,7 +378,7 @@ def test_status_summary_reads_snapshot_without_live_scans(tmp_path: Path, monkey
     cache.close()
 
 
-def test_status_snapshot_refresh_does_not_rebuild_live_aggregates(tmp_path: Path, monkeypatch) -> None:
+def test_status_snapshot_refresh_updates_filing_doc_readiness_outside_request_path(tmp_path: Path, monkeypatch) -> None:
     db_path = str(tmp_path / "eqi.sqlite")
     filings_dir = tmp_path / "filings"
     filings_dir.mkdir()
@@ -386,17 +386,36 @@ def test_status_snapshot_refresh_does_not_rebuild_live_aggregates(tmp_path: Path
 
     cache = CacheStore(db_path)
     cache.set_status_summary_snapshot({"store": {"total_events": 11}, "storage": {"total_bytes": 0}})
+    cache.upsert_filing_document_job(
+        accession="0000000000-26-000001",
+        cik="0000000001",
+        submission_url="https://example.com/ready.txt",
+        storage_dir=str(filings_dir / "ready"),
+    )
+    cache.mark_filing_document_ready(
+        "0000000000-26-000001",
+        raw_path=str(filings_dir / "ready" / "submission.txt"),
+        text_path=str(filings_dir / "ready" / "primary.txt"),
+        fetched_at=1700000000,
+        size_bytes=256,
+        sha256="a" * 64,
+        primary_doc_type="8-K",
+        primary_doc_filename="primary.htm",
+    )
+    cache.upsert_filing_document_job(
+        accession="0000000000-26-000002",
+        cik="0000000002",
+        submission_url="https://example.com/pending.txt",
+        storage_dir=str(filings_dir / "pending"),
+    )
     cache.close()
 
     def fail_scan(*_args, **_kwargs):
-        raise AssertionError("snapshot refresh must not rebuild live aggregate scans")
+        raise AssertionError("snapshot refresh must not rebuild unrelated live aggregate scans")
 
     for name in [
         "count_filing_events",
         "ticker_mapping_quality_summary",
-        "count_filing_documents",
-        "count_filing_documents_by_status",
-        "filing_document_backlog_summary",
         "shares_enrichment_coverage_summary",
         "offering_fact_counts_summary",
     ]:
@@ -422,4 +441,7 @@ def test_status_snapshot_refresh_does_not_rebuild_live_aggregates(tmp_path: Path
 
     assert snapshot["source"] == "bounded-refresh"
     assert snapshot["store"] == {"total_events": 11}
+    assert snapshot["filing_docs"]["total"] == 2
+    assert snapshot["filing_docs"]["by_status"] == {"ready": 1, "pending": 1}
+    assert snapshot["filing_docs"]["backlog"]["ready_ratio"] == 0.5
     assert snapshot["storage"]["total_bytes"] >= 512
