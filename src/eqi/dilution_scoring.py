@@ -343,7 +343,9 @@ class DilutionScoringEngine:
             "details": {"itm_ratio": itm_ratio, "avg_moneyness": avg_moneyness, "market_price": float(price), "price_source": price_source, "warrants_total": total},
         }
 
-    def compute_dilution_rating(self, cik: str, ticker: str | None, score_version_id: str | None) -> dict[str, Any]:
+    def build_candidate_dilution_rating(self, cik: str, ticker: str | None, score_version_id: str | None) -> dict[str, Any]:
+        """Compute a candidate dilution rating without mutating score history."""
+
         cik_norm = self._normalize_cik(cik)
         ticker_norm = self._normalize_ticker(ticker)
         version = self.get_score_version(score_version_id)
@@ -393,24 +395,31 @@ class DilutionScoringEngine:
             "warrant_exercise_risk": warrant_exercise["score"],
         }
 
-        score_id = self._schema.insert_dilution_score(
-            cik_norm,
-            ticker_norm,
-            score_payload,
-            rating,
-            version["version_id"],
-            self._json_dumps(weights),
-            self._json_dumps(raw_inputs),
-        )
-
         return {
-            "score_id": score_id,
+            "score_id": None,
             "cik": cik_norm,
             "ticker": ticker_norm,
             "score_version_id": version["version_id"],
             "weights": weights,
             "sub_scores": sub_scores,
+            "score_payload": score_payload,
             "composite_score": composite,
             "rating": rating,
             "raw_inputs": raw_inputs,
         }
+
+    def compute_dilution_rating(self, cik: str, ticker: str | None, score_version_id: str | None) -> dict[str, Any]:
+        candidate = self.build_candidate_dilution_rating(cik=cik, ticker=ticker, score_version_id=score_version_id)
+        weights = candidate["weights"]
+        score_id = self._schema.insert_dilution_score(
+            str(candidate["cik"]),
+            str(candidate.get("ticker") or "") or None,
+            candidate["score_payload"],
+            str(candidate.get("rating") or "") or None,
+            str(candidate["score_version_id"]),
+            self._json_dumps(weights),
+            self._json_dumps(candidate["raw_inputs"]),
+        )
+        persisted = dict(candidate)
+        persisted["score_id"] = score_id
+        return persisted
