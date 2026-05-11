@@ -332,7 +332,172 @@ class CacheStore:
         return self._empty_status_summary_snapshot()
 
     def set_status_summary_snapshot(self, snapshot: dict[str, Any]) -> None:
-        self.set_state("status.summary.v1", snapshot)
+        def op() -> None:
+            now = int(time.time())
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._write_status_summary_snapshot_in_transaction(snapshot, now)
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+        self._retry_locked_write(op)
+
+    def update_status_summary_snapshot(self, update: Callable[[dict[str, Any]], dict[str, Any] | None]) -> dict[str, Any]:
+        """Atomically update the durable bounded status read model."""
+
+        def op() -> dict[str, Any]:
+            now = int(time.time())
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                snapshot = self._status_summary_snapshot_for_update()
+                updated = update(snapshot) or snapshot
+                self._write_status_summary_snapshot_in_transaction(updated, now)
+                self._conn.commit()
+                return updated
+            except Exception:
+                self._conn.rollback()
+                raise
+
+        return self._retry_locked_write(op)
+
+    def apply_offering_fact_count_delta(
+        self,
+        *,
+        delta: dict[str, int],
+        source: str,
+        metadata: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, int | float]:
+        """Apply bounded offering-fact count deltas to the status snapshot.
+
+        The hot status endpoint reads `status.summary.v1` instead of rebuilding
+        live aggregates because large EQI SQLite databases can make full-table
+        scans take minutes. Stage-B extraction runs already have scoped before
+        and after table snapshots, so they can safely publish count deltas here
+        without asking the status path to count global tables.
+        """
+
+        keys = set(self._empty_offering_fact_counts_summary())
+        normalized_delta = {key: int(value or 0) for key, value in delta.items() if key in keys and int(value or 0) != 0}
+
+        def op() -> dict[str, int | float]:
+            now = int(time.time())
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                snapshot = self._status_summary_snapshot_for_update()
+                applied_keys = self._offering_fact_counts_applied_keys(snapshot)
+                current = self._normalized_offering_fact_counts(snapshot.get("offering_fact_counts"))
+                if idempotency_key and idempotency_key in applied_keys:
+                    self._conn.rollback()
+                    return current
+
+                updated = self._empty_offering_fact_counts_summary()
+                for key in keys:
+                    updated[key] = max(0, int(current.get(key) or 0) + int(normalized_delta.get(key, 0)))
+                snapshot["offering_fact_counts"] = updated
+                snapshot["offering_fact_counts_updated_at"] = now
+                snapshot["offering_fact_counts_source"] = source
+                snapshot["offering_fact_counts_last_delta"] = normalized_delta
+                if metadata is not None:
+                    snapshot["offering_fact_counts_metadata"] = metadata
+                if idempotency_key:
+                    snapshot["offering_fact_counts_applied_keys"] = [*applied_keys, idempotency_key]
+                self._write_status_summary_snapshot_in_transaction(snapshot, now)
+                self._conn.commit()
+                return updated
+            except Exception:
+                self._conn.rollback()
+                raise
+
+        return self._retry_locked_write(op)
+
+    def set_offering_fact_counts_snapshot(
+        self,
+        *,
+        counts: dict[str, int | float],
+        source: str,
+        metadata: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, int | float]:
+        """Publish exact bounded offering-fact counts to the status snapshot.
+
+        This is for replaying or seeding an already-completed bounded run from a
+        recorded report. It must use exact post-run counts from that report, not
+        a guessed additive delta, so stale status snapshots can be corrected
+        without double-counting if the seed command is retried.
+        """
+
+        normalized_counts = self._normalized_offering_fact_counts(counts)
+
+        def op() -> dict[str, int | float]:
+            now = int(time.time())
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                snapshot = self._status_summary_snapshot_for_update()
+                applied_keys = self._offering_fact_counts_applied_keys(snapshot)
+                if idempotency_key and idempotency_key in applied_keys:
+                    current = self._normalized_offering_fact_counts(snapshot.get("offering_fact_counts"))
+                    self._conn.rollback()
+                    return current
+
+                snapshot["offering_fact_counts"] = normalized_counts
+                snapshot["offering_fact_counts_updated_at"] = now
+                snapshot["offering_fact_counts_source"] = source
+                snapshot["offering_fact_counts_last_exact_counts"] = normalized_counts
+                if metadata is not None:
+                    snapshot["offering_fact_counts_metadata"] = metadata
+                if idempotency_key:
+                    snapshot["offering_fact_counts_applied_keys"] = [*applied_keys, idempotency_key]
+                self._write_status_summary_snapshot_in_transaction(snapshot, now)
+                self._conn.commit()
+                return normalized_counts
+            except Exception:
+                self._conn.rollback()
+                raise
+
+        return self._retry_locked_write(op)
+
+    def _status_summary_snapshot_for_update(self) -> dict[str, Any]:
+        row = self._conn.execute(
+            "SELECT state_value_json FROM app_state WHERE state_key = ?",
+            ("status.summary.v1",),
+        ).fetchone()
+        if row:
+            try:
+                snapshot = json.loads(row["state_value_json"])
+            except json.JSONDecodeError:
+                snapshot = None
+            if isinstance(snapshot, dict):
+                return snapshot
+        return self._empty_status_summary_snapshot()
+
+    def _write_status_summary_snapshot_in_transaction(self, snapshot: dict[str, Any], updated_at: int) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO app_state (state_key, state_value_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(state_key) DO UPDATE SET
+                state_value_json = excluded.state_value_json,
+                updated_at = excluded.updated_at
+            """,
+            ("status.summary.v1", json.dumps(snapshot), updated_at),
+        )
+
+    def _normalized_offering_fact_counts(self, counts: Any) -> dict[str, int | float]:
+        expected = self._empty_offering_fact_counts_summary()
+        source = counts if isinstance(counts, dict) else {}
+        normalized = self._empty_offering_fact_counts_summary()
+        for key in expected:
+            normalized[key] = max(0, int(source.get(key) or 0))
+        return normalized
+
+    def _offering_fact_counts_applied_keys(self, snapshot: dict[str, Any]) -> list[str]:
+        raw = snapshot.get("offering_fact_counts_applied_keys")
+        if not isinstance(raw, list):
+            return []
+        return [str(value) for value in raw if str(value)]
 
     def _empty_status_summary_snapshot(self) -> dict[str, Any]:
         return {

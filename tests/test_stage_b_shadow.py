@@ -115,6 +115,7 @@ def test_stage_b_shadow_selects_ready_cached_docs_and_rerun_is_idempotent(tmp_pa
         report = run_stage_b_backfill_shadow(
             cache=cache,
             schema=schema,
+            run_id="stage-b-shadow-test",
             max_accessions=2,
             form_types=["S-1"],
         )
@@ -122,12 +123,26 @@ def test_stage_b_shadow_selects_ready_cached_docs_and_rerun_is_idempotent(tmp_pa
         assert report.mode == "stage_b_bounded_cached_backfill_shadow"
         assert report.selected_accessions == [ready_accession]
         assert report.compute_scores is False
+        assert report.selection["run_id"] == "stage-b-shadow-test"
         assert report.first_run.results[0].status == "applied"
         assert report.first_run.after.counts["dilution_scores"] == 0
         assert report.rerun is not None
         assert report.rerun.results[0].status == "skipped_existing"
         assert report.stop_the_line is False
         assert report.findings == []
+        assert report.status_snapshot_delta == {
+            "extracted_rows": 1,
+            "queryable_offerings": 1,
+            "queryable_warrants": 1,
+        }
+        assert report.status_snapshot_counts["extracted_rows"] == 1
+        assert report.status_snapshot_counts["queryable_offerings"] == 1
+        assert report.status_snapshot_counts["queryable_warrants"] == 1
+        snapshot = cache.get_status_summary_snapshot()
+        assert snapshot["offering_fact_counts"] == report.status_snapshot_counts
+        assert snapshot["offering_fact_counts_source"] == "stage_b_bounded_cached_backfill_shadow"
+        assert snapshot["offering_fact_counts_metadata"]["run_id"] == "stage-b-shadow-test"
+        assert snapshot["offering_fact_counts_applied_keys"] == ["stage-b-shadow-test"]
     finally:
         schema.close()
         cache.close()
