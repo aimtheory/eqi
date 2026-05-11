@@ -45,6 +45,8 @@ class ScoringShadowReport:
     selected_ciks: list[str]
     before_score_rows: int
     after_score_rows: int
+    before_score_fingerprints: dict[str, str]
+    after_score_fingerprints: dict[str, str]
     results: list[ScoringShadowResult]
     rerun_fingerprints: dict[str, str] | None
     findings: list[ScoringShadowFinding]
@@ -93,13 +95,13 @@ def run_scoring_shadow(
         raise ValueError("selected CIK count exceeds max_ciks bound")
 
     before_rows = _score_row_count(schema)
+    before_fingerprints = _score_fingerprints(schema, selected)
     results = _score_shadow_results(
         schema=schema,
         selected=selected,
         score_version_id=score_version_id,
         price_feed=price_feed,
     )
-    after_rows = _score_row_count(schema)
 
     rerun_fingerprints = None
     if rerun_idempotence:
@@ -111,9 +113,14 @@ def run_scoring_shadow(
         )
         rerun_fingerprints = {result.cik: result.functional_fingerprint for result in rerun}
 
+    after_rows = _score_row_count(schema)
+    after_fingerprints = _score_fingerprints(schema, selected)
+
     findings = validate_scoring_shadow(
         before_score_rows=before_rows,
         after_score_rows=after_rows,
+        before_score_fingerprints=before_fingerprints,
+        after_score_fingerprints=after_fingerprints,
         results=results,
         rerun_fingerprints=rerun_fingerprints,
     )
@@ -130,6 +137,8 @@ def run_scoring_shadow(
         selected_ciks=selected,
         before_score_rows=before_rows,
         after_score_rows=after_rows,
+        before_score_fingerprints=before_fingerprints,
+        after_score_fingerprints=after_fingerprints,
         results=results,
         rerun_fingerprints=rerun_fingerprints,
         findings=findings,
@@ -141,6 +150,8 @@ def validate_scoring_shadow(
     *,
     before_score_rows: int,
     after_score_rows: int,
+    before_score_fingerprints: dict[str, str] | None = None,
+    after_score_fingerprints: dict[str, str] | None = None,
     results: list[ScoringShadowResult],
     rerun_fingerprints: dict[str, str] | None = None,
 ) -> list[ScoringShadowFinding]:
@@ -153,6 +164,18 @@ def validate_scoring_shadow(
                 message="scoring-shadow changed dilution_scores row count",
                 before={"rows": before_score_rows},
                 after={"rows": after_score_rows},
+            )
+        )
+    before_fingerprints = before_score_fingerprints or {}
+    after_fingerprints = after_score_fingerprints or {}
+    if before_fingerprints != after_fingerprints:
+        findings.append(
+            ScoringShadowFinding(
+                code="unexpected_score_mutation",
+                severity="stop",
+                message="scoring-shadow changed existing dilution_scores rows for selected CIKs",
+                before=before_fingerprints,
+                after=after_fingerprints,
             )
         )
 
@@ -422,6 +445,22 @@ def _ciks_for_accessions(cache: CacheStore, accessions: list[str]) -> list[str]:
 def _score_row_count(schema: DilutionSchema) -> int:
     row = schema._conn.execute("SELECT COUNT(*) AS cnt FROM dilution_scores").fetchone()
     return int(row["cnt"] or 0) if row else 0
+
+
+def _score_fingerprints(schema: DilutionSchema, ciks: list[str]) -> dict[str, str]:
+    fingerprints: dict[str, str] = {}
+    for cik in ciks:
+        rows = schema._conn.execute(
+            """
+            SELECT *
+            FROM dilution_scores
+            WHERE cik = ?
+            ORDER BY version ASC, score_id ASC
+            """,
+            (cik,),
+        ).fetchall()
+        fingerprints[cik] = _fingerprint([dict(row) for row in rows])
+    return fingerprints
 
 
 def _score_rating(row: dict[str, Any] | None) -> str:

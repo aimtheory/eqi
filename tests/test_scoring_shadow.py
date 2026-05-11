@@ -194,3 +194,49 @@ def test_scoring_shadow_validation_stops_on_non_idempotent_candidate_output() ->
     )
 
     assert "non_idempotent_candidate_output" in {finding.code for finding in findings}
+
+
+def test_scoring_shadow_stops_on_in_place_score_mutation_during_rerun(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_issuer(schema)
+        _seed_offering(schema, shares_offered=10.0)
+        baseline = DilutionScoringEngine(schema).compute_dilution_rating("0000123456", "ACME", "v1.0")
+        score_id = baseline["score_id"]
+        before_count = _score_count(schema)
+        original_build = DilutionScoringEngine.build_candidate_dilution_rating
+        call_count = 0
+
+        def mutating_candidate(
+            self: DilutionScoringEngine,
+            cik: str,
+            ticker: str | None,
+            score_version_id: str | None,
+        ) -> dict[str, object]:
+            nonlocal call_count
+            call_count += 1
+            candidate = original_build(self, cik, ticker, score_version_id)
+            if call_count == 2:
+                schema._conn.execute(
+                    "UPDATE dilution_scores SET composite_score = composite_score + 1 WHERE score_id = ?",
+                    (score_id,),
+                )
+                schema._conn.commit()
+            return candidate
+
+        monkeypatch.setattr(DilutionScoringEngine, "build_candidate_dilution_rating", mutating_candidate)
+
+        report = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
+
+        assert report.before_score_rows == before_count
+        assert report.after_score_rows == before_count
+        assert report.before_score_fingerprints != report.after_score_fingerprints
+        codes = {finding.code for finding in report.findings if finding.severity == "stop"}
+        assert "unexpected_score_mutation" in codes
+        assert report.stop_the_line is True
+        assert _score_count(schema) == before_count
+    finally:
+        schema.close()
