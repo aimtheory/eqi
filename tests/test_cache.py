@@ -273,6 +273,108 @@ def test_status_snapshot_offering_fact_count_delta_updates_bounded_read_model(tm
         cache.close()
 
 
+def test_status_snapshot_offering_fact_count_delta_ignores_duplicate_idempotency_key(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    try:
+        first = cache.apply_offering_fact_count_delta(
+            delta={"extracted_rows": 3, "queryable_warrants": 2},
+            source="stage_b_seed",
+            idempotency_key="stage-b-shadow-20260511-001",
+        )
+        second = cache.apply_offering_fact_count_delta(
+            delta={"extracted_rows": 3, "queryable_warrants": 2},
+            source="stage_b_seed",
+            idempotency_key="stage-b-shadow-20260511-001",
+        )
+        snapshot = cache.get_status_summary_snapshot()
+
+        assert second == first
+        assert snapshot["offering_fact_counts"] == {
+            "extracted_rows": 3,
+            "queryable_offerings": 0,
+            "queryable_registrations": 0,
+            "queryable_warrants": 2,
+            "queryable_convertibles": 0,
+        }
+        assert snapshot["offering_fact_counts_applied_keys"] == ["stage-b-shadow-20260511-001"]
+    finally:
+        cache.close()
+
+
+def test_status_snapshot_offering_fact_count_delta_serializes_concurrent_publishers(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    seed = CacheStore(db_path)
+    seed.close()
+    barrier = threading.Barrier(3)
+    errors: list[Exception] = []
+
+    def publish(delta: dict[str, int], key: str) -> None:
+        store = CacheStore(db_path)
+        try:
+            barrier.wait(timeout=5)
+            store.apply_offering_fact_count_delta(delta=delta, source="stage_b_test", idempotency_key=key)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            store.close()
+
+    t1 = threading.Thread(target=publish, args=({"extracted_rows": 1, "queryable_offerings": 1}, "run-a"))
+    t2 = threading.Thread(target=publish, args=({"extracted_rows": 2, "queryable_warrants": 1}, "run-b"))
+    t1.start()
+    t2.start()
+    barrier.wait(timeout=5)
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+
+    final = CacheStore(db_path)
+    try:
+        snapshot = final.get_status_summary_snapshot()
+        assert not errors
+        assert snapshot["offering_fact_counts"] == {
+            "extracted_rows": 3,
+            "queryable_offerings": 1,
+            "queryable_registrations": 0,
+            "queryable_warrants": 1,
+            "queryable_convertibles": 0,
+        }
+        assert set(snapshot["offering_fact_counts_applied_keys"]) == {"run-a", "run-b"}
+    finally:
+        final.close()
+
+
+def test_status_snapshot_offering_fact_counts_exact_seed_is_idempotent(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    try:
+        report_counts = {
+            "extracted_rows": 3,
+            "queryable_offerings": 26,
+            "queryable_registrations": 26,
+            "queryable_warrants": 4,
+            "queryable_convertibles": 1,
+        }
+        first = cache.set_offering_fact_counts_snapshot(
+            counts=report_counts,
+            source="stage_b_shadow_report_seed",
+            metadata={"run_id": "stage-b-shadow-20260511-001"},
+            idempotency_key="stage-b-shadow-20260511-001",
+        )
+        second = cache.set_offering_fact_counts_snapshot(
+            counts={"extracted_rows": 99, "queryable_warrants": 99},
+            source="stage_b_shadow_report_seed",
+            metadata={"run_id": "stage-b-shadow-20260511-001"},
+            idempotency_key="stage-b-shadow-20260511-001",
+        )
+        snapshot = cache.get_status_summary_snapshot()
+
+        assert first == report_counts
+        assert second == report_counts
+        assert snapshot["offering_fact_counts"] == report_counts
+        assert snapshot["offering_fact_counts_last_exact_counts"] == report_counts
+        assert snapshot["offering_fact_counts_applied_keys"] == ["stage-b-shadow-20260511-001"]
+    finally:
+        cache.close()
+
+
 def test_pit_dataset_manifest_reports_counts_missingness_and_quality(tmp_path: Path) -> None:
     db_path = str(tmp_path / "eqi.sqlite")
     cache = CacheStore(db_path)

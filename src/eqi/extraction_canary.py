@@ -195,6 +195,7 @@ def run_stage_b_backfill_shadow(
     *,
     cache: CacheStore,
     schema: DilutionSchema,
+    run_id: str | None = None,
     accessions: list[str] | None = None,
     max_accessions: int | None = None,
     ciks: list[str] | None = None,
@@ -269,15 +270,18 @@ def run_stage_b_backfill_shadow(
         delta=status_delta,
         source="stage_b_bounded_cached_backfill_shadow",
         metadata={
+            "run_id": run_id,
             "selected_accessions": selected,
             "compute_scores": compute_scores,
             "stop_the_line": stop_the_line,
         },
+        idempotency_key=run_id,
     )
     return StageBBackfillShadowReport(
         mode="stage_b_bounded_cached_backfill_shadow",
         selection={
             "explicit_accessions": accessions is not None,
+            "run_id": run_id,
             "max_accessions": max_value,
             "ciks": _normalized_strings(ciks or []),
             "form_types": _normalized_form_types(form_types or []),
