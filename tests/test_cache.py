@@ -235,6 +235,44 @@ def test_offering_fact_coverage_summary_counts_extracted_and_queryable_facts(tmp
         cache.close()
 
 
+def test_status_snapshot_offering_fact_count_delta_updates_bounded_read_model(tmp_path: Path) -> None:
+    cache = CacheStore(str(tmp_path / "eqi.sqlite"))
+    try:
+        cache.set_status_summary_snapshot(
+            {
+                "source": "test",
+                "offering_fact_counts": {
+                    "extracted_rows": 2,
+                    "queryable_offerings": 1,
+                    "queryable_registrations": 0,
+                    "queryable_warrants": 1,
+                    "queryable_convertibles": 0,
+                },
+            }
+        )
+
+        updated = cache.apply_offering_fact_count_delta(
+            delta={"extracted_rows": 3, "queryable_warrants": 2},
+            source="stage_b_test",
+            metadata={"selected_accessions": ["0000000000-26-000099"]},
+        )
+        snapshot = cache.get_status_summary_snapshot()
+
+        assert updated == {
+            "extracted_rows": 5,
+            "queryable_offerings": 1,
+            "queryable_registrations": 0,
+            "queryable_warrants": 3,
+            "queryable_convertibles": 0,
+        }
+        assert snapshot["offering_fact_counts"] == updated
+        assert snapshot["offering_fact_counts_source"] == "stage_b_test"
+        assert snapshot["offering_fact_counts_last_delta"] == {"extracted_rows": 3, "queryable_warrants": 2}
+        assert snapshot["offering_fact_counts_metadata"] == {"selected_accessions": ["0000000000-26-000099"]}
+    finally:
+        cache.close()
+
+
 def test_pit_dataset_manifest_reports_counts_missingness_and_quality(tmp_path: Path) -> None:
     db_path = str(tmp_path / "eqi.sqlite")
     cache = CacheStore(db_path)

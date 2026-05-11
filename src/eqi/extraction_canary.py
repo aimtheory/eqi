@@ -134,6 +134,8 @@ class StageBBackfillShadowReport:
     score_snapshots_after: dict[str, dict[str, Any] | None]
     findings: list[ShadowValidationFinding]
     stop_the_line: bool
+    status_snapshot_delta: dict[str, int]
+    status_snapshot_counts: dict[str, int | float]
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -261,6 +263,17 @@ def run_stage_b_backfill_shadow(
         compute_scores=compute_scores,
     )
     findings.extend(_effective_range_findings(cache, selected, ciks_for_run))
+    stop_the_line = any(finding.severity == "stop" for finding in findings)
+    status_delta = _offering_fact_count_delta(first.before, first.after)
+    status_counts = cache.apply_offering_fact_count_delta(
+        delta=status_delta,
+        source="stage_b_bounded_cached_backfill_shadow",
+        metadata={
+            "selected_accessions": selected,
+            "compute_scores": compute_scores,
+            "stop_the_line": stop_the_line,
+        },
+    )
     return StageBBackfillShadowReport(
         mode="stage_b_bounded_cached_backfill_shadow",
         selection={
@@ -281,7 +294,9 @@ def run_stage_b_backfill_shadow(
         score_snapshots_before=score_snapshots_before,
         score_snapshots_after=score_snapshots_after,
         findings=findings,
-        stop_the_line=any(finding.severity == "stop" for finding in findings),
+        stop_the_line=stop_the_line,
+        status_snapshot_delta=status_delta,
+        status_snapshot_counts=status_counts,
     )
 
 
@@ -724,6 +739,22 @@ def _table_changed(before: CanaryTableSnapshot, after: CanaryTableSnapshot, tabl
 
 def _table_state(snapshot: CanaryTableSnapshot, table: str) -> dict[str, Any]:
     return {"count": snapshot.counts.get(table), "fingerprint": snapshot.fingerprints.get(table)}
+
+
+def _offering_fact_count_delta(before: CanaryTableSnapshot, after: CanaryTableSnapshot) -> dict[str, int]:
+    table_to_status_key = {
+        "current_extracted_filing_events": "extracted_rows",
+        "offerings": "queryable_offerings",
+        "registrations": "queryable_registrations",
+        "warrants": "queryable_warrants",
+        "convertibles": "queryable_convertibles",
+    }
+    delta: dict[str, int] = {}
+    for table, key in table_to_status_key.items():
+        value = int(after.counts.get(table, 0) or 0) - int(before.counts.get(table, 0) or 0)
+        if value:
+            delta[key] = value
+    return delta
 
 
 def _effective_range_findings(cache: CacheStore, accessions: list[str], ciks: list[str]) -> list[ShadowValidationFinding]:

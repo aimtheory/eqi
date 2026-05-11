@@ -128,6 +128,17 @@ def test_stage_b_shadow_selects_ready_cached_docs_and_rerun_is_idempotent(tmp_pa
         assert report.rerun.results[0].status == "skipped_existing"
         assert report.stop_the_line is False
         assert report.findings == []
+        assert report.status_snapshot_delta == {
+            "extracted_rows": 1,
+            "queryable_offerings": 1,
+            "queryable_warrants": 1,
+        }
+        assert report.status_snapshot_counts["extracted_rows"] == 1
+        assert report.status_snapshot_counts["queryable_offerings"] == 1
+        assert report.status_snapshot_counts["queryable_warrants"] == 1
+        snapshot = cache.get_status_summary_snapshot()
+        assert snapshot["offering_fact_counts"] == report.status_snapshot_counts
+        assert snapshot["offering_fact_counts_source"] == "stage_b_bounded_cached_backfill_shadow"
     finally:
         schema.close()
         cache.close()

@@ -334,6 +334,39 @@ class CacheStore:
     def set_status_summary_snapshot(self, snapshot: dict[str, Any]) -> None:
         self.set_state("status.summary.v1", snapshot)
 
+    def apply_offering_fact_count_delta(
+        self,
+        *,
+        delta: dict[str, int],
+        source: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, int | float]:
+        """Apply bounded offering-fact count deltas to the status snapshot.
+
+        The hot status endpoint reads `status.summary.v1` instead of rebuilding
+        live aggregates because large EQI SQLite databases can make full-table
+        scans take minutes. Stage-B extraction runs already have scoped before
+        and after table snapshots, so they can safely publish count deltas here
+        without asking the status path to count global tables.
+        """
+
+        keys = set(self._empty_offering_fact_counts_summary())
+        normalized_delta = {key: int(value or 0) for key, value in delta.items() if key in keys and int(value or 0) != 0}
+        snapshot = self.get_status_summary_snapshot()
+        current_raw = snapshot.get("offering_fact_counts")
+        current = current_raw if isinstance(current_raw, dict) else {}
+        updated = self._empty_offering_fact_counts_summary()
+        for key in keys:
+            updated[key] = max(0, int(current.get(key) or 0) + int(normalized_delta.get(key, 0)))
+        snapshot["offering_fact_counts"] = updated
+        snapshot["offering_fact_counts_updated_at"] = int(time.time())
+        snapshot["offering_fact_counts_source"] = source
+        snapshot["offering_fact_counts_last_delta"] = normalized_delta
+        if metadata is not None:
+            snapshot["offering_fact_counts_metadata"] = metadata
+        self.set_status_summary_snapshot(snapshot)
+        return updated
+
     def _empty_status_summary_snapshot(self) -> dict[str, Any]:
         return {
             "generated_at": None,
