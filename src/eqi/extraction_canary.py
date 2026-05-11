@@ -127,7 +127,7 @@ def run_cached_extraction_canary(
 
     normalized = [_normalize_accession(value) for value in accessions]
     normalized = [value for value in normalized if value]
-    before = snapshot_canary_tables(cache)
+    before = snapshot_canary_tables(cache, accessions=normalized)
     results = [
         _process_accession(
             cache=cache,
@@ -139,7 +139,7 @@ def run_cached_extraction_canary(
         )
         for accession in normalized
     ]
-    after = snapshot_canary_tables(cache)
+    after = snapshot_canary_tables(cache, accessions=normalized)
     return CanaryRunReport(
         mode="cached_deterministic_canary",
         requested_accessions=normalized,
@@ -150,7 +150,20 @@ def run_cached_extraction_canary(
     )
 
 
-def snapshot_canary_tables(cache: CacheStore) -> CanaryTableSnapshot:
+def snapshot_canary_tables(cache: CacheStore, accessions: list[str] | None = None) -> CanaryTableSnapshot:
+    """Fingerprint canary-relevant tables.
+
+    Passing accessions scopes fingerprints to the explicit canary accession set
+    and related CIK rows, which keeps live canaries bounded on production-sized
+    caches. Omitting accessions preserves the historical whole-table snapshot
+    behavior for small unit-test databases and offline audits.
+    """
+
+    normalized = [_normalize_accession(value) for value in (accessions or [])]
+    normalized = [value for value in normalized if value]
+    if normalized:
+        return _snapshot_scoped_tables(cache, normalized)
+
     tables = [
         "filing_events",
         "offerings",
@@ -169,6 +182,50 @@ def snapshot_canary_tables(cache: CacheStore) -> CanaryTableSnapshot:
         fingerprints[table] = _fingerprint(payload)
     counts["current_extracted_filing_events"] = int(cache.offering_fact_counts_summary()["extracted_rows"])
     return CanaryTableSnapshot(counts=counts, fingerprints=fingerprints)
+
+
+def _snapshot_scoped_tables(cache: CacheStore, accessions: list[str]) -> CanaryTableSnapshot:
+    event_rows = _rows_for_accessions(cache, "filing_events", accessions)
+    ciks = sorted({str(row.get("cik") or "") for row in event_rows if row.get("cik")})
+
+    table_rows: dict[str, list[dict[str, Any]]] = {
+        "filing_events": event_rows,
+        "offerings": _rows_for_accessions_or_ciks(cache, "offerings", accessions, ciks),
+        "registrations": _rows_for_accessions_or_ciks(cache, "registrations", accessions, ciks),
+        "warrants": _rows_for_accessions_or_ciks(cache, "warrants", accessions, ciks),
+        "convertibles": _rows_for_accessions_or_ciks(cache, "convertibles", accessions, ciks),
+        "dilution_scores": _rows_for_ciks(cache, "dilution_scores", ciks),
+    }
+    counts = {table: len(rows) for table, rows in table_rows.items()}
+    counts["current_extracted_filing_events"] = sum(1 for row in event_rows if row.get("extracted_facts_json"))
+    fingerprints = {table: _fingerprint(rows) for table, rows in table_rows.items()}
+    return CanaryTableSnapshot(counts=counts, fingerprints=fingerprints)
+
+
+def _rows_for_accessions(cache: CacheStore, table: str, accessions: list[str]) -> list[dict[str, Any]]:
+    placeholders = ",".join("?" for _ in accessions)
+    rows = cache._conn.execute(f"SELECT * FROM {table} WHERE accession IN ({placeholders}) ORDER BY 1 ASC", tuple(accessions)).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _rows_for_ciks(cache: CacheStore, table: str, ciks: list[str]) -> list[dict[str, Any]]:
+    if not ciks:
+        return []
+    placeholders = ",".join("?" for _ in ciks)
+    rows = cache._conn.execute(f"SELECT * FROM {table} WHERE cik IN ({placeholders}) ORDER BY 1 ASC", tuple(ciks)).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _rows_for_accessions_or_ciks(cache: CacheStore, table: str, accessions: list[str], ciks: list[str]) -> list[dict[str, Any]]:
+    accession_placeholders = ",".join("?" for _ in accessions)
+    params: list[str] = list(accessions)
+    where = f"accession IN ({accession_placeholders})"
+    if ciks:
+        cik_placeholders = ",".join("?" for _ in ciks)
+        where = f"({where} OR cik IN ({cik_placeholders}))"
+        params.extend(ciks)
+    rows = cache._conn.execute(f"SELECT * FROM {table} WHERE {where} ORDER BY 1 ASC", tuple(params)).fetchall()
+    return [dict(row) for row in rows]
 
 
 def _process_accession(
