@@ -1,0 +1,233 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import json
+from typing import Any
+
+from eqi.dilution_schema import DilutionSchema
+
+
+@dataclass(frozen=True)
+class IssuerStateHydrationCandidate:
+    cik: str
+    ticker: str
+    accession: str
+    shares_outstanding: float | None
+    shares_authorized: float | None
+    as_of_date: str | None
+    filed_date: str | None
+    updated_at: str | None
+    discovered_at: int
+    tag_used_outstanding: str | None
+    tag_used_authorized: str | None
+
+
+@dataclass(frozen=True)
+class IssuerStateHydrationResult:
+    cik: str
+    accession: str
+    action: str
+    state_id: int | None
+    shares_outstanding: float | None
+    shares_authorized: float | None
+
+
+@dataclass(frozen=True)
+class IssuerStateHydrationReport:
+    mode: str
+    selection: dict[str, Any]
+    selected_ciks: list[str]
+    results: list[IssuerStateHydrationResult]
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def run_issuer_state_hydration(
+    *,
+    schema: DilutionSchema,
+    ciks: list[str] | None = None,
+    accessions: list[str] | None = None,
+    max_ciks: int | None = None,
+) -> IssuerStateHydrationReport:
+    max_value = _positive_int(max_ciks)
+    explicit_ciks = _unique_normalized_strings(ciks or [])
+    explicit_accessions = _unique_normalized_strings(accessions or [])
+    if explicit_ciks and explicit_accessions:
+        raise ValueError("issuer-state hydration accepts ciks or accessions, not both")
+    if not explicit_ciks and not explicit_accessions and max_value is None:
+        raise ValueError("issuer-state hydration requires explicit ciks/accessions or a positive max_ciks bound")
+
+    selected = _select_candidates(
+        schema=schema,
+        ciks=explicit_ciks,
+        accessions=explicit_accessions,
+        max_ciks=max_value,
+    )
+    if max_value is not None and len(selected) > max_value:
+        raise ValueError("selected CIK count exceeds max_ciks bound")
+
+    results: list[IssuerStateHydrationResult] = []
+    for candidate in selected:
+        current = schema.get_latest_issuer_state(candidate.cik)
+        merged = dict(current) if current else {}
+        ticker = merged.get("ticker") or candidate.ticker
+        merged["shares_outstanding"] = candidate.shares_outstanding
+        merged["shares_authorized"] = candidate.shares_authorized
+        merged["hydration_provenance_json"] = _hydration_provenance(candidate)
+
+        state_id = schema.upsert_issuer_state_if_changed(candidate.cik, ticker, merged)
+        latest = schema.get_latest_issuer_state(candidate.cik)
+        action = "inserted_or_updated"
+        if latest and current and latest.get("state_id") == current.get("state_id"):
+            action = "unchanged"
+
+        results.append(
+            IssuerStateHydrationResult(
+                cik=candidate.cik,
+                accession=candidate.accession,
+                action=action,
+                state_id=state_id,
+                shares_outstanding=candidate.shares_outstanding,
+                shares_authorized=candidate.shares_authorized,
+            )
+        )
+
+    return IssuerStateHydrationReport(
+        mode="bounded_canonical_issuer_state_hydration",
+        selection={
+            "explicit_ciks": bool(explicit_ciks),
+            "explicit_accessions": bool(explicit_accessions),
+            "max_ciks": max_value,
+        },
+        selected_ciks=[candidate.cik for candidate in selected],
+        results=results,
+    )
+
+
+def _select_candidates(
+    *,
+    schema: DilutionSchema,
+    ciks: list[str],
+    accessions: list[str],
+    max_ciks: int | None,
+) -> list[IssuerStateHydrationCandidate]:
+    where = [
+        "effective_until IS NULL",
+        "ticker IS NOT NULL",
+        "(shares_outstanding IS NOT NULL OR shares_authorized IS NOT NULL)",
+    ]
+    params: list[Any] = []
+    if ciks:
+        placeholders = ",".join("?" for _ in ciks)
+        where.append(f"cik IN ({placeholders})")
+        params.extend(ciks)
+    if accessions:
+        placeholders = ",".join("?" for _ in accessions)
+        where.append(f"accession IN ({placeholders})")
+        params.extend(accessions)
+
+    rows = schema._conn.execute(
+        f"""
+        SELECT
+            id,
+            accession,
+            cik,
+            ticker,
+            shares_outstanding,
+            shares_authorized,
+            as_of_date,
+            filed_date,
+            updated_at,
+            discovered_at,
+            tag_used_outstanding,
+            tag_used_authorized
+        FROM filing_events
+        WHERE {' AND '.join(where)}
+        ORDER BY
+            cik ASC,
+            COALESCE(as_of_date, '') DESC,
+            COALESCE(filed_date, '') DESC,
+            COALESCE(updated_at, '') DESC,
+            discovered_at DESC,
+            accession DESC,
+            id DESC
+        """,
+        tuple(params),
+    ).fetchall()
+
+    by_cik: dict[str, IssuerStateHydrationCandidate] = {}
+    for row in rows:
+        cik = str(row["cik"] or "").strip()
+        if not cik or cik in by_cik:
+            continue
+        ticker = str(row["ticker"] or "").strip().upper()
+        if not ticker:
+            continue
+        by_cik[cik] = IssuerStateHydrationCandidate(
+            cik=cik,
+            ticker=ticker,
+            accession=str(row["accession"] or "").strip(),
+            shares_outstanding=_maybe_float(row["shares_outstanding"]),
+            shares_authorized=_maybe_float(row["shares_authorized"]),
+            as_of_date=_nullable_str(row["as_of_date"]),
+            filed_date=_nullable_str(row["filed_date"]),
+            updated_at=_nullable_str(row["updated_at"]),
+            discovered_at=int(row["discovered_at"] or 0),
+            tag_used_outstanding=_nullable_str(row["tag_used_outstanding"]),
+            tag_used_authorized=_nullable_str(row["tag_used_authorized"]),
+        )
+
+    selected = [by_cik[cik] for cik in sorted(by_cik.keys())]
+    if max_ciks is not None:
+        return selected[:max_ciks]
+    return selected
+
+
+def _hydration_provenance(candidate: IssuerStateHydrationCandidate) -> str:
+    payload = {
+        "hydration_source": "filing_events_shares_v1",
+        "source_accession": candidate.accession,
+        "source_ticker": candidate.ticker,
+        "source_as_of_date": candidate.as_of_date,
+        "source_filed_date": candidate.filed_date,
+        "source_updated_at": candidate.updated_at,
+        "source_discovered_at": candidate.discovered_at,
+        "source_tag_outstanding": candidate.tag_used_outstanding,
+        "source_tag_authorized": candidate.tag_used_authorized,
+    }
+    return json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+
+
+def _nullable_str(value: Any) -> str | None:
+    text = str(value or "").strip()
+    return text or None
+
+
+def _maybe_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _positive_int(value: int | None) -> int | None:
+    if value is None:
+        return None
+    number = int(value)
+    if number <= 0:
+        raise ValueError("max_ciks must be positive when provided")
+    return number
+
+
+def _unique_normalized_strings(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    output: list[str] = []
+    for value in values:
+        text = str(value or "").strip()
+        if text and text not in seen:
+            output.append(text)
+            seen.add(text)
+    return output
