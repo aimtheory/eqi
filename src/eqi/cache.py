@@ -332,7 +332,35 @@ class CacheStore:
         return self._empty_status_summary_snapshot()
 
     def set_status_summary_snapshot(self, snapshot: dict[str, Any]) -> None:
-        self.set_state("status.summary.v1", snapshot)
+        def op() -> None:
+            now = int(time.time())
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._write_status_summary_snapshot_in_transaction(snapshot, now)
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+        self._retry_locked_write(op)
+
+    def update_status_summary_snapshot(self, update: Callable[[dict[str, Any]], dict[str, Any] | None]) -> dict[str, Any]:
+        """Atomically update the durable bounded status read model."""
+
+        def op() -> dict[str, Any]:
+            now = int(time.time())
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                snapshot = self._status_summary_snapshot_for_update()
+                updated = update(snapshot) or snapshot
+                self._write_status_summary_snapshot_in_transaction(updated, now)
+                self._conn.commit()
+                return updated
+            except Exception:
+                self._conn.rollback()
+                raise
+
+        return self._retry_locked_write(op)
 
     def apply_offering_fact_count_delta(
         self,

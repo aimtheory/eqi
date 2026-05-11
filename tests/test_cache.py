@@ -375,6 +375,40 @@ def test_status_snapshot_offering_fact_counts_exact_seed_is_idempotent(tmp_path:
         cache.close()
 
 
+def test_status_summary_atomic_update_starts_from_latest_snapshot(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    refresher = CacheStore(db_path)
+    publisher = CacheStore(db_path)
+    try:
+        refresher.set_status_summary_snapshot({"source": "before-refresh", "store": {"total_events": 11}})
+        publisher.apply_offering_fact_count_delta(
+            delta={"extracted_rows": 3, "queryable_warrants": 2},
+            source="stage_b_test",
+            idempotency_key="stage-b-shadow-20260511-001",
+        )
+
+        def update(snapshot: dict) -> dict:
+            snapshot["source"] = "bounded-refresh"
+            snapshot["filing_docs"] = {"total": 2}
+            return snapshot
+
+        updated = refresher.update_status_summary_snapshot(update)
+
+        assert updated["source"] == "bounded-refresh"
+        assert updated["filing_docs"] == {"total": 2}
+        assert updated["offering_fact_counts"] == {
+            "extracted_rows": 3,
+            "queryable_offerings": 0,
+            "queryable_registrations": 0,
+            "queryable_warrants": 2,
+            "queryable_convertibles": 0,
+        }
+        assert updated["offering_fact_counts_applied_keys"] == ["stage-b-shadow-20260511-001"]
+    finally:
+        publisher.close()
+        refresher.close()
+
+
 def test_pit_dataset_manifest_reports_counts_missingness_and_quality(tmp_path: Path) -> None:
     db_path = str(tmp_path / "eqi.sqlite")
     cache = CacheStore(db_path)

@@ -386,6 +386,18 @@ def test_status_snapshot_refresh_updates_filing_doc_readiness_outside_request_pa
 
     cache = CacheStore(db_path)
     cache.set_status_summary_snapshot({"store": {"total_events": 11}, "storage": {"total_bytes": 0}})
+    cache.set_offering_fact_counts_snapshot(
+        counts={
+            "extracted_rows": 3,
+            "queryable_offerings": 26,
+            "queryable_registrations": 26,
+            "queryable_warrants": 4,
+            "queryable_convertibles": 1,
+        },
+        source="stage_b_shadow_report_seed",
+        metadata={"run_id": "stage-b-shadow-20260511-001"},
+        idempotency_key="stage-b-shadow-20260511-001",
+    )
     cache.upsert_filing_document_job(
         accession="0000000000-26-000001",
         cik="0000000001",
@@ -441,6 +453,14 @@ def test_status_snapshot_refresh_updates_filing_doc_readiness_outside_request_pa
 
     assert snapshot["source"] == "bounded-refresh"
     assert snapshot["store"] == {"total_events": 11}
+    assert snapshot["offering_fact_counts"] == {
+        "extracted_rows": 3,
+        "queryable_offerings": 26,
+        "queryable_registrations": 26,
+        "queryable_warrants": 4,
+        "queryable_convertibles": 1,
+    }
+    assert snapshot["offering_fact_counts_metadata"] == {"run_id": "stage-b-shadow-20260511-001"}
     assert snapshot["filing_docs"]["total"] == 2
     assert snapshot["filing_docs"]["by_status"] == {"ready": 1, "pending": 1}
     assert snapshot["filing_docs"]["backlog"]["ready_ratio"] == 0.5

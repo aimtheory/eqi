@@ -246,17 +246,18 @@ def _refresh_status_summary_snapshot(settings: Settings) -> dict[str, Any]:
             for status in ("ready", "pending", "fetching", "error")
             if int(docs_backlog.get(status, 0) or 0) > 0
         }
-        snapshot = cache.get_status_summary_snapshot()
-        snapshot["generated_at"] = datetime.now(timezone.utc).isoformat()
-        snapshot["source"] = "bounded-refresh"
-        snapshot["filing_docs"] = {
-            "total": int(docs_backlog.get("total", 0) or 0),
-            "by_status": docs_by_status,
-            "backlog": docs_backlog,
-        }
-        snapshot["storage"] = storage_summary
-        cache.set_status_summary_snapshot(snapshot)
-        return snapshot
+        def update_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+            snapshot["generated_at"] = datetime.now(timezone.utc).isoformat()
+            snapshot["source"] = "bounded-refresh"
+            snapshot["filing_docs"] = {
+                "total": int(docs_backlog.get("total", 0) or 0),
+                "by_status": docs_by_status,
+                "backlog": docs_backlog,
+            }
+            snapshot["storage"] = storage_summary
+            return snapshot
+
+        return cache.update_status_summary_snapshot(update_snapshot)
     finally:
         cache.close()
 
