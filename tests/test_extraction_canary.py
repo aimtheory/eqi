@@ -142,6 +142,40 @@ def test_cached_extraction_canary_keeps_no_fact_filings_unknown(tmp_path: Path) 
         cache.close()
 
 
+def test_cached_extraction_canary_snapshots_only_explicit_accession_scope(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    cache = CacheStore(db_path)
+    schema = DilutionSchema(db_path)
+    accession = "0000000000-26-100006"
+    try:
+        schema.insert_offering(
+            "0000999999",
+            "NOISE",
+            "0000000000-26-199999",
+            "S-1",
+            "2026-01-01",
+            "FILED",
+            gross_proceeds=1_000_000,
+        )
+        _insert_event_and_ready_doc(
+            cache,
+            tmp_path,
+            accession=accession,
+            text=(FIXTURES / "sample_s1.txt").read_text(encoding="utf-8"),
+        )
+
+        report = run_cached_extraction_canary(cache=cache, schema=schema, accessions=[accession])
+        global_snapshot = snapshot_canary_tables(cache)
+
+        assert report.results[0].status == "applied"
+        assert report.before.counts["offerings"] == 0
+        assert report.after.counts["offerings"] == 1
+        assert global_snapshot.counts["offerings"] == 2
+    finally:
+        schema.close()
+        cache.close()
+
+
 def test_cached_extraction_canary_does_not_create_empty_offering_for_warrant_only_s1(tmp_path: Path) -> None:
     db_path = str(tmp_path / "eqi.sqlite")
     cache = CacheStore(db_path)
