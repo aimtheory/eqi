@@ -110,6 +110,15 @@ def run_issuer_state_hydration(
                 existing_provenance_json=merged.get("hydration_provenance_json"),
                 cash_burn=cash_burn,
             )
+        else:
+            merged["cash_on_hand"] = None
+            merged["burn_rate"] = None
+            merged["cash_runway_months"] = None
+            merged["hydration_provenance_json"] = _hydration_provenance(
+                candidate,
+                existing_provenance_json=merged.get("hydration_provenance_json"),
+                cash_burn_missing=True,
+            )
 
         state_id = schema.upsert_issuer_state_if_changed(candidate.cik, ticker, merged)
         latest = schema.get_latest_issuer_state(candidate.cik)
@@ -280,6 +289,7 @@ def _hydration_provenance(
     *,
     existing_provenance_json: Any,
     cash_burn: CashBurnCanonical | None = None,
+    cash_burn_missing: bool = False,
 ) -> str:
     existing_fields = _existing_field_provenance(existing_provenance_json)
     source_outstanding = candidate.shares_outstanding_source
@@ -305,16 +315,19 @@ def _hydration_provenance(
                 source=(cash_burn.cash_fact if cash_burn is not None else None),
                 existing_field_provenance=existing_fields.get("cash_on_hand"),
                 field_name="cash_on_hand",
+                missing=cash_burn_missing,
             ),
             "burn_rate": _merged_cash_field_provenance(
                 source=(cash_burn.ocf_fact if cash_burn is not None else None),
                 existing_field_provenance=existing_fields.get("burn_rate"),
                 field_name="burn_rate",
+                missing=cash_burn_missing,
             ),
             "cash_runway_months": _merged_cash_field_provenance(
                 source=(cash_burn.ocf_fact if cash_burn is not None else None),
                 existing_field_provenance=existing_fields.get("cash_runway_months"),
                 field_name="cash_runway_months",
+                missing=cash_burn_missing,
             ),
         },
     }
@@ -373,10 +386,17 @@ def _merged_cash_field_provenance(
     source: CanonicalFact | None,
     existing_field_provenance: Any,
     field_name: str,
+    missing: bool = False,
 ) -> dict[str, Any] | None:
     source_payload = _cash_source_payload(source)
     if source_payload is not None:
         return source_payload
+    if missing:
+        return {
+            "source_system": "sec_companyfacts",
+            "source": "canonical_fact_missing",
+            "field": field_name,
+        }
     if isinstance(existing_field_provenance, dict):
         return existing_field_provenance
     return {
@@ -416,8 +436,6 @@ def _cash_burn_canonical_for_candidate(cik: str, *, sec_client: SecClient | None
         close_client_cache = True
     try:
         return hydrate_cash_burn_for_cik(sec_client=client, cik=cik)
-    except Exception:
-        return None
     finally:
         if close_client_cache:
             # SecClient does not own cache lifecycle; close local cache we created.

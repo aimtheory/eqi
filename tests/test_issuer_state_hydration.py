@@ -22,6 +22,11 @@ class _FakeSecClient:
         raise AssertionError(f"unexpected url: {url}")
 
 
+class _RaisingSecClient:
+    def fetch_json(self, _url: str) -> dict[str, object]:
+        raise RuntimeError("sec fetch failed")
+
+
 def _facts_payload(
     *,
     cash_entries: list[dict[str, object]] | None = None,
@@ -129,7 +134,18 @@ def test_hydration_selects_latest_share_fact_and_writes_issuer_state(tmp_path: P
             tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
         )
 
-        report = run_issuer_state_hydration(schema=schema, ciks=["0000123456"])
+        report = run_issuer_state_hydration(
+            schema=schema,
+            ciks=["0000123456"],
+            sec_client=_FakeSecClient(
+                {
+                    "0000123456": _facts_payload(
+                        cash_entries=[{"val": 1000.0, "end": "2026-01-31", "filed": "2026-02-01", "accn": "X", "form": "10-Q"}],
+                        ocf_entries=[{"val": -100.0, "start": "2026-01-01", "end": "2026-01-31", "filed": "2026-02-01", "accn": "X", "form": "10-Q"}],
+                    )
+                }
+            ),
+        )
 
         assert report.selected_ciks == ["0000123456"]
         current = schema.get_latest_issuer_state("0000123456")
@@ -584,6 +600,79 @@ def test_hydration_uses_newer_restricted_cash_and_preserves_tag_provenance(tmp_p
         provenance = json.loads(str(current["hydration_provenance_json"] or "{}"))
         assert provenance["fields"]["cash_on_hand"]["source_taxonomy_tag"] == "us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
         assert provenance["fields"]["cash_on_hand"]["source_accession"] == "0001213900-26-053338"
+    finally:
+        schema.close()
+        cache.close()
+
+
+def test_hydration_clears_stale_cash_fields_when_companyfacts_missing(tmp_path: Path) -> None:
+    cache, schema = _stores(tmp_path)
+    try:
+        schema.insert_issuer_state(
+            "0000123999",
+            "ACME",
+            {
+                "shares_outstanding": 123.0,
+                "cash_on_hand": 9999.0,
+                "burn_rate": 99.0,
+                "cash_runway_months": 101.0,
+            },
+        )
+        schema.insert_offering("0000123999", "ACME", "0001111111-26-700099", "S-1", "2026-01-01", "FILED", shares_offered=2.0)
+
+        run_issuer_state_hydration(
+            schema=schema,
+            ciks=["0000123999"],
+            sec_client=_FakeSecClient(
+                {
+                    "0000123999": {
+                        "facts": {
+                            "us-gaap": {
+                                "CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": []}},
+                                "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents": {"units": {"USD": []}},
+                                "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": []}},
+                            }
+                        }
+                    }
+                }
+            ),
+        )
+
+        current = schema.get_latest_issuer_state("0000123999")
+        assert current is not None
+        assert current["cash_on_hand"] is None
+        assert current["burn_rate"] is None
+        assert current["cash_runway_months"] is None
+        provenance = json.loads(str(current["hydration_provenance_json"] or "{}"))
+        assert provenance["fields"]["cash_on_hand"]["source_system"] == "sec_companyfacts"
+        assert provenance["fields"]["cash_on_hand"]["source"] == "canonical_fact_missing"
+
+        shadow = run_scoring_shadow(schema=schema, ciks=["0000123999"], max_ciks=1)
+        assert "cash_need_inputs_missing" in shadow.results[0].missing_inputs
+    finally:
+        schema.close()
+        cache.close()
+
+
+def test_hydration_raises_when_companyfacts_fetch_fails(tmp_path: Path) -> None:
+    cache, schema = _stores(tmp_path)
+    try:
+        _insert_filing_event_with_shares(
+            cache,
+            accession="0001111111-26-000070",
+            cik="0000123456",
+            ticker="ACME",
+            filed_date="2026-06-01",
+            updated_at="2026-06-01T01:00:00Z",
+            shares_outstanding=100.0,
+            shares_authorized=200.0,
+            as_of_date="2026-05-31",
+            tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
+            tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
+        )
+
+        with pytest.raises(RuntimeError, match="sec fetch failed"):
+            run_issuer_state_hydration(schema=schema, ciks=["0000123456"], sec_client=_RaisingSecClient())
     finally:
         schema.close()
         cache.close()
