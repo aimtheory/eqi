@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from functools import lru_cache
 from datetime import datetime, timezone
+from collections.abc import Callable
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import threading
 import time
@@ -43,6 +46,22 @@ LOGGER = logging.getLogger(__name__)
 
 _STORAGE_SUMMARY_LOCK = threading.Lock()
 _STORAGE_SUMMARY_CACHE: dict[str, Any] = {"expires_at": 0.0, "value": None}
+_ENGINE_ENDPOINT_ROUTE_ENUMS = frozenset({"filings_recent", "dilution_current"})
+_ENGINE_ENDPOINT_RESULT_ENUMS = frozenset({"success", "bad_request", "not_found", "timeout", "db_busy", "error"})
+_ENGINE_OBSERVABILITY_DURATION_BUCKETS_MS = (50, 100, 250, 500, 1000, 2000)
+_ENGINE_OBSERVABILITY_LOCK = threading.Lock()
+_ENGINE_OBSERVABILITY: dict[str, dict[str, dict[str, Any]]] = {
+    route: {
+        result: {
+            "count": 0,
+            "duration_ms_sum": 0.0,
+            "duration_ms_max": 0.0,
+            "duration_buckets": {str(bucket): 0 for bucket in _ENGINE_OBSERVABILITY_DURATION_BUCKETS_MS},
+        }
+        for result in _ENGINE_ENDPOINT_RESULT_ENUMS
+    }
+    for route in _ENGINE_ENDPOINT_ROUTE_ENUMS
+}
 
 ALLOWED_CORS_ORIGINS = [
     "https://staging.quantifai.aimtheory.com",
@@ -649,16 +668,95 @@ def create_app() -> FastAPI:
     def _cik_to_ticker_cache_key(ticker: str) -> str:
         return ticker.strip().upper()
 
+    def _classify_endpoint_result(status_code: int) -> str:
+        if 200 <= status_code < 300:
+            return "success"
+        if status_code == 400:
+            return "bad_request"
+        if status_code == 404:
+            return "not_found"
+        if status_code == 503:
+            return "db_busy"
+        if status_code == 504:
+            return "timeout"
+        return "error"
+
+    def _record_engine_endpoint_observation(*, route: str, result: str, status_code: int, elapsed_ms: float) -> None:
+        if route not in _ENGINE_ENDPOINT_ROUTE_ENUMS or result not in _ENGINE_ENDPOINT_RESULT_ENUMS:
+            return
+        with _ENGINE_OBSERVABILITY_LOCK:
+            stats = _ENGINE_OBSERVABILITY[route][result]
+            stats["count"] = int(stats["count"]) + 1
+            stats["duration_ms_sum"] = float(stats["duration_ms_sum"]) + elapsed_ms
+            stats["duration_ms_max"] = max(float(stats["duration_ms_max"]), elapsed_ms)
+            for bucket in _ENGINE_OBSERVABILITY_DURATION_BUCKETS_MS:
+                if elapsed_ms <= float(bucket):
+                    stats["duration_buckets"][str(bucket)] = int(stats["duration_buckets"][str(bucket)]) + 1
+        LOGGER.info("eqi.engine_endpoint route=%s result=%s status=%s elapsed_ms=%.3f", route, result, status_code, elapsed_ms)
+
+    def _engine_endpoint_observability_snapshot() -> dict[str, Any]:
+        with _ENGINE_OBSERVABILITY_LOCK:
+            routes: dict[str, Any] = {}
+            for route, by_result in _ENGINE_OBSERVABILITY.items():
+                route_counts: dict[str, int] = {}
+                route_durations: dict[str, dict[str, float]] = {}
+                route_buckets: dict[str, dict[str, int]] = {}
+                for result, stats in by_result.items():
+                    count = int(stats["count"])
+                    route_counts[result] = count
+                    route_buckets[result] = {k: int(v) for k, v in dict(stats["duration_buckets"]).items()}
+                    route_durations[result] = {
+                        "max": float(stats["duration_ms_max"]),
+                        "avg": (float(stats["duration_ms_sum"]) / count) if count > 0 else 0.0,
+                    }
+                routes[route] = {
+                    "counts": route_counts,
+                    "duration_ms": route_durations,
+                    "duration_buckets": route_buckets,
+                }
+        return {
+            "routes": routes,
+            "route_enum": sorted(_ENGINE_ENDPOINT_ROUTE_ENUMS),
+            "result_enum": sorted(_ENGINE_ENDPOINT_RESULT_ENUMS),
+            "duration_bucket_upper_bounds_ms": list(_ENGINE_OBSERVABILITY_DURATION_BUCKETS_MS),
+        }
+
+    @contextmanager
+    def _timed_engine_endpoint(route: str) -> Generator[Callable[[int], None], None, None]:
+        started = time.perf_counter()
+        finished = False
+
+        def finish(status_code: int) -> None:
+            nonlocal finished
+            if finished:
+                return
+            finished = True
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            result = _classify_endpoint_result(status_code)
+            _record_engine_endpoint_observation(route=route, result=result, status_code=status_code, elapsed_ms=elapsed_ms)
+
+        try:
+            yield finish
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+                finish(503)
+                raise HTTPException(status_code=503, detail="Database busy") from exc
+            finish(500)
+            raise
+        except HTTPException as exc:
+            finish(exc.status_code)
+            raise
+        except Exception:
+            finish(500)
+            raise
+        else:
+            finish(200)
+
     def _get_cik_by_ticker(ticker: str, cache: CacheStore) -> str | None:
         norm = _cik_to_ticker_cache_key(ticker)
         if not norm:
             return None
-        rows = cache.list_filing_events(since_epoch=0, limit=1, forms=None, tickers=[norm])
-        if rows:
-            cik = str(rows[0].get("cik") or "").strip()
-            if cik:
-                return cik
-        return None
+        return cache.get_latest_cik_by_ticker(norm)
 
     @app.get("/api/v1/dilution/{ticker}/history")
     def get_dilution_history(
@@ -686,13 +784,14 @@ def create_app() -> FastAPI:
         cache: CacheStore = Depends(get_cache),
         schema: DilutionSchema = Depends(get_dilution_schema),
     ) -> dict[str, object]:
-        cik = _get_cik_by_ticker(ticker, cache)
-        if not cik:
-            raise HTTPException(status_code=404, detail="Ticker not found")
-        score = schema.get_latest_dilution_score(cik)
-        if not score:
-            raise HTTPException(status_code=404, detail="No dilution score found")
-        return score
+        with _timed_engine_endpoint("dilution_current"):
+            cik = _get_cik_by_ticker(ticker, cache)
+            if not cik:
+                raise HTTPException(status_code=404, detail="Ticker not found")
+            score = schema.get_latest_dilution_score(cik)
+            if not score:
+                raise HTTPException(status_code=404, detail="No dilution score found")
+            return score
 
     @app.get("/api/v1/issuer/{ticker}/state")
     def get_issuer_state_history(
@@ -906,32 +1005,33 @@ def create_app() -> FastAPI:
         _api_user: dict[str, object] | None = Depends(require_api_access),
         cache: CacheStore = Depends(get_cache),
     ) -> dict[str, object]:
-        try:
-            window_seconds = parse_window_seconds(window)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail="Invalid window") from exc
-        since_epoch = int(time.time()) - window_seconds
-        norm_forms = [f.strip().upper() for f in forms] if forms else None
-        norm_tickers = [t.strip().upper() for t in tickers] if tickers else None
-        events = cache.list_filing_events(
-            since_epoch=since_epoch,
-            limit=limit,
-            forms=norm_forms,
-            tickers=norm_tickers,
-        )
-        now_epoch = int(time.time())
-        for e in events:
-            score_filing_event(e, now_epoch=now_epoch)
-        if sort == "score":
-            events.sort(
-                key=lambda e: (
-                    float(e.get("score") or 0.0),
-                    int(e.get("discovered_at") or 0),
-                    int(e.get("id") or 0),
-                ),
-                reverse=True,
+        with _timed_engine_endpoint("filings_recent"):
+            try:
+                window_seconds = parse_window_seconds(window)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid window") from exc
+            since_epoch = int(time.time()) - window_seconds
+            norm_forms = [f.strip().upper() for f in forms] if forms else None
+            norm_tickers = [t.strip().upper() for t in tickers] if tickers else None
+            events = cache.list_filing_events(
+                since_epoch=since_epoch,
+                limit=limit,
+                forms=norm_forms,
+                tickers=norm_tickers,
             )
-        return {"window": window, "limit": limit, "sort": sort, "count": len(events), "events": events}
+            now_epoch = int(time.time())
+            for e in events:
+                score_filing_event(e, now_epoch=now_epoch)
+            if sort == "score":
+                events.sort(
+                    key=lambda e: (
+                        float(e.get("score") or 0.0),
+                        int(e.get("discovered_at") or 0),
+                        int(e.get("id") or 0),
+                    ),
+                    reverse=True,
+                )
+            return {"window": window, "limit": limit, "sort": sort, "count": len(events), "events": events}
 
     @app.get("/api/v1/status")
     def get_status(
@@ -1147,6 +1247,7 @@ def create_app() -> FastAPI:
             "offering_facts": {"coverage": offering_fact_coverage},
             "store": {"total_events": int(total_events)},
             "storage": storage_summary,
+            "engine_endpoint_observability": _engine_endpoint_observability_snapshot(),
             "hint": hint,
         }
         if full_detail:

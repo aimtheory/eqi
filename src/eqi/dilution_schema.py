@@ -5,7 +5,7 @@ import sqlite3
 import time
 from typing import Any, Callable, TypeVar
 
-_SQLITE_BUSY_TIMEOUT_MS = 5000
+_SQLITE_BUSY_TIMEOUT_MS = 1500
 _SQLITE_WRITE_RETRY_DELAYS_SECONDS = (0.05, 0.1, 0.2, 0.4, 0.8)
 _T = TypeVar("_T")
 
@@ -165,6 +165,9 @@ class DilutionSchema:
             """
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_dilution_scores_cik ON dilution_scores(cik, version)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_dilution_scores_current_lookup ON dilution_scores(cik, effective_until, version DESC, score_id DESC)"
+        )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_dilution_scores_pit ON dilution_scores(cik, effective_from, effective_until)"
         )
