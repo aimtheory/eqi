@@ -161,14 +161,49 @@ def test_scoring_shadow_stops_on_unknown_to_low_candidate(tmp_path: Path) -> Non
         schema.close()
 
 
-def test_scoring_shadow_stops_on_critical_missing_inputs(tmp_path: Path) -> None:
+def test_scoring_shadow_stops_on_required_missing_inputs(tmp_path: Path) -> None:
     schema = _schema(tmp_path)
     try:
         report = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
 
         codes = {finding.code for finding in report.findings if finding.severity == "stop"}
-        assert "critical_inputs_missing" in codes
+        assert "required_inputs_missing" in codes
         assert set(report.results[0].missing_inputs) >= {"issuer_state_missing", "no_financing_state"}
+    finally:
+        schema.close()
+
+
+def test_scoring_shadow_keeps_stop_line_when_outstanding_present_but_terms_missing(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        schema.insert_issuer_state(
+            "0000123456",
+            "ACME",
+            {
+                "shares_outstanding": 250.0,
+            },
+        )
+        schema.insert_offering(
+            "0000123456",
+            "ACME",
+            "0000000000-26-700003",
+            "S-1",
+            "2026-01-01",
+            "FILED",
+            shares_offered=None,
+            gross_proceeds=None,
+            price_per_share=None,
+        )
+
+        report = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
+
+        assert "shares_outstanding_missing" not in report.results[0].missing_inputs
+        assert "cash_need_inputs_missing" in report.results[0].missing_inputs
+        assert "offering_terms_missing" in report.results[0].missing_inputs
+        required = [finding for finding in report.findings if finding.code == "required_inputs_missing"]
+        assert required
+        assert required[0].severity == "stop"
+        assert report.stop_the_line is True
     finally:
         schema.close()
 

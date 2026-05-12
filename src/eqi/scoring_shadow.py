@@ -193,15 +193,15 @@ def validate_scoring_shadow(
                     after=result.candidate,
                 )
             )
-        critical_missing = sorted(set(result.missing_inputs) & {"issuer_state_missing", "shares_outstanding_missing", "no_financing_state"})
-        if critical_missing:
+        required_missing = sorted(set(result.missing_inputs))
+        if required_missing:
             findings.append(
                 ScoringShadowFinding(
-                    code="critical_inputs_missing",
+                    code="required_inputs_missing",
                     severity="stop",
-                    message="candidate score is missing critical actionable inputs",
+                    message="candidate score is missing required canonical scoring inputs",
                     cik=result.cik,
-                    before={"missing_inputs": critical_missing},
+                    before={"missing_inputs": required_missing},
                     after=result.candidate,
                 )
             )
