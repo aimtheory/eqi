@@ -74,6 +74,7 @@ class DilutionSchema:
                 active_offering_id INTEGER,
                 active_registration_id INTEGER,
                 outstanding_warrants_count INTEGER,
+                hydration_provenance_json TEXT,
                 created_at INTEGER NOT NULL,
                 UNIQUE(cik, version)
             )
@@ -173,7 +174,21 @@ class DilutionSchema:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_registrations_accession ON registrations(accession)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_warrants_cik ON warrants(cik)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_convertibles_cik ON convertibles(cik)")
+        DilutionSchema._migrate_issuer_state_schema_if_needed(conn)
         conn.commit()
+
+    @staticmethod
+    def _issuer_state_columns_on_conn(conn: sqlite3.Connection) -> set[str]:
+        rows = conn.execute("PRAGMA table_info(issuer_state)").fetchall()
+        return {str(row["name"]) for row in rows if row and row["name"]}
+
+    @staticmethod
+    def _migrate_issuer_state_schema_if_needed(conn: sqlite3.Connection) -> None:
+        cols = DilutionSchema._issuer_state_columns_on_conn(conn)
+        if not cols:
+            return
+        if "hydration_provenance_json" not in cols:
+            conn.execute("ALTER TABLE issuer_state ADD COLUMN hydration_provenance_json TEXT")
 
     def _init_schema(self) -> None:
         self._init_schema_on_conn(self._conn)
@@ -512,9 +527,10 @@ class DilutionSchema:
                     active_offering_id,
                     active_registration_id,
                     outstanding_warrants_count,
+                    hydration_provenance_json,
                     created_at
                 )
-                VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     cik_norm,
@@ -530,6 +546,7 @@ class DilutionSchema:
                     state_data.get("active_offering_id"),
                     state_data.get("active_registration_id"),
                     state_data.get("outstanding_warrants_count"),
+                    self._json_or_none(state_data.get("hydration_provenance_json")),
                     now,
                 ),
             )
@@ -543,6 +560,51 @@ class DilutionSchema:
             return new_id
 
         return self._retry_locked_write(op)
+
+    def upsert_issuer_state_if_changed(self, cik: str, ticker: str | None, state_data: dict[str, Any] | None) -> int | None:
+        cik_norm = self._normalize_cik(cik)
+        if not cik_norm:
+            return None
+        state_data = state_data or {}
+
+        def _canon(value: Any) -> Any:
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return float(value)
+            return value
+
+        compare_keys = (
+            "ticker",
+            "shares_outstanding",
+            "shares_authorized",
+            "float_shares",
+            "cash_on_hand",
+            "burn_rate",
+            "cash_runway_months",
+            "active_offering_id",
+            "active_registration_id",
+            "outstanding_warrants_count",
+            "hydration_provenance_json",
+        )
+        current = self.get_latest_issuer_state(cik_norm)
+        target = {
+            "ticker": ticker,
+            "shares_outstanding": state_data.get("shares_outstanding"),
+            "shares_authorized": state_data.get("shares_authorized"),
+            "float_shares": state_data.get("float_shares"),
+            "cash_on_hand": state_data.get("cash_on_hand"),
+            "burn_rate": state_data.get("burn_rate"),
+            "cash_runway_months": state_data.get("cash_runway_months"),
+            "active_offering_id": state_data.get("active_offering_id"),
+            "active_registration_id": state_data.get("active_registration_id"),
+            "outstanding_warrants_count": state_data.get("outstanding_warrants_count"),
+            "hydration_provenance_json": self._json_or_none(state_data.get("hydration_provenance_json")),
+        }
+        if current:
+            unchanged = all(_canon(current.get(key)) == _canon(target.get(key)) for key in compare_keys)
+            if unchanged:
+                state_id = current.get("state_id")
+                return int(state_id) if isinstance(state_id, int) else None
+        return self.insert_issuer_state(cik_norm, ticker, state_data)
 
     def get_issuer_state_by_id(self, state_id: int) -> dict[str, Any] | None:
         row = self._conn.execute("SELECT * FROM issuer_state WHERE state_id = ?", (int(state_id),)).fetchone()
