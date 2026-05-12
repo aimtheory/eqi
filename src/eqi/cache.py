@@ -9,7 +9,7 @@ from typing import Any, Callable, TypeVar
 
 
 _STATE_SUFFIX_RE = re.compile(r"\s*[\\/]{1}([A-Z]{2})[\\/]{1}\s*$")
-_SQLITE_BUSY_TIMEOUT_MS = 5000
+_SQLITE_BUSY_TIMEOUT_MS = 1500
 _SQLITE_WRITE_RETRY_DELAYS_SECONDS = (0.05, 0.1, 0.2, 0.4, 0.8)
 _T = TypeVar("_T")
 
@@ -195,6 +195,12 @@ class CacheStore:
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id)")
         self._migrate_filing_events_schema_if_needed()
         self._migrate_filing_events_extracted_facts_column_if_needed()
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_filing_events_current_recent ON filing_events(effective_until, discovered_at DESC, id DESC)"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_filing_events_ticker_current_recent ON filing_events(ticker, effective_until, discovered_at DESC, id DESC)"
+        )
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_filing_events_pit ON filing_events(cik, effective_from, effective_until)"
         )
@@ -2431,6 +2437,25 @@ class CacheStore:
             d["company_name"] = _normalize_company_name(d.get("company_name"))
             out.append(d)
         return out
+
+    def get_latest_cik_by_ticker(self, ticker: str) -> str | None:
+        norm_ticker = (ticker or "").strip().upper()
+        if not norm_ticker:
+            return None
+        row = self._conn.execute(
+            """
+            SELECT cik
+            FROM filing_events
+            WHERE ticker = ? AND effective_until IS NULL
+            ORDER BY discovered_at DESC, id DESC
+            LIMIT 1
+            """,
+            (norm_ticker,),
+        ).fetchone()
+        if not row:
+            return None
+        cik = str(row["cik"] or "").strip()
+        return cik or None
 
     def list_filing_events_after_id(
         self,
