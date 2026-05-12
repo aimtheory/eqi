@@ -13,6 +13,7 @@ from eqi.financing_terms_hydration import (
     ParsedRegistrationCapacity,
     run_financing_terms_hydration,
 )
+from eqi.scoring_shadow import run_scoring_shadow
 
 
 class FakeTextProvider:
@@ -177,6 +178,8 @@ class TestFinancingTermsExtractor:
         # Should NOT extract: no "in securities" context, and count has no dollar sign
         assert result.gross_proceeds is None
         assert result.shares_offered is None
+        assert result.price_per_share is None
+        assert result.confidence == 0.0
 
 
 class TestFinancingTermsHydrationBounded:
@@ -220,19 +223,25 @@ class TestScoringGateIntegration:
             try:
                 cik = "0001234567"
                 
-                # Insert a dilution score with offering_terms_missing
-                raw_inputs_before = {
-                    "offering_terms_missing": True,
-                    "shares_outstanding": 10_000_000.0,
-                }
-                score_id = schema.insert_dilution_score(
+                schema.insert_dilution_score(
                     cik=cik,
                     ticker="TEST",
                     sub_scores={"offering_ability": 0.5},
                     rating="MEDIUM",
                     score_version_id="v1.0",
                     weights_json="{}",
-                    raw_inputs_json=json.dumps(raw_inputs_before),
+                    raw_inputs_json=json.dumps({"shares_outstanding": 10_000_000.0}),
+                )
+
+                schema.insert_issuer_state(
+                    cik=cik,
+                    ticker="TEST",
+                    state_data={
+                        "shares_outstanding": 10_000_000.0,
+                        "cash_on_hand": 50_000_000.0,
+                        "burn_rate": 1_000_000.0,
+                        "cash_runway_months": 50.0,
+                    },
                 )
                 
                 # Insert offering with null terms
@@ -252,10 +261,8 @@ class TestScoringGateIntegration:
                     "filed_date": "2025-01-01",
                 })
                 
-                # Verify before: score has offering_terms_missing
-                before_score = schema.get_dilution_score_by_id(score_id)
-                before_inputs = json.loads(before_score["raw_inputs_json"] or "{}")
-                assert before_inputs.get("offering_terms_missing") is True
+                before_shadow = run_scoring_shadow(schema=schema, ciks=[cik], max_ciks=1)
+                assert "offering_terms_missing" in before_shadow.results[0].missing_inputs
                 
                 # Hydrate offering with terms
                 provider = FakeTextProvider({
@@ -280,17 +287,12 @@ class TestScoringGateIntegration:
                 assert offering_after["shares_offered"] == 3_000_000.0
                 assert offering_after["price_per_share"] == 6.30
                 
-                # Critical: verify dilution_scores row count unchanged
-                before_count = schema._conn.execute(
-                    "SELECT COUNT(*) FROM dilution_scores"
-                ).fetchone()[0]
-                assert before_count == 1, "dilution_scores should not be modified by hydration"
-                
-                # Note: In production, scoring-shadow would re-evaluate the score
-                # and remove offering_terms_missing from raw_inputs_json.
-                # This test demonstrates that the offering terms are now available for
-                # scoring-shadow to use when it runs.
-                print("Note: In production, scoring-shadow would now re-evaluate and clear offering_terms_missing")
+                after_shadow = run_scoring_shadow(schema=schema, ciks=[cik], max_ciks=1)
+                assert "offering_terms_missing" not in after_shadow.results[0].missing_inputs
+                assert before_shadow.before_score_rows == after_shadow.before_score_rows
+                assert before_shadow.after_score_rows == after_shadow.after_score_rows
+                assert before_shadow.before_score_fingerprints == after_shadow.before_score_fingerprints
+                assert before_shadow.after_score_fingerprints == after_shadow.after_score_fingerprints
             
             finally:
                 schema.close()
@@ -310,19 +312,25 @@ class TestScoringGateIntegration:
             try:
                 cik = "0001234567"
                 
-                # Insert a dilution score with registration_capacity_missing
-                raw_inputs_before = {
-                    "registration_capacity_missing": True,
-                    "shares_outstanding": 10_000_000.0,
-                }
-                score_id = schema.insert_dilution_score(
+                schema.insert_dilution_score(
                     cik=cik,
                     ticker="TEST",
                     sub_scores={"offering_ability": 0.5},
                     rating="MEDIUM",
                     score_version_id="v1.0",
                     weights_json="{}",
-                    raw_inputs_json=json.dumps(raw_inputs_before),
+                    raw_inputs_json=json.dumps({"shares_outstanding": 10_000_000.0}),
+                )
+
+                schema.insert_issuer_state(
+                    cik=cik,
+                    ticker="TEST",
+                    state_data={
+                        "shares_outstanding": 10_000_000.0,
+                        "cash_on_hand": 50_000_000.0,
+                        "burn_rate": 1_000_000.0,
+                        "cash_runway_months": 50.0,
+                    },
                 )
                 
                 # Insert registration with null capacity
@@ -342,10 +350,8 @@ class TestScoringGateIntegration:
                     "filed_date": "2025-01-15",
                 })
                 
-                # Verify before: score has registration_capacity_missing
-                before_score = schema.get_dilution_score_by_id(score_id)
-                before_inputs = json.loads(before_score["raw_inputs_json"] or "{}")
-                assert before_inputs.get("registration_capacity_missing") is True
+                before_shadow = run_scoring_shadow(schema=schema, ciks=[cik], max_ciks=1)
+                assert "registration_capacity_missing" in before_shadow.results[0].missing_inputs
                 
                 # Hydrate registration with capacity
                 provider = FakeTextProvider({
@@ -368,13 +374,12 @@ class TestScoringGateIntegration:
                 reg_after = schema.get_registration_by_id(reg_id)
                 assert reg_after["total_shares_registered"] == 8_736_422.0
                 
-                # Critical: verify dilution_scores unchanged
-                after_count = schema._conn.execute(
-                    "SELECT COUNT(*) FROM dilution_scores"
-                ).fetchone()[0]
-                assert after_count == 1
-                
-                print("Note: In production, scoring-shadow would now re-evaluate and clear registration_capacity_missing")
+                after_shadow = run_scoring_shadow(schema=schema, ciks=[cik], max_ciks=1)
+                assert "registration_capacity_missing" not in after_shadow.results[0].missing_inputs
+                assert before_shadow.before_score_rows == after_shadow.before_score_rows
+                assert before_shadow.after_score_rows == after_shadow.after_score_rows
+                assert before_shadow.before_score_fingerprints == after_shadow.before_score_fingerprints
+                assert before_shadow.after_score_fingerprints == after_shadow.after_score_fingerprints
             
             finally:
                 schema.close()

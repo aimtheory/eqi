@@ -26,13 +26,14 @@ _AGGREGATE_OFFERING_PRICE_RE = re.compile(
     re.IGNORECASE
 )
 _UP_TO_OFFERING_PRICE_WITH_CONTEXT_RE = re.compile(
-    r"up\s+to\s+\$?([\d,]+(?:\.\d+)?)\s*(million|billion)?\s+(?:in\s+)?(?:securities|(?:common\s+)?shares\s+(?:of\s+)?(?:common\s+)?stock)",
+    r"up\s+to\s+\$([\d,]+(?:\.\d+)?)\s*(million|billion)?\s+(?:in\s+)?(?:securities|offering|aggregate\s+offering\s+price)",
     re.IGNORECASE
 )
 _PRICE_PER_SHARE_RE = re.compile(
-    r"(?:\$(\d+(?:\.\d{2})?)\s+per\s+share|price\s+per\s+share\s+of\s+\$(\d+(?:\.\d{2})?))",
+    r"(?:offering\s+price\s+(?:is|of|at)?\s*\$(\d+(?:\.\d{1,4})?)\s+per\s+share|price\s+per\s+share\s+of\s+\$(\d+(?:\.\d{1,4})?)|offered\s+at\s+\$(\d+(?:\.\d{1,4})?)\s+per\s+share)",
     re.IGNORECASE
 )
+_GENERIC_PER_SHARE_PRICE_RE = re.compile(r"\$(\d+(?:\.\d{1,4})?)\s+per\s+share", re.IGNORECASE)
 _TOTAL_SHARES_REGISTERED_RE = re.compile(
     r"(?:a\s+total\s+of\s+)?([\d,]+)\s+(?:common\s+)?shares\s+(?:are\s+)?registered",
     re.IGNORECASE
@@ -107,10 +108,14 @@ class FinancingTermsExtractor:
         
         # Try to extract price per share
         price_match = _PRICE_PER_SHARE_RE.search(text)
+        if not price_match:
+            generic_price_match = _GENERIC_PER_SHARE_PRICE_RE.search(text)
+            if generic_price_match and self._is_offering_price_context(text, generic_price_match.start(), generic_price_match.end()):
+                price_match = generic_price_match
         if price_match:
             try:
                 # Handle multiple groups (different pattern variations)
-                price_str = price_match.group(1) or price_match.group(2)
+                price_str = next((group for group in price_match.groups() if group), None)
                 if price_str:
                     price_per_share = float(price_str)
                     snippets.append(price_match.group(0)[:100])
@@ -209,6 +214,17 @@ class FinancingTermsExtractor:
         elif unit_lower == "billion":
             return num * 1_000_000_000.0
         return num
+
+    @staticmethod
+    def _is_offering_price_context(text: str, start: int, end: int) -> bool:
+        window_start = max(0, start - 120)
+        window_end = min(len(text), end + 120)
+        context = text[window_start:window_end].lower()
+        has_offering_context = any(
+            token in context for token in ("offering", "securities", "at-the-market", "atm program")
+        )
+        has_warrant_context = any(token in context for token in ("warrant", "exercise price", "warrants to purchase"))
+        return has_offering_context and not has_warrant_context
 
 
 class CacheBasedTextProvider:
