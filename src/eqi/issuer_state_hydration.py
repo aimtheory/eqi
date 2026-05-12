@@ -4,7 +4,11 @@ from dataclasses import asdict, dataclass
 import json
 from typing import Any
 
+from eqi.cache import CacheStore
+from eqi.config import load_settings
 from eqi.dilution_schema import DilutionSchema
+from eqi.issuer_cash_hydration import CashBurnCanonical, CanonicalFact, hydrate_cash_burn_for_cik
+from eqi.sec_client import SecClient
 
 
 @dataclass(frozen=True)
@@ -35,6 +39,11 @@ class IssuerStateHydrationResult:
     state_id: int | None
     shares_outstanding: float | None
     shares_authorized: float | None
+    cash_on_hand: float | None = None
+    burn_rate: float | None = None
+    cash_runway_months: float | None = None
+    cash_source_accession: str | None = None
+    burn_source_accession: str | None = None
 
 
 @dataclass(frozen=True)
@@ -54,6 +63,7 @@ def run_issuer_state_hydration(
     ciks: list[str] | None = None,
     accessions: list[str] | None = None,
     max_ciks: int | None = None,
+    sec_client: SecClient | None = None,
 ) -> IssuerStateHydrationReport:
     max_value = _positive_int(max_ciks)
     explicit_ciks = _unique_normalized_strings(ciks or [])
@@ -90,6 +100,26 @@ def run_issuer_state_hydration(
             existing_provenance_json=merged.get("hydration_provenance_json"),
         )
 
+        cash_burn = _cash_burn_canonical_for_candidate(candidate.cik, sec_client=sec_client)
+        if cash_burn is not None:
+            merged["cash_on_hand"] = cash_burn.cash_fact.value
+            merged["burn_rate"] = cash_burn.burn_rate
+            merged["cash_runway_months"] = cash_burn.runway_months
+            merged["hydration_provenance_json"] = _hydration_provenance(
+                candidate,
+                existing_provenance_json=merged.get("hydration_provenance_json"),
+                cash_burn=cash_burn,
+            )
+        else:
+            merged["cash_on_hand"] = None
+            merged["burn_rate"] = None
+            merged["cash_runway_months"] = None
+            merged["hydration_provenance_json"] = _hydration_provenance(
+                candidate,
+                existing_provenance_json=merged.get("hydration_provenance_json"),
+                cash_burn_missing=True,
+            )
+
         state_id = schema.upsert_issuer_state_if_changed(candidate.cik, ticker, merged)
         latest = schema.get_latest_issuer_state(candidate.cik)
         action = "inserted_or_updated"
@@ -104,6 +134,11 @@ def run_issuer_state_hydration(
                 state_id=state_id,
                 shares_outstanding=merged["shares_outstanding"],
                 shares_authorized=merged["shares_authorized"],
+                cash_on_hand=_maybe_float(merged.get("cash_on_hand")),
+                burn_rate=_maybe_float(merged.get("burn_rate")),
+                cash_runway_months=_maybe_float(merged.get("cash_runway_months")),
+                cash_source_accession=(cash_burn.cash_fact.accession if cash_burn is not None else None),
+                burn_source_accession=(cash_burn.ocf_fact.accession if cash_burn is not None else None),
             )
         )
 
@@ -126,11 +161,13 @@ def _select_candidates(
     accessions: list[str],
     max_ciks: int | None,
 ) -> list[IssuerStateHydrationCandidate]:
+    explicit_selection = bool(ciks or accessions)
     where = [
         "effective_until IS NULL",
         "ticker IS NOT NULL",
-        "(shares_outstanding IS NOT NULL OR shares_authorized IS NOT NULL)",
     ]
+    if not explicit_selection:
+        where.append("(shares_outstanding IS NOT NULL OR shares_authorized IS NOT NULL)")
     params: list[Any] = []
     if ciks:
         placeholders = ",".join("?" for _ in ciks)
@@ -222,11 +259,26 @@ def _select_candidates(
             )
         by_cik[cik] = current
 
-    selected = [
-        by_cik[cik]
-        for cik in sorted(by_cik.keys())
-        if by_cik[cik].shares_outstanding_source is not None or by_cik[cik].shares_authorized_source is not None
-    ]
+    for explicit_cik in ciks:
+        if explicit_cik in by_cik:
+            continue
+        latest = schema.get_latest_issuer_state(explicit_cik)
+        ticker = str((latest or {}).get("ticker") or "").strip().upper() or explicit_cik
+        by_cik[explicit_cik] = IssuerStateHydrationCandidate(
+            cik=explicit_cik,
+            ticker=ticker,
+            shares_outstanding_source=None,
+            shares_authorized_source=None,
+        )
+
+    if explicit_selection:
+        selected = [by_cik[cik] for cik in sorted(by_cik.keys())]
+    else:
+        selected = [
+            by_cik[cik]
+            for cik in sorted(by_cik.keys())
+            if by_cik[cik].shares_outstanding_source is not None or by_cik[cik].shares_authorized_source is not None
+        ]
     if max_ciks is not None:
         return selected[:max_ciks]
     return selected
@@ -236,12 +288,18 @@ def _hydration_provenance(
     candidate: IssuerStateHydrationCandidate,
     *,
     existing_provenance_json: Any,
+    cash_burn: CashBurnCanonical | None = None,
+    cash_burn_missing: bool = False,
 ) -> str:
     existing_fields = _existing_field_provenance(existing_provenance_json)
     source_outstanding = candidate.shares_outstanding_source
     source_authorized = candidate.shares_authorized_source
     payload = {
-        "hydration_source": "filing_events_shares_v1",
+        "hydration_source": "issuer_state_hydration_v2",
+        "component_sources": {
+            "shares": "filing_events_shares_v1",
+            "cash_burn": "sec_companyfacts_v1",
+        },
         "fields": {
             "shares_outstanding": _merged_field_provenance(
                 source=source_outstanding,
@@ -252,6 +310,24 @@ def _hydration_provenance(
                 source=source_authorized,
                 existing_field_provenance=existing_fields.get("shares_authorized"),
                 field_name="shares_authorized",
+            ),
+            "cash_on_hand": _merged_cash_field_provenance(
+                source=(cash_burn.cash_fact if cash_burn is not None else None),
+                existing_field_provenance=existing_fields.get("cash_on_hand"),
+                field_name="cash_on_hand",
+                missing=cash_burn_missing,
+            ),
+            "burn_rate": _merged_cash_field_provenance(
+                source=(cash_burn.ocf_fact if cash_burn is not None else None),
+                existing_field_provenance=existing_fields.get("burn_rate"),
+                field_name="burn_rate",
+                missing=cash_burn_missing,
+            ),
+            "cash_runway_months": _merged_cash_field_provenance(
+                source=(cash_burn.ocf_fact if cash_burn is not None else None),
+                existing_field_provenance=existing_fields.get("cash_runway_months"),
+                field_name="cash_runway_months",
+                missing=cash_burn_missing,
             ),
         },
     }
@@ -303,6 +379,68 @@ def _field_source_payload(source: ShareFieldSource | None) -> dict[str, Any] | N
         "source_discovered_at": source.discovered_at,
         "source_tag": source.tag_used,
     }
+
+
+def _merged_cash_field_provenance(
+    *,
+    source: CanonicalFact | None,
+    existing_field_provenance: Any,
+    field_name: str,
+    missing: bool = False,
+) -> dict[str, Any] | None:
+    source_payload = _cash_source_payload(source)
+    if source_payload is not None:
+        return source_payload
+    if missing:
+        return {
+            "source_system": "sec_companyfacts",
+            "source": "canonical_fact_missing",
+            "field": field_name,
+        }
+    if isinstance(existing_field_provenance, dict):
+        return existing_field_provenance
+    return {
+        "source": "preserved_existing",
+        "field": field_name,
+    }
+
+
+def _cash_source_payload(source: CanonicalFact | None) -> dict[str, Any] | None:
+    if source is None:
+        return None
+    return {
+        "source_system": "sec_companyfacts",
+        "source_cik": source.cik,
+        "source_taxonomy_tag": source.taxonomy_tag,
+        "source_unit": source.unit,
+        "source_value": source.value,
+        "source_start": source.start,
+        "source_end": source.end,
+        "source_accession": source.accession,
+        "source_form": source.form,
+        "source_filed_date": source.filed,
+        "source_fiscal_year": source.fiscal_year,
+        "source_fiscal_period": source.fiscal_period,
+        "source_frame": source.frame,
+    }
+
+
+def _cash_burn_canonical_for_candidate(cik: str, *, sec_client: SecClient | None) -> CashBurnCanonical | None:
+    client = sec_client
+    close_client_cache = False
+    cache: CacheStore | None = None
+    if client is None:
+        settings = load_settings()
+        cache = CacheStore(settings.cache_db_path)
+        client = SecClient(settings=settings, cache=cache)
+        close_client_cache = True
+    try:
+        return hydrate_cash_burn_for_cik(sec_client=client, cik=cik)
+    finally:
+        if close_client_cache:
+            # SecClient does not own cache lifecycle; close local cache we created.
+            assert cache is not None
+            cache.close()
 
 
 def _merged_share_value(*, existing: float | None, sourced: float | None) -> float | None:

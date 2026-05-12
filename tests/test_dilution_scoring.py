@@ -114,6 +114,12 @@ def test_cash_need_score_missing_and_high(tmp_path: Path) -> None:
         score = engine.score_cash_need("0000123456")
         assert score["score"] == 100.0
         assert score["rating"] == "High"
+
+        _seed_issuer(schema, cik="0000123000", ticker="ZERO", cash_on_hand=100.0, burn_rate=0.0)
+        no_burn = engine.score_cash_need("0000123000")
+        assert no_burn["score"] == 0.0
+        assert no_burn["rating"] == "Low"
+        assert no_burn["details"]["reason"] == "no_burn"
     finally:
         schema.close()
 
