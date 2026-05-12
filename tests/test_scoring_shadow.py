@@ -208,6 +208,51 @@ def test_scoring_shadow_keeps_stop_line_when_outstanding_present_but_terms_missi
         schema.close()
 
 
+def test_scoring_shadow_accepts_principal_only_convertible_without_fabricated_price(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_issuer(schema)
+        schema.insert_convertible(
+            "0000123456",
+            "ACME",
+            "0000000000-26-700004",
+            "2026-01-01",
+            principal_amount=615_000.0,
+            conversion_price=None,
+            conversion_ratio=None,
+            maturity_date=None,
+            extracted_facts_json='{"convertible_principal":615000,"conversion_terms":"formula/floor terms not deterministically numeric"}',
+        )
+
+        report = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
+
+        assert "convertible_conversion_price_missing" not in report.results[0].missing_inputs
+        assert "convertible_terms_missing" not in report.results[0].missing_inputs
+    finally:
+        schema.close()
+
+
+def test_scoring_shadow_stops_when_convertible_row_has_no_canonical_terms(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_issuer(schema)
+        schema.insert_convertible(
+            "0000123456",
+            "ACME",
+            "0000000000-26-700005",
+            "2026-01-01",
+        )
+
+        report = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
+
+        assert "convertible_terms_missing" in report.results[0].missing_inputs
+        required = [finding for finding in report.findings if finding.code == "required_inputs_missing"]
+        assert required
+        assert report.stop_the_line is True
+    finally:
+        schema.close()
+
+
 def test_scoring_shadow_validation_stops_on_non_idempotent_candidate_output() -> None:
     result = ScoringShadowResult(
         cik="0000123456",
