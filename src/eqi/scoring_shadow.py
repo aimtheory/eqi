@@ -271,7 +271,8 @@ def _score_shadow_results(
 
 
 def _candidate_snapshot(candidate: dict[str, Any]) -> dict[str, Any]:
-    sub_scores_raw = candidate.get("sub_scores") if isinstance(candidate.get("sub_scores"), dict) else {}
+    raw_sub_scores = candidate.get("sub_scores")
+    sub_scores_raw: dict[str, Any] = raw_sub_scores if isinstance(raw_sub_scores, dict) else {}
     sub_scores = {
         key: {
             "score": payload.get("score") if isinstance(payload, dict) else None,
@@ -368,9 +369,20 @@ def _missing_inputs(schema: DilutionSchema, cik: str) -> list[str]:
         missing.append("registration_capacity_missing")
     if warrants and not any(_maybe_float(row.get("shares_underlying")) for row in warrants):
         missing.append("warrant_underlying_missing")
-    if convertibles and not any(_maybe_float(row.get("conversion_price")) for row in convertibles):
-        missing.append("convertible_conversion_price_missing")
+    if convertibles and not any(_has_convertible_canonical_terms(row) for row in convertibles):
+        missing.append("convertible_terms_missing")
     return missing
+
+
+def _has_convertible_canonical_terms(row: dict[str, Any]) -> bool:
+    return any(
+        (
+            _maybe_float(row.get("conversion_price")) is not None,
+            _maybe_float(row.get("conversion_ratio")) is not None,
+            _maybe_float(row.get("principal_amount")) is not None,
+            bool(str(row.get("maturity_date") or "").strip()),
+        )
+    )
 
 
 def _sub_score_deltas(previous: dict[str, Any] | None, candidate: dict[str, Any]) -> dict[str, dict[str, Any]]:
