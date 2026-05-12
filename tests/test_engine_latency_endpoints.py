@@ -35,6 +35,22 @@ def _seed_data(cache: CacheStore, schema: DilutionSchema) -> None:
     assert inserted is not None
 
 
+def _seed_ticker_without_dilution_score(cache: CacheStore) -> None:
+    cache.insert_filing_event(
+        {
+            "accession": "0000000000-26-000002",
+            "cik": "0000654321",
+            "ticker": "NOSCORE",
+            "form_type": "S-1",
+            "filed_date": "2026-05-10",
+            "updated_at": "2026-05-10T12:30:00Z",
+            "index_url": "https://example.com/noscore-s1",
+            "company_name": "NOSCORE CORP",
+            "title": "S-1 Registration Statement",
+        }
+    )
+
+
 def _p95(values: list[float]) -> float:
     ordered = sorted(values)
     if not ordered:
@@ -79,6 +95,7 @@ def test_engine_facing_endpoint_errors_are_explicit_and_bounded(tmp_path: Path) 
     cache = CacheStore(db_path)
     schema = DilutionSchema(db_path)
     try:
+        _seed_ticker_without_dilution_score(cache)
         app = create_app()
         app.dependency_overrides[get_cache] = lambda: cache
         app.dependency_overrides[create_app.__globals__["get_dilution_schema"]] = lambda: schema
@@ -88,6 +105,13 @@ def test_engine_facing_endpoint_errors_are_explicit_and_bounded(tmp_path: Path) 
         missing = client.get("/api/v1/dilution/UNKNOWN/current")
         elapsed = time.perf_counter() - started
         assert missing.status_code == 404
+        assert elapsed <= 2.0
+
+        started = time.perf_counter()
+        no_score = client.get("/api/v1/dilution/NOSCORE/current")
+        elapsed = time.perf_counter() - started
+        assert no_score.status_code == 404
+        assert no_score.json()["detail"] == "No dilution score found"
         assert elapsed <= 2.0
 
         started = time.perf_counter()
