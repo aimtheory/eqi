@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import threading
 import time
 from typing import Any, Callable, TypeVar
 
@@ -12,6 +13,8 @@ _STATE_SUFFIX_RE = re.compile(r"\s*[\\/]{1}([A-Z]{2})[\\/]{1}\s*$")
 _SQLITE_BUSY_TIMEOUT_MS = 1500
 _SQLITE_WRITE_RETRY_DELAYS_SECONDS = (0.05, 0.1, 0.2, 0.4, 0.8)
 _T = TypeVar("_T")
+_SCHEMA_INIT_LOCK = threading.Lock()
+_SCHEMA_INITIALIZED_DB_PATHS: set[str] = set()
 
 
 def _canonical_json_sha256(payload: Any) -> str:
@@ -39,6 +42,7 @@ def _normalize_company_name(value: Any) -> Any:
 
 class CacheStore:
     def __init__(self, db_path: str) -> None:
+        self.ensure_schema_initialized(db_path)
         self._conn = sqlite3.connect(
             db_path,
             check_same_thread=False,
@@ -49,7 +53,28 @@ class CacheStore:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
         self._conn.execute("PRAGMA synchronous=NORMAL")
-        self._init_schema()
+
+    @classmethod
+    def ensure_schema_initialized(cls, db_path: str) -> None:
+        if db_path in _SCHEMA_INITIALIZED_DB_PATHS:
+            return
+        with _SCHEMA_INIT_LOCK:
+            if db_path in _SCHEMA_INITIALIZED_DB_PATHS:
+                return
+            conn = sqlite3.connect(
+                db_path,
+                check_same_thread=False,
+                timeout=max(5.0, _SQLITE_BUSY_TIMEOUT_MS / 1000.0),
+            )
+            try:
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
+                conn.execute("PRAGMA synchronous=NORMAL")
+                cls._init_schema_on_conn(conn)
+            finally:
+                conn.close()
+            _SCHEMA_INITIALIZED_DB_PATHS.add(db_path)
 
     def _retry_locked_write(self, op: Callable[[], _T]) -> _T:
         for attempt in range(len(_SQLITE_WRITE_RETRY_DELAYS_SECONDS) + 1):
@@ -70,11 +95,12 @@ class CacheStore:
 
         return self._retry_locked_write(op)
 
-    def _init_schema(self) -> None:
+    @classmethod
+    def _init_schema_on_conn(cls, conn: sqlite3.Connection) -> None:
         from importlib import import_module
 
-        import_module("eqi.dilution_schema").DilutionSchema._init_schema_on_conn(self._conn)
-        self._conn.execute(
+        import_module("eqi.dilution_schema").DilutionSchema._init_schema_on_conn(conn)
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS cache_entries (
                 cache_key TEXT PRIMARY KEY,
@@ -84,7 +110,7 @@ class CacheStore:
             )
             """
         )
-        self._conn.execute(
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS app_state (
                 state_key TEXT PRIMARY KEY,
@@ -93,7 +119,7 @@ class CacheStore:
             )
             """
         )
-        self._conn.execute(
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS filing_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -121,7 +147,7 @@ class CacheStore:
             )
             """
         )
-        self._conn.execute(
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS filing_documents (
                 accession TEXT PRIMARY KEY,
@@ -144,7 +170,7 @@ class CacheStore:
             """
         )
         # Auth/account tables live alongside the cache and event store for now.
-        self._conn.execute(
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,7 +182,7 @@ class CacheStore:
             )
             """
         )
-        self._conn.execute(
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS user_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -169,7 +195,7 @@ class CacheStore:
             )
             """
         )
-        self._conn.execute(
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS api_keys (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -183,43 +209,48 @@ class CacheStore:
             )
             """
         )
-        self._conn.execute(
+        conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_filing_events_discovered_at ON filing_events(discovered_at DESC)"
         )
-        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_events_ticker ON filing_events(ticker)")
-        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_documents_status ON filing_documents(status)")
-        self._conn.execute(
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_events_ticker ON filing_events(ticker)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_documents_status ON filing_documents(status)")
+        conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_filing_documents_next_retry_at ON filing_documents(next_retry_at)"
         )
-        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id)")
-        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id)")
-        self._migrate_filing_events_schema_if_needed()
-        self._migrate_filing_events_extracted_facts_column_if_needed()
-        self._conn.execute(
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id)")
+        cls._migrate_filing_events_schema_if_needed_on_conn(conn)
+        cls._migrate_filing_events_extracted_facts_column_if_needed_on_conn(conn)
+        conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_filing_events_current_recent ON filing_events(effective_until, discovered_at DESC, id DESC)"
         )
-        self._conn.execute(
+        conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_filing_events_ticker_current_recent ON filing_events(ticker, effective_until, discovered_at DESC, id DESC)"
         )
-        self._conn.execute(
+        conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_filing_events_pit ON filing_events(cik, effective_from, effective_until)"
         )
-        self._conn.commit()
+        conn.commit()
 
-    def _filing_events_columns(self) -> set[str]:
-        rows = self._conn.execute("PRAGMA table_info(filing_events)").fetchall()
+    @staticmethod
+    def _filing_events_columns_on_conn(conn: sqlite3.Connection) -> set[str]:
+        rows = conn.execute("PRAGMA table_info(filing_events)").fetchall()
         return {str(row["name"]) for row in rows if row and row["name"]}
 
-    def _migrate_filing_events_schema_if_needed(self) -> None:
-        cols = self._filing_events_columns()
+    def _filing_events_columns(self) -> set[str]:
+        return self._filing_events_columns_on_conn(self._conn)
+
+    @staticmethod
+    def _migrate_filing_events_schema_if_needed_on_conn(conn: sqlite3.Connection) -> None:
+        cols = CacheStore._filing_events_columns_on_conn(conn)
         if not cols:
             return
         required = {"version", "effective_from", "effective_until", "superseded_by"}
         if required.issubset(cols):
             return
 
-        self._conn.execute("DROP TABLE IF EXISTS filing_events_v2")
-        self._conn.execute(
+        conn.execute("DROP TABLE IF EXISTS filing_events_v2")
+        conn.execute(
             """
             CREATE TABLE filing_events_v2 (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -247,7 +278,7 @@ class CacheStore:
             )
             """
         )
-        self._conn.execute(
+        conn.execute(
             """
             INSERT INTO filing_events_v2 (
                 id,
@@ -298,8 +329,8 @@ class CacheStore:
             ORDER BY id ASC
             """
         )
-        self._conn.execute("DROP TABLE filing_events")
-        self._conn.execute("ALTER TABLE filing_events_v2 RENAME TO filing_events")
+        conn.execute("DROP TABLE filing_events")
+        conn.execute("ALTER TABLE filing_events_v2 RENAME TO filing_events")
 
     def get_state(self, key: str) -> Any | None:
         row = self._conn.execute(
@@ -2367,11 +2398,12 @@ class CacheStore:
             }
         )
 
-    def _migrate_filing_events_extracted_facts_column_if_needed(self) -> None:
-        cols = self._filing_events_columns()
+    @staticmethod
+    def _migrate_filing_events_extracted_facts_column_if_needed_on_conn(conn: sqlite3.Connection) -> None:
+        cols = CacheStore._filing_events_columns_on_conn(conn)
         if not cols or "extracted_facts_json" in cols:
             return
-        self._conn.execute("ALTER TABLE filing_events ADD COLUMN extracted_facts_json TEXT")
+        conn.execute("ALTER TABLE filing_events ADD COLUMN extracted_facts_json TEXT")
 
     def insert_filing_event_extracted_facts_version(self, event: dict[str, Any]) -> int | None:
         accession = (event.get("accession") or "").strip()

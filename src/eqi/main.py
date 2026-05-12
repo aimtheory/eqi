@@ -324,6 +324,14 @@ def create_app() -> FastAPI:
     docs_stop = threading.Event()
     status_stop = threading.Event()
 
+    @app.on_event("startup")
+    def initialize_cache_schema() -> None:
+        settings = load_settings()
+        started = time.monotonic()
+        CacheStore.ensure_schema_initialized(settings.cache_db_path)
+        DilutionSchema.ensure_schema_initialized(settings.cache_db_path)
+        LOGGER.info("Initialized EQI cache schema in %.3fs", time.monotonic() - started)
+
     def _get_session_user(
         request: Request,
         *,

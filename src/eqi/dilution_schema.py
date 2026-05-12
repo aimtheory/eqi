@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from typing import Any, Callable, TypeVar
 
 _SQLITE_BUSY_TIMEOUT_MS = 1500
 _SQLITE_WRITE_RETRY_DELAYS_SECONDS = (0.05, 0.1, 0.2, 0.4, 0.8)
 _T = TypeVar("_T")
+_SCHEMA_INIT_LOCK = threading.Lock()
+_SCHEMA_INITIALIZED_DB_PATHS: set[str] = set()
 
 
 def _is_locked_operational_error(exc: sqlite3.OperationalError) -> bool:
@@ -17,6 +20,7 @@ def _is_locked_operational_error(exc: sqlite3.OperationalError) -> bool:
 
 class DilutionSchema:
     def __init__(self, db_path: str) -> None:
+        self.ensure_schema_initialized(db_path)
         self._conn = sqlite3.connect(
             db_path,
             check_same_thread=False,
@@ -26,7 +30,28 @@ class DilutionSchema:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
         self._conn.execute("PRAGMA synchronous=NORMAL")
-        self._init_schema()
+
+    @classmethod
+    def ensure_schema_initialized(cls, db_path: str) -> None:
+        if db_path in _SCHEMA_INITIALIZED_DB_PATHS:
+            return
+        with _SCHEMA_INIT_LOCK:
+            if db_path in _SCHEMA_INITIALIZED_DB_PATHS:
+                return
+            conn = sqlite3.connect(
+                db_path,
+                check_same_thread=False,
+                timeout=max(5.0, _SQLITE_BUSY_TIMEOUT_MS / 1000.0),
+            )
+            try:
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
+                conn.execute("PRAGMA synchronous=NORMAL")
+                cls._init_schema_on_conn(conn)
+            finally:
+                conn.close()
+            _SCHEMA_INITIALIZED_DB_PATHS.add(db_path)
 
     @staticmethod
     def _init_schema_on_conn(conn: sqlite3.Connection) -> None:
