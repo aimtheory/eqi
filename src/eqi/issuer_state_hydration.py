@@ -85,7 +85,10 @@ def run_issuer_state_hydration(
             existing=_maybe_float(merged.get("shares_authorized")),
             sourced=(candidate.shares_authorized_source.value if candidate.shares_authorized_source else None),
         )
-        merged["hydration_provenance_json"] = _hydration_provenance(candidate)
+        merged["hydration_provenance_json"] = _hydration_provenance(
+            candidate,
+            existing_provenance_json=merged.get("hydration_provenance_json"),
+        )
 
         state_id = schema.upsert_issuer_state_if_changed(candidate.cik, ticker, merged)
         latest = schema.get_latest_issuer_state(candidate.cik)
@@ -229,17 +232,62 @@ def _select_candidates(
     return selected
 
 
-def _hydration_provenance(candidate: IssuerStateHydrationCandidate) -> str:
+def _hydration_provenance(
+    candidate: IssuerStateHydrationCandidate,
+    *,
+    existing_provenance_json: Any,
+) -> str:
+    existing_fields = _existing_field_provenance(existing_provenance_json)
     source_outstanding = candidate.shares_outstanding_source
     source_authorized = candidate.shares_authorized_source
     payload = {
         "hydration_source": "filing_events_shares_v1",
         "fields": {
-            "shares_outstanding": _field_source_payload(source_outstanding),
-            "shares_authorized": _field_source_payload(source_authorized),
+            "shares_outstanding": _merged_field_provenance(
+                source=source_outstanding,
+                existing_field_provenance=existing_fields.get("shares_outstanding"),
+                field_name="shares_outstanding",
+            ),
+            "shares_authorized": _merged_field_provenance(
+                source=source_authorized,
+                existing_field_provenance=existing_fields.get("shares_authorized"),
+                field_name="shares_authorized",
+            ),
         },
     }
     return json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+
+
+def _existing_field_provenance(existing_provenance_json: Any) -> dict[str, Any]:
+    if not isinstance(existing_provenance_json, str) or not existing_provenance_json.strip():
+        return {}
+    try:
+        payload = json.loads(existing_provenance_json)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    fields = payload.get("fields")
+    if not isinstance(fields, dict):
+        return {}
+    return fields
+
+
+def _merged_field_provenance(
+    *,
+    source: ShareFieldSource | None,
+    existing_field_provenance: Any,
+    field_name: str,
+) -> dict[str, Any] | None:
+    source_payload = _field_source_payload(source)
+    if source_payload is not None:
+        return source_payload
+    if isinstance(existing_field_provenance, dict):
+        return existing_field_provenance
+    return {
+        "source": "preserved_existing",
+        "field": field_name,
+    }
 
 
 def _field_source_payload(source: ShareFieldSource | None) -> dict[str, Any] | None:
