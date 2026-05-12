@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "issue_url": "https://gitea.quantifai.aimtheory.com/quantifai/eqi/issues/74",
+  "goal": "Implement bounded canonical financing terms hydrator for offering terms and registration capacity from cached filing text only",
+  "non_goals": [],
+  "acceptance_criteria": [
+    "Add decoupled hydrator module with bounded selectors and dry-run report",
+    "Update only offerings and registrations canonical fields with conservative full-quality extraction and provenance",
+    "Add tests for extraction, bounded behavior, idempotence, no-op reruns, and no dilution_scores mutation"
+  ],
+  "proof_plan": [
+    "Run targeted pytest for hydrator and scoring shadow interactions",
+    "Run full pytest suite if feasible"
+  ],
+  "allowed_paths": [
+    "src/eqi",
+    "tests"
+  ],
+  "locked_at": "2026-05-12T01:06:51Z",
+  "updated_at": "2026-05-12T01:06:51Z"
+}

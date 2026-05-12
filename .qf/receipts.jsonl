@@ -1,0 +1,2 @@
+{"time":"2026-05-12T01:06:43Z","kind":"issue_claim","state":"issue_claimed","ok":true,"summary":"claimed issue 74","ref":"https://gitea.quantifai.aimtheory.com/quantifai/eqi/issues/74","source":"local"}
+{"time":"2026-05-12T01:06:51Z","kind":"scope_lock","state":"scope_locked","ok":true,"summary":"locked scope with 2 allowed path(s)","ref":"https://gitea.quantifai.aimtheory.com/quantifai/eqi/issues/74","source":"local"}

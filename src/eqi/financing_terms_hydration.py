@@ -1,0 +1,657 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import json
+import logging
+import re
+import time
+from typing import Any, Protocol
+
+from eqi.cache import CacheStore
+from eqi.dilution_schema import DilutionSchema
+
+
+LOGGER = logging.getLogger(__name__)
+
+# Parser version identifier for provenance tracking
+_PARSER_VERSION = "financing_terms_hydrator_v1"
+
+# Regex patterns for offerings and registrations
+_SHARES_OFFERED_RE = re.compile(
+    r"(?:offering\s+(?:of|consists\s+of)|offering|shares?\s+offered)\s+(?:are\s+)?(?:up\s+to\s+)?([\d,]+)\s+(?:common\s+)?shares",
+    re.IGNORECASE
+)
+_AGGREGATE_OFFERING_PRICE_RE = re.compile(
+    r"aggregate\s+offering\s+price\s+(?:is|of|at)?\s*:?\s*\$?([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    re.IGNORECASE
+)
+_UP_TO_OFFERING_PRICE_WITH_CONTEXT_RE = re.compile(
+    r"up\s+to\s+\$?([\d,]+(?:\.\d+)?)\s*(million|billion)?\s+(?:in\s+)?(?:securities|(?:common\s+)?shares\s+(?:of\s+)?(?:common\s+)?stock)",
+    re.IGNORECASE
+)
+_PRICE_PER_SHARE_RE = re.compile(
+    r"(?:\$(\d+(?:\.\d{2})?)\s+per\s+share|price\s+per\s+share\s+of\s+\$(\d+(?:\.\d{2})?))",
+    re.IGNORECASE
+)
+_TOTAL_SHARES_REGISTERED_RE = re.compile(
+    r"(?:a\s+total\s+of\s+)?([\d,]+)\s+(?:common\s+)?shares\s+(?:are\s+)?registered",
+    re.IGNORECASE
+)
+_MAXIMUM_AGGREGATE_OFFERING_RE = re.compile(
+    r"maximum\s+aggregate\s+offering\s+price\s+(?:is|of|at)?\s*:?\s*\$?([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    re.IGNORECASE
+)
+_RESALE_SHELF_SHARES_RE = re.compile(
+    r"([\d,]+)\s+(?:common\s+)?shares\s+(?:issuable\s+upon\s+exercise|for\s+resale)",
+    re.IGNORECASE
+)
+
+
+class TextProvider(Protocol):
+    """Protocol for fetching filing text by accession."""
+    def fetch_text(self, accession: str) -> str | None: ...
+
+
+@dataclass(frozen=True)
+class ParsedOfferingTerms:
+    """Extracted offering terms from filing text."""
+    shares_offered: float | None = None
+    price_per_share: float | None = None
+    gross_proceeds: float | None = None
+    confidence: float = 0.0
+    matched_snippets: list[str] | None = None
+
+
+@dataclass(frozen=True)
+class ParsedRegistrationCapacity:
+    """Extracted registration capacity from filing text."""
+    total_shares_registered: float | None = None
+    confidence: float = 0.0
+    matched_snippets: list[str] | None = None
+
+
+@dataclass(frozen=True)
+class FinancingTermsProvenance:
+    """Provenance metadata for financing terms extraction."""
+    parser_version: str
+    source_accession: str
+    source_form: str | None
+    source_filed_date: str | None
+    source_type: str
+    matched_snippets: list[str]
+    extracted_fields: dict[str, Any]
+    confidence: float
+
+
+class FinancingTermsExtractor:
+    """Deterministic extractor for financing terms from filing text."""
+    
+    def extract_offering_terms(self, text: str) -> ParsedOfferingTerms:
+        """Extract offering shares, price per share, and gross proceeds."""
+        if not text:
+            return ParsedOfferingTerms()
+        
+        snippets: list[str] = []
+        shares_offered = None
+        price_per_share = None
+        gross_proceeds = None
+        
+        # Try to extract shares offered
+        shares_match = _SHARES_OFFERED_RE.search(text)
+        if shares_match:
+            try:
+                shares_offered = self._parse_number(shares_match.group(1))
+                snippets.append(shares_match.group(0)[:100])
+            except (ValueError, TypeError):
+                pass
+        
+        # Try to extract price per share
+        price_match = _PRICE_PER_SHARE_RE.search(text)
+        if price_match:
+            try:
+                # Handle multiple groups (different pattern variations)
+                price_str = price_match.group(1) or price_match.group(2)
+                if price_str:
+                    price_per_share = float(price_str)
+                    snippets.append(price_match.group(0)[:100])
+            except (ValueError, TypeError):
+                pass
+        
+        # Try to extract gross proceeds (aggregate offering price)
+        # First try explicit aggregate offering price, then context-aware "up to" with securities/shares context
+        gross_match = _AGGREGATE_OFFERING_PRICE_RE.search(text)
+        if not gross_match:
+            # Only use "up to $X" if it has explicit securities/shares context (not bare share count)
+            gross_match = _UP_TO_OFFERING_PRICE_WITH_CONTEXT_RE.search(text)
+        
+        if gross_match:
+            try:
+                gross_proceeds = self._parse_number_with_multiplier(
+                    gross_match.group(1),
+                    gross_match.group(2) if gross_match.lastindex >= 2 else None
+                )
+                snippets.append(gross_match.group(0)[:100])
+            except (ValueError, TypeError):
+                pass
+        
+        # Compute confidence based on completeness
+        confidence = 0.0
+        fields_found = sum(1 for v in [shares_offered, price_per_share, gross_proceeds] if v is not None)
+        if fields_found > 0:
+            confidence = 0.5 + (0.15 * fields_found)
+        
+        return ParsedOfferingTerms(
+            shares_offered=shares_offered,
+            price_per_share=price_per_share,
+            gross_proceeds=gross_proceeds,
+            confidence=confidence,
+            matched_snippets=snippets if snippets else None
+        )
+    
+    def extract_registration_capacity(self, text: str) -> ParsedRegistrationCapacity:
+        """Extract total shares registered or registration capacity."""
+        if not text:
+            return ParsedRegistrationCapacity()
+        
+        snippets: list[str] = []
+        total_shares_registered = None
+        
+        # Try maximum aggregate offering price first (shelf capacity)
+        max_match = _MAXIMUM_AGGREGATE_OFFERING_RE.search(text)
+        if max_match:
+            # This is a dollar amount, not shares; skip for registration total_shares_registered
+            pass
+        
+        # Try total shares registered
+        shares_match = _TOTAL_SHARES_REGISTERED_RE.search(text)
+        if shares_match:
+            try:
+                total_shares_registered = self._parse_number(shares_match.group(1))
+                snippets.append(shares_match.group(0)[:100])
+            except (ValueError, TypeError):
+                pass
+        
+        # Try resale shelf shares
+        if not shares_match:
+            resale_match = _RESALE_SHELF_SHARES_RE.search(text)
+            if resale_match:
+                try:
+                    total_shares_registered = self._parse_number(resale_match.group(1))
+                    snippets.append(resale_match.group(0)[:100])
+                except (ValueError, TypeError):
+                    pass
+        
+        confidence = 0.8 if total_shares_registered is not None else 0.0
+        
+        return ParsedRegistrationCapacity(
+            total_shares_registered=total_shares_registered,
+            confidence=confidence,
+            matched_snippets=snippets if snippets else None
+        )
+    
+    @staticmethod
+    def _parse_number(value: str) -> float:
+        """Parse a number, handling comma separators."""
+        if not value:
+            raise ValueError("empty value")
+        cleaned = (value or "").replace(",", "")
+        return float(cleaned)
+    
+    @staticmethod
+    def _parse_number_with_multiplier(value: str, unit: str | None) -> float:
+        """Parse a number with optional million/billion multiplier."""
+        num = FinancingTermsExtractor._parse_number(value)
+        if not unit:
+            return num
+        unit_lower = (unit or "").lower().strip()
+        if unit_lower == "million":
+            return num * 1_000_000.0
+        elif unit_lower == "billion":
+            return num * 1_000_000_000.0
+        return num
+
+
+class CacheBasedTextProvider:
+    """Text provider that reads from cache."""
+    
+    def __init__(self, cache: CacheStore, settings_cache_dir: str) -> None:
+        self._cache = cache
+        self._cache_dir = settings_cache_dir
+    
+    def fetch_text(self, accession: str) -> str | None:
+        """Fetch cached filing text by accession."""
+        doc = self._cache.get_filing_document(accession)
+        if not doc:
+            return None
+        
+        text_path = doc.get("text_path")
+        if not text_path:
+            return None
+        
+        try:
+            from pathlib import Path
+            p = Path(text_path)
+            if p.exists():
+                return p.read_text(encoding="utf-8", errors="replace")
+        except Exception as e:
+            LOGGER.warning(f"Failed to read filing text from {text_path}: {e}")
+        
+        return None
+
+
+@dataclass(frozen=True)
+class FinancingTermsHydrationResult:
+    """Result of a financing terms hydration run."""
+    cik: str
+    accession: str
+    form_type: str | None
+    filed_date: str | None
+    offering_terms_updated: bool
+    registration_capacity_updated: bool
+    offering_terms: ParsedOfferingTerms | None
+    registration_capacity: ParsedRegistrationCapacity | None
+    provenance_json: str | None
+    error: str | None
+
+
+def run_financing_terms_hydration(
+    *,
+    schema: DilutionSchema,
+    text_provider: TextProvider,
+    cache: CacheStore | None = None,
+    ciks: list[str] | None = None,
+    accessions: list[str] | None = None,
+    max_ciks: int | None = None,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Run bounded financing terms hydration for offerings and registrations.
+    
+    Args:
+        schema: DilutionSchema instance for reading/writing
+        text_provider: Text provider for fetching filing text
+        cache: Optional CacheStore for looking up filing details
+        ciks: Explicit list of CIKs to process (mutually exclusive with accessions)
+        accessions: Explicit list of accessions to process (mutually exclusive with ciks)
+        max_ciks: Maximum number of CIKs to process (required if ciks/accessions not specified)
+        dry_run: If True, don't write to database
+    
+    Returns:
+        Report dict with selected accessions, results, and statistics
+    """
+    
+    # Enforce bounded selection
+    max_value = max_ciks if isinstance(max_ciks, int) and max_ciks > 0 else None
+    explicit_ciks = _unique_normalized_strings(ciks or [])
+    explicit_accessions = _unique_normalized_strings(accessions or [])
+    
+    if not explicit_ciks and not explicit_accessions and max_value is None:
+        raise ValueError("run_financing_terms_hydration requires ciks, accessions, or positive max_ciks")
+    
+    if explicit_ciks and explicit_accessions:
+        raise ValueError("run_financing_terms_hydration accepts ciks or accessions, not both")
+    
+    # Select target accessions
+    target_accessions: list[tuple[str, str, str | None, str | None]] = []  # (accession, cik, form_type, filed_date)
+    selected_ciks_set: set[str] = set()
+    
+    if explicit_accessions:
+        # Load details from cache for each accession
+        if cache is None:
+            raise ValueError("cache is required when selecting by accession")
+        for accession in explicit_accessions:
+            event = cache.get_filing_event_by_accession(accession)
+            if event:
+                cik = event.get("cik", "")
+                form_type = event.get("form_type")
+                filed_date = event.get("filed_date")
+                target_accessions.append((accession, cik, form_type, filed_date))
+                selected_ciks_set.add(cik)
+    elif explicit_ciks:
+        # Find recent offerings/registrations for each CIK
+        for cik in explicit_ciks:
+            offerings = schema.list_offerings(cik)
+            registrations = schema.list_registrations(cik)
+            seen = set()
+            
+            # Collect unique accessions from both tables
+            for row in offerings + registrations:
+                accession = row.get("accession", "")
+                if accession and accession not in seen:
+                    seen.add(accession)
+                    form_type = row.get("form_type")
+                    filed_date = row.get("filed_date")
+                    target_accessions.append((accession, cik, form_type, filed_date))
+            selected_ciks_set.add(cik)
+    else:
+        # max_ciks-only path: select top max_value distinct CIKs from existing offerings/registrations
+        if max_value is None:
+            raise ValueError("run_financing_terms_hydration requires ciks, accessions, or positive max_ciks")
+        
+        # Collect all CIKs from offerings and registrations, ordered by creation time (recent first)
+        all_ciks_with_accessions: dict[str, list[tuple[str, str | None, str | None]]] = {}
+        
+        # Query all offerings
+        offerings = schema._conn.execute(
+            "SELECT DISTINCT cik FROM offerings ORDER BY created_at DESC"
+        ).fetchall()
+        
+        # Query all registrations
+        registrations = schema._conn.execute(
+            "SELECT DISTINCT cik FROM registrations ORDER BY created_at DESC"
+        ).fetchall()
+        
+        # Combine and deduplicate CIKs
+        seen_ciks = set()
+        ordered_ciks = []
+        for row in offerings + registrations:
+            cik = row[0] if row else None
+            if cik and cik not in seen_ciks:
+                seen_ciks.add(cik)
+                ordered_ciks.append(cik)
+        
+        # Take top max_value CIKs
+        selected_ciks = ordered_ciks[:max_value]
+        
+        # For each selected CIK, collect all accessions from offerings and registrations
+        for cik in selected_ciks:
+            selected_ciks_set.add(cik)
+            offerings = schema.list_offerings(cik)
+            registrations = schema.list_registrations(cik)
+            seen = set()
+            
+            # Collect unique accessions from both tables
+            for row in offerings + registrations:
+                accession = row.get("accession", "")
+                if accession and accession not in seen:
+                    seen.add(accession)
+                    form_type = row.get("form_type")
+                    filed_date = row.get("filed_date")
+                    target_accessions.append((accession, cik, form_type, filed_date))
+    
+    # For max_ciks bound, check distinct CIK count (explicit or inferred from accessions)
+    if max_value is not None and len(selected_ciks_set) > max_value:
+        raise ValueError(f"selected distinct CIK count ({len(selected_ciks_set)}) exceeds max_ciks bound ({max_value})")
+    
+    # Extract and hydrate
+    extractor = FinancingTermsExtractor()
+    results: list[FinancingTermsHydrationResult] = []
+    before_score_count = _score_row_count(schema)
+    
+    for accession, cik, form_type, filed_date in target_accessions:
+        result = _hydrate_accession(
+            schema=schema,
+            text_provider=text_provider,
+            cache=cache,
+            extractor=extractor,
+            accession=accession,
+            cik=cik,
+            form_type=form_type,
+            filed_date=filed_date,
+            dry_run=dry_run,
+        )
+        results.append(result)
+    
+    after_score_count = _score_row_count(schema)
+    
+    return {
+        "mode": "financing_terms_hydration",
+        "dry_run": dry_run,
+        "selection": {
+            "explicit_ciks": bool(explicit_ciks),
+            "explicit_accessions": bool(explicit_accessions),
+            "max_ciks": max_value,
+        },
+        "selected_accessions": len(target_accessions),
+        "results": [asdict(r) for r in results],
+        "before_score_rows": before_score_count,
+        "after_score_rows": after_score_count,
+        "scores_unchanged": before_score_count == after_score_count,
+    }
+
+
+def _hydrate_accession(
+    *,
+    schema: DilutionSchema,
+    text_provider: TextProvider,
+    cache: CacheStore | None,
+    extractor: FinancingTermsExtractor,
+    accession: str,
+    cik: str,
+    form_type: str | None,
+    filed_date: str | None,
+    dry_run: bool,
+) -> FinancingTermsHydrationResult:
+    """Hydrate a single accession with financing terms."""
+    
+    try:
+        # Fetch text
+        text = text_provider.fetch_text(accession)
+        if not text:
+            return FinancingTermsHydrationResult(
+                cik=cik,
+                accession=accession,
+                form_type=form_type,
+                filed_date=filed_date,
+                offering_terms_updated=False,
+                registration_capacity_updated=False,
+                offering_terms=None,
+                registration_capacity=None,
+                provenance_json=None,
+                error=f"No cached text available for {accession}",
+            )
+        
+        # Extract terms
+        offering_terms = extractor.extract_offering_terms(text)
+        registration_capacity = extractor.extract_registration_capacity(text)
+        
+        # Try to update offerings if we have terms
+        offering_terms_updated = False
+        offering_provenance_json = None
+        if offering_terms.confidence > 0.0:
+            offering_terms_updated, offering_provenance_json = _update_offerings(
+                schema=schema,
+                cik=cik,
+                accession=accession,
+                form_type=form_type,
+                filed_date=filed_date,
+                offering_terms=offering_terms,
+                dry_run=dry_run,
+            )
+        
+        # Try to update registrations if we have capacity
+        registration_capacity_updated = False
+        registration_provenance_json = None
+        if registration_capacity.confidence > 0.0:
+            registration_capacity_updated, registration_provenance_json = _update_registrations(
+                schema=schema,
+                cik=cik,
+                accession=accession,
+                form_type=form_type,
+                filed_date=filed_date,
+                registration_capacity=registration_capacity,
+                dry_run=dry_run,
+            )
+        
+        # Build combined provenance for result (use either one if both updated, or whichever was updated)
+        provenance = offering_provenance_json or registration_provenance_json
+        
+        return FinancingTermsHydrationResult(
+            cik=cik,
+            accession=accession,
+            form_type=form_type,
+            filed_date=filed_date,
+            offering_terms_updated=offering_terms_updated,
+            registration_capacity_updated=registration_capacity_updated,
+            offering_terms=offering_terms if offering_terms.confidence > 0.0 else None,
+            registration_capacity=registration_capacity if registration_capacity.confidence > 0.0 else None,
+            provenance_json=provenance,
+            error=None,
+        )
+    
+    except Exception as e:
+        LOGGER.exception(f"Error hydrating {accession}")
+        return FinancingTermsHydrationResult(
+            cik=cik,
+            accession=accession,
+            form_type=form_type,
+            filed_date=filed_date,
+            offering_terms_updated=False,
+            registration_capacity_updated=False,
+            offering_terms=None,
+            registration_capacity=None,
+            provenance_json=None,
+            error=str(e),
+        )
+
+
+def _update_offerings(
+    *,
+    schema: DilutionSchema,
+    cik: str,
+    accession: str,
+    form_type: str | None,
+    filed_date: str | None,
+    offering_terms: ParsedOfferingTerms,
+    dry_run: bool,
+) -> tuple[bool, str | None]:
+    """Update offering rows with extracted terms. Return (updated, provenance_json)."""
+    
+    offerings = schema.list_offerings(cik)
+    updated = False
+    provenance_json = None
+    
+    for offering in offerings:
+        if offering.get("accession") != accession:
+            continue
+        
+        offering_id = offering.get("offering_id")
+        if not offering_id:
+            continue
+        
+        # Check if we have any new data to write
+        has_updates = (
+            offering_terms.shares_offered is not None and offering.get("shares_offered") is None
+        ) or (
+            offering_terms.price_per_share is not None and offering.get("price_per_share") is None
+        ) or (
+            offering_terms.gross_proceeds is not None and offering.get("gross_proceeds") is None
+        )
+        
+        if not has_updates:
+            continue
+        
+        # Build provenance for this specific offering row
+        extracted_fields = {}
+        if offering_terms.shares_offered is not None and offering.get("shares_offered") is None:
+            extracted_fields["shares_offered"] = offering_terms.shares_offered
+        if offering_terms.price_per_share is not None and offering.get("price_per_share") is None:
+            extracted_fields["price_per_share"] = offering_terms.price_per_share
+        if offering_terms.gross_proceeds is not None and offering.get("gross_proceeds") is None:
+            extracted_fields["gross_proceeds"] = offering_terms.gross_proceeds
+        
+        prov = FinancingTermsProvenance(
+            parser_version=_PARSER_VERSION,
+            source_accession=accession,
+            source_form=form_type,
+            source_filed_date=filed_date,
+            source_type="cached_filing_text",
+            matched_snippets=offering_terms.matched_snippets or [],
+            extracted_fields=extracted_fields,
+            confidence=offering_terms.confidence,
+        )
+        provenance_json = json.dumps(asdict(prov), ensure_ascii=False, sort_keys=True)
+        
+        if not dry_run:
+            schema.update_offering_terms(
+                offering_id=offering_id,
+                shares_offered=offering_terms.shares_offered if offering.get("shares_offered") is None else None,
+                price_per_share=offering_terms.price_per_share if offering.get("price_per_share") is None else None,
+                gross_proceeds=offering_terms.gross_proceeds if offering.get("gross_proceeds") is None else None,
+                confidence=offering_terms.confidence,
+                extracted_facts_json=provenance_json,
+            )
+        
+        updated = True
+    
+    return updated, provenance_json
+
+
+def _update_registrations(
+    *,
+    schema: DilutionSchema,
+    cik: str,
+    accession: str,
+    form_type: str | None,
+    filed_date: str | None,
+    registration_capacity: ParsedRegistrationCapacity,
+    dry_run: bool,
+) -> tuple[bool, str | None]:
+    """Update registration rows with extracted capacity. Return (updated, provenance_json)."""
+    
+    registrations = schema.list_registrations(cik)
+    updated = False
+    provenance_json = None
+    
+    for registration in registrations:
+        if registration.get("accession") != accession:
+            continue
+        
+        registration_id = registration.get("registration_id")
+        if not registration_id:
+            continue
+        
+        # Check if we have new data to write
+        has_updates = (
+            registration_capacity.total_shares_registered is not None 
+            and registration.get("total_shares_registered") is None
+        )
+        
+        if not has_updates:
+            continue
+        
+        # Build provenance for this specific registration row
+        extracted_fields = {}
+        if registration_capacity.total_shares_registered is not None and registration.get("total_shares_registered") is None:
+            extracted_fields["total_shares_registered"] = registration_capacity.total_shares_registered
+        
+        prov = FinancingTermsProvenance(
+            parser_version=_PARSER_VERSION,
+            source_accession=accession,
+            source_form=form_type,
+            source_filed_date=filed_date,
+            source_type="cached_filing_text",
+            matched_snippets=registration_capacity.matched_snippets or [],
+            extracted_fields=extracted_fields,
+            confidence=registration_capacity.confidence,
+        )
+        provenance_json = json.dumps(asdict(prov), ensure_ascii=False, sort_keys=True)
+        
+        if not dry_run:
+            schema.update_registration_capacity(
+                registration_id=registration_id,
+                total_shares_registered=registration_capacity.total_shares_registered if registration.get("total_shares_registered") is None else None,
+                confidence=registration_capacity.confidence,
+                extracted_facts_json=provenance_json,
+            )
+        
+        updated = True
+    
+    return updated, provenance_json
+
+
+def _unique_normalized_strings(values: list[str]) -> list[str]:
+    """Normalize and deduplicate a list of strings."""
+    seen = set()
+    result = []
+    for val in values:
+        normalized = (val or "").strip().upper()
+        if normalized and normalized not in seen:
+            seen.add(normalized)
+            result.append(normalized)
+    return result
+
+
+def _score_row_count(schema: DilutionSchema) -> int:
+    """Get total count of dilution_scores rows."""
+    row = schema._conn.execute("SELECT COUNT(*) AS cnt FROM dilution_scores").fetchone()
+    return int(row["cnt"] or 0) if row else 0
