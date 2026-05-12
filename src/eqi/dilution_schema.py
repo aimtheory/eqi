@@ -959,5 +959,125 @@ class DilutionSchema:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def update_offering_terms(
+        self,
+        offering_id: int,
+        shares_offered: float | None = None,
+        price_per_share: float | None = None,
+        gross_proceeds: float | None = None,
+        net_proceeds: float | None = None,
+        confidence: float | None = None,
+        extracted_facts_json: str | None = None,
+    ) -> None:
+        """Update nullable financing term fields on an existing offering row.
+        
+        Only non-None values are updated. This is a no-op for rows where all
+        financing term fields are already populated.
+        
+        Args:
+            offering_id: Row ID to update.
+            shares_offered: Shares offered (optional).
+            price_per_share: Price per share (optional).
+            gross_proceeds: Gross proceeds (optional).
+            net_proceeds: Net proceeds (optional).
+            confidence: Extraction confidence (optional).
+            extracted_facts_json: Provenance JSON with extraction metadata (optional).
+        """
+        offering_id = int(offering_id)
+        now = int(time.time())
+        
+        # Build dynamic update with only the fields that are being set
+        updates = []
+        params = []
+        
+        if shares_offered is not None:
+            updates.append("shares_offered = ?")
+            params.append(shares_offered)
+        
+        if price_per_share is not None:
+            updates.append("price_per_share = ?")
+            params.append(price_per_share)
+        
+        if gross_proceeds is not None:
+            updates.append("gross_proceeds = ?")
+            params.append(gross_proceeds)
+        
+        if net_proceeds is not None:
+            updates.append("net_proceeds = ?")
+            params.append(net_proceeds)
+        
+        if confidence is not None:
+            updates.append("confidence = ?")
+            params.append(confidence)
+        
+        if extracted_facts_json is not None:
+            updates.append("extracted_facts_json = ?")
+            params.append(self._json_or_none(extracted_facts_json))
+        
+        # Always update timestamp
+        updates.append("updated_at = ?")
+        params.append(now)
+        
+        if not updates or len(updates) == 1:  # Only timestamp
+            return
+        
+        params.append(offering_id)
+        sql = f"UPDATE offerings SET {', '.join(updates)} WHERE offering_id = ?"
+        self._write(sql, tuple(params))
+
+    def update_registration_capacity(
+        self,
+        registration_id: int,
+        total_shares_registered: float | None = None,
+        shares_remaining: float | None = None,
+        confidence: float | None = None,
+        extracted_facts_json: str | None = None,
+    ) -> None:
+        """Update nullable registration capacity fields on an existing registration row.
+        
+        Only non-None values are updated. This is a no-op for rows where all
+        capacity fields are already populated.
+        
+        Args:
+            registration_id: Row ID to update.
+            total_shares_registered: Total shares registered (optional).
+            shares_remaining: Shares remaining (optional).
+            confidence: Extraction confidence (optional).
+            extracted_facts_json: Provenance JSON with extraction metadata (optional).
+        """
+        registration_id = int(registration_id)
+        now = int(time.time())
+        
+        # Build dynamic update with only the fields that are being set
+        updates = []
+        params = []
+        
+        if total_shares_registered is not None:
+            updates.append("total_shares_registered = ?")
+            params.append(total_shares_registered)
+        
+        if shares_remaining is not None:
+            updates.append("shares_remaining = ?")
+            params.append(shares_remaining)
+        
+        if confidence is not None:
+            updates.append("confidence = ?")
+            params.append(confidence)
+        
+        if extracted_facts_json is not None:
+            updates.append("extracted_facts_json = ?")
+            params.append(self._json_or_none(extracted_facts_json))
+        
+        # Always update timestamp
+        updates.append("updated_at = ?")
+        params.append(now)
+        
+        if not updates or len(updates) == 1:  # Only timestamp
+            return
+        
+        params.append(registration_id)
+        sql = f"UPDATE registrations SET {', '.join(updates)} WHERE registration_id = ?"
+        self._write(sql, tuple(params))
+
     def close(self) -> None:
         self._conn.close()
