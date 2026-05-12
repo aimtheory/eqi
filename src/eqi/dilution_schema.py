@@ -915,6 +915,42 @@ class DilutionSchema:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def update_warrant_underlying(
+        self,
+        warrant_id: int,
+        shares_underlying: float | None = None,
+        confidence: float | None = None,
+        extracted_facts_json: str | None = None,
+    ) -> None:
+        """Update nullable warrant underlying fields on an existing warrant row."""
+        warrant_id = int(warrant_id)
+        now = int(time.time())
+
+        updates = []
+        params = []
+
+        if shares_underlying is not None:
+            updates.append("shares_underlying = ?")
+            params.append(shares_underlying)
+
+        if confidence is not None:
+            updates.append("confidence = ?")
+            params.append(confidence)
+
+        if extracted_facts_json is not None:
+            updates.append("extracted_facts_json = ?")
+            params.append(self._json_or_none(extracted_facts_json))
+
+        updates.append("updated_at = ?")
+        params.append(now)
+
+        if len(updates) == 1:
+            return
+
+        params.append(warrant_id)
+        sql = f"UPDATE warrants SET {', '.join(updates)} WHERE warrant_id = ?"
+        self._write(sql, tuple(params))
+
     def insert_convertible(
         self,
         cik: str,
