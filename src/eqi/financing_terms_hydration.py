@@ -59,6 +59,9 @@ _WARRANTS_TO_PURCHASE_RE = re.compile(
     r"warrants?\s+to\s+purchase\s+(?:up\s+to\s+)?([\d,]+)\s+(?:common\s+)?shares?",
     re.IGNORECASE,
 )
+_TITLECASE_WARRANTS_TO_PURCHASE_UP_TO_COMMON_SHARES_RE = re.compile(
+    r"Warrants\s+to\s+Purchase\s+up\s+to\s+([\d,]+)\s+Common\s+Shares",
+)
 _WARRANTS_OFFERED_BY_US_TO_PURCHASE_RE = re.compile(
     r"warrants\s+offered\s+by\s+us[^.\n]*warrants?\s+to\s+purchase\s+(?:up\s+to\s+)?([\d,]+)\s+(?:common\s+)?shares?",
     re.IGNORECASE,
@@ -283,9 +286,16 @@ class FinancingTermsExtractor:
 
         buckets: tuple[tuple[re.Pattern[str], ...], ...] = (
             # 1) Strong title/cover phrases
-            (_WARRANTS_OFFERED_BY_US_TO_PURCHASE_RE, _WARRANTS_TO_PURCHASE_RE),
+            (
+                _TITLECASE_WARRANTS_TO_PURCHASE_UP_TO_COMMON_SHARES_RE,
+                _WARRANTS_OFFERED_BY_US_TO_PURCHASE_RE,
+            ),
             # 2) Explicit aggregate/exercisable phrases
-            (_WARRANTS_TO_PURCHASE_AGGREGATE_RE, _WARRANTS_EXERCISABLE_FOR_UP_TO_RE),
+            (
+                _WARRANTS_TO_PURCHASE_AGGREGATE_RE,
+                _WARRANTS_EXERCISABLE_FOR_UP_TO_RE,
+                _WARRANTS_TO_PURCHASE_RE,
+            ),
             # 3) Shares issuable upon exercise phrases
             (
                 _SHARES_ISSUABLE_UPON_EXERCISE_RE,

@@ -340,6 +340,20 @@ class TestFinancingTermsExtractor:
 
         assert result.shares_underlying == 11_300_000.0
 
+    def test_extract_warrant_underlying_any_strong_title_ignores_lower_priority_body_matches(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "Warrants to Purchase up to 11,300,000 Common Shares\n"
+            "... warrants to purchase 111,563 shares ...\n"
+            "... warrants to purchase 2,000,000 shares ...\n"
+            "... warrants to purchase 31,000 shares ..."
+        )
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying == 11_300_000.0
+        assert result.confidence > 0.0
+
     def test_extract_warrant_underlying_real_vel_exercisable_phrase(self) -> None:
         extractor = FinancingTermsExtractor()
         text = (
