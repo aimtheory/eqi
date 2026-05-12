@@ -13,8 +13,9 @@ from eqi.dilution_schema import DilutionSchema
 
 LOGGER = logging.getLogger(__name__)
 
-# Parser version identifier for provenance tracking
-_PARSER_VERSION = "financing_terms_hydrator_v1"
+# Parser version identifiers for provenance tracking
+_FINANCING_TERMS_PARSER_VERSION = "financing_terms_hydrator_v1"
+_WARRANT_UNDERLYING_PARSER_VERSION = "warrant_underlying_hydrator_v1"
 
 # Regex patterns for offerings and registrations
 _SHARES_OFFERED_RE = re.compile(
@@ -54,6 +55,18 @@ _RESALE_SHELF_SHARES_RE = re.compile(
     r"([\d,]+)\s+(?:common\s+)?shares\s+(?:issuable\s+upon\s+exercise|for\s+resale)",
     re.IGNORECASE
 )
+_WARRANTS_TO_PURCHASE_RE = re.compile(
+    r"warrants?\s+to\s+purchase\s+(?:up\s+to\s+)?([\d,]+)\s+(?:common\s+)?shares?",
+    re.IGNORECASE,
+)
+_SHARES_ISSUABLE_UPON_EXERCISE_RE = re.compile(
+    r"([\d,]+)\s+(?:common\s+)?shares?\s+issuable\s+upon\s+exercise\s+of\s+warrants?",
+    re.IGNORECASE,
+)
+_SHARES_ISSUABLE_UPON_IMMEDIATE_EXERCISE_RE = re.compile(
+    r"([\d,]+)\s+shares?\s+issuable\s+upon\s+the\s+immediate\s+exercise\s+of\s+existing\s+warrants?",
+    re.IGNORECASE,
+)
 
 
 class TextProvider(Protocol):
@@ -77,6 +90,14 @@ class ParsedRegistrationCapacity:
     total_shares_registered: float | None = None
     total_dollar_registered: float | None = None
     dollar_remaining: float | None = None
+    confidence: float = 0.0
+    matched_snippets: list[str] | None = None
+
+
+@dataclass(frozen=True)
+class ParsedWarrantUnderlying:
+    """Extracted warrant-underlying shares from filing text."""
+    shares_underlying: float | None = None
     confidence: float = 0.0
     matched_snippets: list[str] | None = None
 
@@ -238,6 +259,42 @@ class FinancingTermsExtractor:
             confidence=confidence,
             matched_snippets=snippets if snippets else None
         )
+
+    def extract_warrant_underlying(self, text: str) -> ParsedWarrantUnderlying:
+        """Extract warrant-underlying shares from explicit warrant contexts only."""
+        if not text:
+            return ParsedWarrantUnderlying()
+
+        snippets: list[str] = []
+        values: list[float] = []
+
+        for pattern in (
+            _WARRANTS_TO_PURCHASE_RE,
+            _SHARES_ISSUABLE_UPON_EXERCISE_RE,
+            _SHARES_ISSUABLE_UPON_IMMEDIATE_EXERCISE_RE,
+        ):
+            for match in pattern.finditer(text):
+                try:
+                    value = self._parse_number(match.group(1))
+                except (ValueError, TypeError):
+                    continue
+
+                values.append(value)
+                snippets.append(match.group(0)[:120])
+
+        if not values:
+            return ParsedWarrantUnderlying()
+
+        # fail-closed on ambiguity: different extracted values in same document
+        unique_values = {v for v in values}
+        if len(unique_values) != 1:
+            return ParsedWarrantUnderlying()
+
+        return ParsedWarrantUnderlying(
+            shares_underlying=values[0],
+            confidence=0.9,
+            matched_snippets=snippets,
+        )
     
     @staticmethod
     def _parse_number(value: str) -> float:
@@ -309,8 +366,10 @@ class FinancingTermsHydrationResult:
     filed_date: str | None
     offering_terms_updated: bool
     registration_capacity_updated: bool
+    warrant_underlying_updated: bool
     offering_terms: ParsedOfferingTerms | None
     registration_capacity: ParsedRegistrationCapacity | None
+    warrant_underlying: ParsedWarrantUnderlying | None
     provenance_json: str | None
     error: str | None
 
@@ -325,7 +384,7 @@ def run_financing_terms_hydration(
     max_ciks: int | None = None,
     dry_run: bool = True,
 ) -> dict[str, Any]:
-    """Run bounded financing terms hydration for offerings and registrations.
+    """Run bounded financing terms hydration for offerings, registrations, and warrants.
     
     Args:
         schema: DilutionSchema instance for reading/writing
@@ -372,10 +431,11 @@ def run_financing_terms_hydration(
         for cik in explicit_ciks:
             offerings = schema.list_offerings(cik)
             registrations = schema.list_registrations(cik)
+            warrants = schema.list_warrants(cik)
             seen = set()
             
             # Collect unique accessions from both tables
-            for row in offerings + registrations:
+            for row in offerings + registrations + warrants:
                 accession = row.get("accession", "")
                 if accession and accession not in seen:
                     seen.add(accession)
@@ -388,7 +448,7 @@ def run_financing_terms_hydration(
         if max_value is None:
             raise ValueError("run_financing_terms_hydration requires ciks, accessions, or positive max_ciks")
         
-        # Collect all CIKs from offerings and registrations, ordered by creation time (recent first)
+        # Collect all CIKs from offerings/registrations/warrants, ordered by creation time (recent first)
         all_ciks_with_accessions: dict[str, list[tuple[str, str | None, str | None]]] = {}
         
         # Query all offerings
@@ -400,11 +460,14 @@ def run_financing_terms_hydration(
         registrations = schema._conn.execute(
             "SELECT DISTINCT cik FROM registrations ORDER BY created_at DESC"
         ).fetchall()
+        warrants = schema._conn.execute(
+            "SELECT DISTINCT cik FROM warrants ORDER BY created_at DESC"
+        ).fetchall()
         
         # Combine and deduplicate CIKs
         seen_ciks = set()
         ordered_ciks = []
-        for row in offerings + registrations:
+        for row in offerings + registrations + warrants:
             cik = row[0] if row else None
             if cik and cik not in seen_ciks:
                 seen_ciks.add(cik)
@@ -418,10 +481,11 @@ def run_financing_terms_hydration(
             selected_ciks_set.add(cik)
             offerings = schema.list_offerings(cik)
             registrations = schema.list_registrations(cik)
+            warrants = schema.list_warrants(cik)
             seen = set()
             
             # Collect unique accessions from both tables
-            for row in offerings + registrations:
+            for row in offerings + registrations + warrants:
                 accession = row.get("accession", "")
                 if accession and accession not in seen:
                     seen.add(accession)
@@ -495,8 +559,10 @@ def _hydrate_accession(
                 filed_date=filed_date,
                 offering_terms_updated=False,
                 registration_capacity_updated=False,
+                warrant_underlying_updated=False,
                 offering_terms=None,
                 registration_capacity=None,
+                warrant_underlying=None,
                 provenance_json=None,
                 error=f"No cached text available for {accession}",
             )
@@ -504,6 +570,7 @@ def _hydrate_accession(
         # Extract terms
         offering_terms = extractor.extract_offering_terms(text)
         registration_capacity = extractor.extract_registration_capacity(text)
+        warrant_underlying = extractor.extract_warrant_underlying(text)
         
         # Try to update offerings if we have terms
         offering_terms_updated = False
@@ -532,9 +599,22 @@ def _hydrate_accession(
                 registration_capacity=registration_capacity,
                 dry_run=dry_run,
             )
+
+        warrant_underlying_updated = False
+        warrant_provenance_json = None
+        if warrant_underlying.confidence > 0.0:
+            warrant_underlying_updated, warrant_provenance_json = _update_warrants(
+                schema=schema,
+                cik=cik,
+                accession=accession,
+                form_type=form_type,
+                filed_date=filed_date,
+                warrant_underlying=warrant_underlying,
+                dry_run=dry_run,
+            )
         
         # Build combined provenance for result (use either one if both updated, or whichever was updated)
-        provenance = offering_provenance_json or registration_provenance_json
+        provenance = offering_provenance_json or registration_provenance_json or warrant_provenance_json
         
         return FinancingTermsHydrationResult(
             cik=cik,
@@ -543,8 +623,10 @@ def _hydrate_accession(
             filed_date=filed_date,
             offering_terms_updated=offering_terms_updated,
             registration_capacity_updated=registration_capacity_updated,
+            warrant_underlying_updated=warrant_underlying_updated,
             offering_terms=offering_terms if offering_terms.confidence > 0.0 else None,
             registration_capacity=registration_capacity if registration_capacity.confidence > 0.0 else None,
+            warrant_underlying=warrant_underlying if warrant_underlying.confidence > 0.0 else None,
             provenance_json=provenance,
             error=None,
         )
@@ -558,11 +640,62 @@ def _hydrate_accession(
             filed_date=filed_date,
             offering_terms_updated=False,
             registration_capacity_updated=False,
+            warrant_underlying_updated=False,
             offering_terms=None,
             registration_capacity=None,
+            warrant_underlying=None,
             provenance_json=None,
             error=str(e),
         )
+
+
+def _update_warrants(
+    *,
+    schema: DilutionSchema,
+    cik: str,
+    accession: str,
+    form_type: str | None,
+    filed_date: str | None,
+    warrant_underlying: ParsedWarrantUnderlying,
+    dry_run: bool,
+) -> tuple[bool, str | None]:
+    warrants = schema.list_warrants(cik)
+    updated = False
+    provenance_json = None
+
+    for warrant in warrants:
+        if warrant.get("accession") != accession:
+            continue
+        warrant_id = warrant.get("warrant_id")
+        if not warrant_id:
+            continue
+        if warrant.get("shares_underlying") is not None:
+            continue
+        if warrant_underlying.shares_underlying is None:
+            continue
+
+        extracted_fields = {"shares_underlying": warrant_underlying.shares_underlying}
+        prov = FinancingTermsProvenance(
+            parser_version=_WARRANT_UNDERLYING_PARSER_VERSION,
+            source_accession=accession,
+            source_form=form_type,
+            source_filed_date=filed_date,
+            source_type="cached_filing_text",
+            matched_snippets=warrant_underlying.matched_snippets or [],
+            extracted_fields=extracted_fields,
+            confidence=warrant_underlying.confidence,
+        )
+        provenance_json = json.dumps(asdict(prov), ensure_ascii=False, sort_keys=True)
+
+        if not dry_run:
+            schema.update_warrant_underlying(
+                warrant_id=warrant_id,
+                shares_underlying=warrant_underlying.shares_underlying,
+                confidence=warrant_underlying.confidence,
+                extracted_facts_json=provenance_json,
+            )
+        updated = True
+    return updated, provenance_json
 
 
 def _update_offerings(
@@ -611,7 +744,7 @@ def _update_offerings(
             extracted_fields["gross_proceeds"] = offering_terms.gross_proceeds
         
         prov = FinancingTermsProvenance(
-            parser_version=_PARSER_VERSION,
+            parser_version=_FINANCING_TERMS_PARSER_VERSION,
             source_accession=accession,
             source_form=form_type,
             source_filed_date=filed_date,
@@ -686,7 +819,7 @@ def _update_registrations(
             extracted_fields["dollar_remaining"] = registration_capacity.dollar_remaining
         
         prov = FinancingTermsProvenance(
-            parser_version=_PARSER_VERSION,
+            parser_version=_FINANCING_TERMS_PARSER_VERSION,
             source_accession=accession,
             source_form=form_type,
             source_filed_date=filed_date,

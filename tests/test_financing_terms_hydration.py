@@ -223,6 +223,99 @@ class TestFinancingTermsExtractor:
         assert result.price_per_share is None
         assert result.confidence == 0.0
 
+    def test_extract_warrant_underlying_warrants_to_purchase_up_to(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "Warrants to Purchase up to 11,300,000 Common Shares"
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying == 11_300_000.0
+        assert result.confidence > 0.0
+
+    def test_extract_warrant_underlying_warrants_to_purchase_common_stock(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "warrants to purchase 1,234,567 shares of common stock"
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying == 1_234_567.0
+        assert result.confidence > 0.0
+
+    def test_extract_warrant_underlying_issuable_upon_exercise(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "8,736,422 common shares issuable upon exercise of warrants"
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying == 8_736_422.0
+        assert result.confidence > 0.0
+
+    def test_extract_warrant_underlying_immediate_exercise(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "4,368,211 shares issuable upon the immediate exercise of existing warrants"
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying == 4_368_211.0
+        assert result.confidence > 0.0
+
+    def test_extract_warrant_underlying_rejects_registered_shares_phrase(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "A total of 8,736,422 common shares are registered for resale."
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying is None
+        assert result.confidence == 0.0
+
+    def test_extract_warrant_underlying_rejects_offering_phrase(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "The offering consists of 3,000,000 common shares at a price per share of $6.30."
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying is None
+        assert result.confidence == 0.0
+
+    def test_extract_warrant_underlying_rejects_aggregate_offering_price(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "The maximum aggregate offering price is $250,000,000."
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying is None
+        assert result.confidence == 0.0
+
+    def test_extract_warrant_underlying_rejects_exercise_price_only(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "Warrants have an exercise price per share of $2.50."
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying is None
+        assert result.confidence == 0.0
+
+    def test_extract_warrant_underlying_rejects_bare_share_count(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "11,300,000 common shares"
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying is None
+        assert result.confidence == 0.0
+
+    def test_extract_warrant_underlying_fails_closed_on_ambiguous_multiple_values(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "Warrants to Purchase up to 11,300,000 Common Shares. "
+            "8,736,422 common shares issuable upon exercise of warrants."
+        )
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying is None
+        assert result.confidence == 0.0
+
 
 class TestFinancingTermsHydrationBounded:
     """Tests for bounded hydration enforcement."""
@@ -502,6 +595,73 @@ class TestScoringGateIntegration:
             finally:
                 schema.close()
                 cache.close()
+
+    def test_scoring_shadow_warrant_underlying_missing_clears_after_hydration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/test.db"
+            schema = DilutionSchema(db_path)
+            cache = CacheStore(f"{tmpdir}/cache.db")
+            try:
+                cik = "0001234567"
+                schema.insert_dilution_score(
+                    cik=cik,
+                    ticker="TEST",
+                    sub_scores={"offering_ability": 0.5},
+                    rating="MEDIUM",
+                    score_version_id="v1.0",
+                    weights_json="{}",
+                    raw_inputs_json=json.dumps({"shares_outstanding": 10_000_000.0}),
+                )
+                schema.insert_issuer_state(
+                    cik=cik,
+                    ticker="TEST",
+                    state_data={
+                        "shares_outstanding": 10_000_000.0,
+                        "cash_on_hand": 10_000_000.0,
+                        "burn_rate": 1_000_000.0,
+                    },
+                )
+                warrant_id = schema.insert_warrant(
+                    cik=cik,
+                    ticker="TEST",
+                    accession="0001234567-25-000020",
+                    issued_date="2025-01-01",
+                    status="ACTIVE",
+                )
+                assert warrant_id is not None
+                cache.insert_filing_event(
+                    {
+                        "accession": "0001234567-25-000020",
+                        "cik": cik,
+                        "form_type": "S-1",
+                        "filed_date": "2025-01-01",
+                    }
+                )
+
+                before = run_scoring_shadow(schema=schema, ciks=[cik], max_ciks=1)
+                assert "warrant_underlying_missing" in before.results[0].missing_inputs
+
+                result = run_financing_terms_hydration(
+                    schema=schema,
+                    text_provider=FakeTextProvider(
+                        {"0001234567-25-000020": "Warrants to Purchase up to 11,300,000 Common Shares"}
+                    ),
+                    cache=cache,
+                    ciks=[cik],
+                    max_ciks=1,
+                    dry_run=False,
+                )
+                assert result["results"][0]["warrant_underlying_updated"] is True
+
+                after = run_scoring_shadow(schema=schema, ciks=[cik], max_ciks=1)
+                assert "warrant_underlying_missing" not in after.results[0].missing_inputs
+                assert before.before_score_rows == after.before_score_rows
+                assert before.after_score_rows == after.after_score_rows
+                assert before.before_score_fingerprints == after.before_score_fingerprints
+                assert before.after_score_fingerprints == after.after_score_fingerprints
+            finally:
+                schema.close()
+                cache.close()
     
     def test_actual_run_writes_to_database(self) -> None:
         """Test that actual run writes updates to database."""
@@ -753,6 +913,185 @@ class TestDilutionScoresUnchanged:
                 
                 assert before_count == after_count
             
+            finally:
+                schema.close()
+                cache.close()
+
+    def test_dilution_scores_unchanged_for_warrant_hydration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/test.db"
+            schema = DilutionSchema(db_path)
+            cache = CacheStore(f"{tmpdir}/cache.db")
+
+            try:
+                schema.insert_dilution_score(
+                    cik="0001234567",
+                    ticker="TEST",
+                    sub_scores={"offering_ability": 0.5},
+                    rating="MEDIUM",
+                    score_version_id="v1.0",
+                    weights_json="{}",
+                    raw_inputs_json=None,
+                )
+                before_count = schema._conn.execute("SELECT COUNT(*) AS cnt FROM dilution_scores").fetchone()["cnt"]
+
+                schema.insert_warrant(
+                    cik="0001234567",
+                    ticker="TEST",
+                    accession="0001234567-25-000011",
+                    issued_date="2025-01-01",
+                    status="ACTIVE",
+                )
+                cache.insert_filing_event(
+                    {
+                        "accession": "0001234567-25-000011",
+                        "cik": "0001234567",
+                        "form_type": "S-1",
+                        "filed_date": "2025-01-01",
+                    }
+                )
+                run_financing_terms_hydration(
+                    schema=schema,
+                    text_provider=FakeTextProvider(
+                        {"0001234567-25-000011": "Warrants to Purchase up to 11,300,000 Common Shares"}
+                    ),
+                    cache=cache,
+                    ciks=["0001234567"],
+                    max_ciks=1,
+                    dry_run=False,
+                )
+                after_count = schema._conn.execute("SELECT COUNT(*) AS cnt FROM dilution_scores").fetchone()["cnt"]
+                assert before_count == after_count
+            finally:
+                schema.close()
+                cache.close()
+
+
+class TestWarrantHydrationBehavior:
+    def test_dry_run_warrant_no_write(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            schema = DilutionSchema(f"{tmpdir}/test.db")
+            cache = CacheStore(f"{tmpdir}/cache.db")
+            try:
+                warrant_id = schema.insert_warrant(
+                    cik="0001234567",
+                    ticker="TEST",
+                    accession="0001234567-25-000031",
+                    issued_date="2025-01-01",
+                    status="ACTIVE",
+                )
+                assert warrant_id is not None
+                cache.insert_filing_event({"accession": "0001234567-25-000031", "cik": "0001234567"})
+                result = run_financing_terms_hydration(
+                    schema=schema,
+                    text_provider=FakeTextProvider({"0001234567-25-000031": "Warrants to Purchase up to 11,300,000 Common Shares"}),
+                    cache=cache,
+                    ciks=["0001234567"],
+                    max_ciks=1,
+                    dry_run=True,
+                )
+                assert result["results"][0]["warrant_underlying_updated"] is True
+                row = schema.get_warrant_by_id(int(warrant_id))
+                assert row["shares_underlying"] is None
+            finally:
+                schema.close()
+                cache.close()
+
+    def test_actual_warrant_write_and_provenance_and_no_overwrite_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            schema = DilutionSchema(f"{tmpdir}/test.db")
+            cache = CacheStore(f"{tmpdir}/cache.db")
+            try:
+                warrant_id = schema.insert_warrant(
+                    cik="0001234567",
+                    ticker="TEST",
+                    accession="0001234567-25-000032",
+                    issued_date="2025-01-01",
+                    status="ACTIVE",
+                )
+                assert warrant_id is not None
+                cache.insert_filing_event(
+                    {"accession": "0001234567-25-000032", "cik": "0001234567", "form_type": "S-1", "filed_date": "2025-01-01"}
+                )
+                provider = FakeTextProvider({"0001234567-25-000032": "Warrants to Purchase up to 11,300,000 Common Shares"})
+
+                first = run_financing_terms_hydration(
+                    schema=schema,
+                    text_provider=provider,
+                    cache=cache,
+                    ciks=["0001234567"],
+                    max_ciks=1,
+                    dry_run=False,
+                )
+                assert first["results"][0]["warrant_underlying_updated"] is True
+                row = schema.get_warrant_by_id(int(warrant_id))
+                assert row["shares_underlying"] == 11_300_000.0
+                assert row["extracted_facts_json"] is not None
+                prov = json.loads(row["extracted_facts_json"])
+                assert prov["parser_version"] == "warrant_underlying_hydrator_v1"
+                assert prov["source_type"] == "cached_filing_text"
+                assert prov["extracted_fields"]["shares_underlying"] == 11_300_000.0
+
+                second = run_financing_terms_hydration(
+                    schema=schema,
+                    text_provider=provider,
+                    cache=cache,
+                    ciks=["0001234567"],
+                    max_ciks=1,
+                    dry_run=False,
+                )
+                assert second["results"][0]["warrant_underlying_updated"] is False
+                row2 = schema.get_warrant_by_id(int(warrant_id))
+                assert row2["shares_underlying"] == 11_300_000.0
+
+                # No-overwrite check with different subsequent extraction candidate
+                third = run_financing_terms_hydration(
+                    schema=schema,
+                    text_provider=FakeTextProvider({"0001234567-25-000032": "Warrants to Purchase up to 9,999,999 Common Shares"}),
+                    cache=cache,
+                    ciks=["0001234567"],
+                    max_ciks=1,
+                    dry_run=False,
+                )
+                assert third["results"][0]["warrant_underlying_updated"] is False
+                row3 = schema.get_warrant_by_id(int(warrant_id))
+                assert row3["shares_underlying"] == 11_300_000.0
+            finally:
+                schema.close()
+                cache.close()
+
+    def test_selection_includes_warrant_rows_for_explicit_ciks_and_max_ciks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            schema = DilutionSchema(f"{tmpdir}/test.db")
+            cache = CacheStore(f"{tmpdir}/cache.db")
+            try:
+                schema.insert_warrant(
+                    cik="0001234567",
+                    ticker="AAA",
+                    accession="0001234567-25-000041",
+                    issued_date="2025-01-01",
+                    status="ACTIVE",
+                )
+                cache.insert_filing_event({"accession": "0001234567-25-000041", "cik": "0001234567"})
+
+                by_cik = run_financing_terms_hydration(
+                    schema=schema,
+                    text_provider=FakeTextProvider({"0001234567-25-000041": "Warrants to Purchase up to 1,000 Common Shares"}),
+                    cache=cache,
+                    ciks=["0001234567"],
+                    max_ciks=1,
+                    dry_run=True,
+                )
+                assert by_cik["selected_accessions"] == 1
+
+                by_max = run_financing_terms_hydration(
+                    schema=schema,
+                    text_provider=FakeTextProvider({"0001234567-25-000041": "Warrants to Purchase up to 1,000 Common Shares"}),
+                    cache=cache,
+                    max_ciks=1,
+                    dry_run=True,
+                )
+                assert by_max["selected_accessions"] == 1
             finally:
                 schema.close()
                 cache.close()
