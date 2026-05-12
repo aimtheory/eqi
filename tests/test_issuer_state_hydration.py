@@ -11,6 +11,35 @@ from eqi.issuer_state_hydration import run_issuer_state_hydration
 from eqi.scoring_shadow import run_scoring_shadow
 
 
+class _FakeSecClient:
+    def __init__(self, payloads: dict[str, dict[str, object]]) -> None:
+        self._payloads = payloads
+
+    def fetch_json(self, url: str) -> dict[str, object]:
+        for cik, payload in self._payloads.items():
+            if f"CIK{cik}.json" in url:
+                return payload
+        raise AssertionError(f"unexpected url: {url}")
+
+
+def _facts_payload(
+    *,
+    cash_entries: list[dict[str, object]] | None = None,
+    ocf_entries: list[dict[str, object]],
+    restricted_cash_entries: list[dict[str, object]] | None = None,
+) -> dict[str, object]:
+    pure = cash_entries or []
+    restricted = restricted_cash_entries if restricted_cash_entries is not None else pure
+    return {
+        "facts": {
+            "us-gaap": {
+                "CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": pure}},
+                "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents": {"units": {"USD": restricted}},
+                "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": ocf_entries}},
+            }
+        }
+    }
+
 def _stores(tmp_path: Path) -> tuple[CacheStore, DilutionSchema]:
     db_path = str(tmp_path / "eqi.sqlite")
     cache = CacheStore(db_path)
@@ -108,6 +137,8 @@ def test_hydration_selects_latest_share_fact_and_writes_issuer_state(tmp_path: P
         assert current["shares_outstanding"] == 200.0
         assert current["shares_authorized"] == 300.0
         provenance = json.loads(str(current["hydration_provenance_json"] or "{}"))
+        assert provenance["hydration_source"] == "issuer_state_hydration_v2"
+        assert provenance["component_sources"]["cash_burn"] == "sec_companyfacts_v1"
         out_src = provenance["fields"]["shares_outstanding"]
         auth_src = provenance["fields"]["shares_authorized"]
         assert out_src["source_accession"] == "0001111111-26-000002"
@@ -144,19 +175,33 @@ def test_hydration_is_idempotent_and_preserves_non_share_fields(tmp_path: Path) 
             tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
         )
 
-        first = run_issuer_state_hydration(schema=schema, ciks=["0000123456"])
+        sec_client = _FakeSecClient(
+            {
+                "0000123456": _facts_payload(
+                    cash_entries=[{"val": 500.0, "end": "2026-02-04", "filed": "2026-02-05", "accn": "A", "form": "10-Q"}],
+                    ocf_entries=[{"val": -500.0, "start": "2026-01-01", "end": "2026-01-31", "filed": "2026-02-05", "accn": "A", "form": "10-Q"}],
+                )
+            }
+        )
+
+        first = run_issuer_state_hydration(schema=schema, ciks=["0000123456"], sec_client=sec_client)
         first_state = schema.get_latest_issuer_state("0000123456")
         assert first_state is not None
         first_state_id = int(first_state["state_id"])
         assert first_state["cash_on_hand"] == 500.0
-        assert first_state["burn_rate"] == 50.0
+        assert first_state["burn_rate"] is not None
+        assert float(first_state["burn_rate"]) > 400.0
         assert first_state["shares_outstanding"] == 210.0
 
-        second = run_issuer_state_hydration(schema=schema, ciks=["0000123456"])
+        second = run_issuer_state_hydration(schema=schema, ciks=["0000123456"], sec_client=sec_client)
         second_state = schema.get_latest_issuer_state("0000123456")
         assert second_state is not None
         assert int(second_state["state_id"]) == first_state_id
         assert first.results[0].action == "inserted_or_updated"
+        assert first.results[0].cash_on_hand == 500.0
+        assert first.results[0].burn_rate is not None
+        assert first.results[0].cash_source_accession == "A"
+        assert first.results[0].burn_source_accession == "A"
         assert second.results[0].action == "unchanged"
 
         rows = schema._conn.execute("SELECT COUNT(*) AS cnt FROM issuer_state WHERE cik = ?", ("0000123456",)).fetchone()
@@ -205,7 +250,18 @@ def test_hydration_does_not_mutate_dilution_scores_and_clears_missing_outstandin
         assert "shares_outstanding_missing" in before.results[0].missing_inputs
         before_scores = _score_count(schema)
 
-        run_issuer_state_hydration(schema=schema, accessions=["0001111111-26-000004"])
+        run_issuer_state_hydration(
+            schema=schema,
+            accessions=["0001111111-26-000004"],
+            sec_client=_FakeSecClient(
+                {
+                    "0000123456": _facts_payload(
+                        cash_entries=[{"val": 1000.0, "end": "2026-02-10", "filed": "2026-02-10", "accn": "A", "form": "10-Q"}],
+                        ocf_entries=[{"val": -100.0, "start": "2026-01-01", "end": "2026-01-31", "filed": "2026-02-10", "accn": "A", "form": "10-Q"}],
+                    )
+                }
+            ),
+        )
 
         after = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
         assert "shares_outstanding_missing" not in after.results[0].missing_inputs
@@ -253,11 +309,22 @@ def test_hydration_clears_outstanding_but_scoring_shadow_stays_stopped_for_other
         before = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
         assert "shares_outstanding_missing" in before.results[0].missing_inputs
 
-        run_issuer_state_hydration(schema=schema, accessions=["0001111111-26-000040"])
+        run_issuer_state_hydration(
+            schema=schema,
+            accessions=["0001111111-26-000040"],
+            sec_client=_FakeSecClient(
+                {
+                    "0000123456": _facts_payload(
+                        cash_entries=[{"val": 1200.0, "end": "2026-03-20", "filed": "2026-03-20", "accn": "A", "form": "10-Q"}],
+                        ocf_entries=[{"val": -90.0, "start": "2026-03-01", "end": "2026-03-30", "filed": "2026-03-20", "accn": "A", "form": "10-Q"}],
+                    )
+                }
+            ),
+        )
 
         after = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
         assert "shares_outstanding_missing" not in after.results[0].missing_inputs
-        assert "cash_need_inputs_missing" in after.results[0].missing_inputs
+        assert "cash_need_inputs_missing" not in after.results[0].missing_inputs
         assert "offering_terms_missing" in after.results[0].missing_inputs
         assert after.stop_the_line is True
         stop_codes = {finding.code for finding in after.findings if finding.severity == "stop"}
@@ -291,7 +358,18 @@ def test_hydration_preserves_existing_authorized_when_latest_row_has_outstanding
             tag_used_authorized=None,
         )
 
-        run_issuer_state_hydration(schema=schema, ciks=["0000123456"])
+        run_issuer_state_hydration(
+            schema=schema,
+            ciks=["0000123456"],
+            sec_client=_FakeSecClient(
+                {
+                    "0000123456": _facts_payload(
+                        cash_entries=[{"val": 1300.0, "end": "2026-03-01", "filed": "2026-03-01", "accn": "A", "form": "10-Q"}],
+                        ocf_entries=[{"val": -62.0, "start": "2026-02-01", "end": "2026-02-28", "filed": "2026-03-01", "accn": "A", "form": "10-Q"}],
+                    )
+                }
+            ),
+        )
 
         current = schema.get_latest_issuer_state("0000123456")
         assert current is not None
@@ -332,7 +410,18 @@ def test_hydration_combines_fields_from_different_filing_event_rows_with_field_p
             tag_used_authorized=None,
         )
 
-        run_issuer_state_hydration(schema=schema, ciks=["0000123456"])
+        run_issuer_state_hydration(
+            schema=schema,
+            ciks=["0000123456"],
+            sec_client=_FakeSecClient(
+                {
+                    "0000123456": _facts_payload(
+                        cash_entries=[{"val": 1400.0, "end": "2026-03-02", "filed": "2026-03-02", "accn": "A", "form": "10-Q"}],
+                        ocf_entries=[{"val": -90.0, "start": "2026-02-01", "end": "2026-02-28", "filed": "2026-03-02", "accn": "A", "form": "10-Q"}],
+                    )
+                }
+            ),
+        )
 
         current = schema.get_latest_issuer_state("0000123456")
         assert current is not None
@@ -394,7 +483,18 @@ def test_hydration_preserves_existing_field_provenance_when_partial_source_updat
             tag_used_authorized=None,
         )
 
-        run_issuer_state_hydration(schema=schema, ciks=["0000123456"])
+        run_issuer_state_hydration(
+            schema=schema,
+            ciks=["0000123456"],
+            sec_client=_FakeSecClient(
+                {
+                    "0000123456": _facts_payload(
+                        cash_entries=[{"val": 1500.0, "end": "2026-03-15", "filed": "2026-03-15", "accn": "A", "form": "10-Q"}],
+                        ocf_entries=[{"val": -100.0, "start": "2026-03-01", "end": "2026-03-31", "filed": "2026-03-15", "accn": "A", "form": "10-Q"}],
+                    )
+                }
+            ),
+        )
 
         current = schema.get_latest_issuer_state("0000123456")
         assert current is not None
@@ -406,6 +506,84 @@ def test_hydration_preserves_existing_field_provenance_when_partial_source_updat
         assert out_src["source_accession"] == "0001111111-26-000030"
         assert auth_src["source_accession"] == "0001111111-25-999999"
         assert auth_src["source_tag"] == "us-gaap:CommonStockSharesAuthorized"
+    finally:
+        schema.close()
+        cache.close()
+
+
+def test_hydration_clears_cash_need_missing_with_positive_ocf_no_burn(tmp_path: Path) -> None:
+    cache, schema = _stores(tmp_path)
+    try:
+        schema.insert_issuer_state("0000123456", "ACME", {"shares_outstanding": 200.0})
+        schema.insert_offering("0000123456", "ACME", "0001111111-26-700050", "S-1", "2026-01-01", "FILED", shares_offered=5.0)
+
+        before = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
+        assert "cash_need_inputs_missing" in before.results[0].missing_inputs
+        before_scores = _score_count(schema)
+
+        run_issuer_state_hydration(
+            schema=schema,
+            ciks=["0000123456"],
+            sec_client=_FakeSecClient(
+                {
+                    "0000123456": _facts_payload(
+                        cash_entries=[{"val": 87054000.0, "end": "2026-03-31", "filed": "2026-05-07", "accn": "0001193125-26-209674", "form": "10-Q", "fp": "Q1", "fy": 2026, "frame": "CY2026Q1I"}],
+                        ocf_entries=[{"val": 12086000.0, "start": "2026-01-01", "end": "2026-03-31", "filed": "2026-05-07", "accn": "0001193125-26-209674", "form": "10-Q", "fp": "Q1", "fy": 2026, "frame": "CY2026Q1"}],
+                    )
+                }
+            ),
+        )
+
+        after = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
+        assert "cash_need_inputs_missing" not in after.results[0].missing_inputs
+        current = schema.get_latest_issuer_state("0000123456")
+        assert current is not None
+        assert current["burn_rate"] == 0.0
+        assert current["cash_on_hand"] == 87054000.0
+        assert current["cash_runway_months"] is None
+        assert _score_count(schema) == before_scores
+    finally:
+        schema.close()
+        cache.close()
+
+
+def test_hydration_uses_newer_restricted_cash_and_preserves_tag_provenance(tmp_path: Path) -> None:
+    cache, schema = _stores(tmp_path)
+    try:
+        _insert_filing_event_with_shares(
+            cache,
+            accession="0001111111-26-000060",
+            cik="0001711754",
+            ticker="INMB",
+            filed_date="2026-05-07",
+            updated_at="2026-05-07T01:00:00Z",
+            shares_outstanding=1000.0,
+            shares_authorized=2000.0,
+            as_of_date="2026-05-06",
+            tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
+            tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
+        )
+
+        run_issuer_state_hydration(
+            schema=schema,
+            ciks=["0001711754"],
+            sec_client=_FakeSecClient(
+                {
+                    "0001711754": _facts_payload(
+                        cash_entries=[{"val": 24751000.0, "end": "2025-12-31", "filed": "2026-03-30", "accn": "0001213900-26-036370", "form": "10-K"}],
+                        restricted_cash_entries=[{"val": 21358000.0, "end": "2026-03-31", "filed": "2026-05-07", "accn": "0001213900-26-053338", "form": "10-Q", "frame": "CY2026Q1I"}],
+                        ocf_entries=[{"val": -3403000.0, "start": "2026-01-01", "end": "2026-03-31", "filed": "2026-05-07", "accn": "0001213900-26-053338", "form": "10-Q", "frame": "CY2026Q1"}],
+                    )
+                }
+            ),
+        )
+
+        current = schema.get_latest_issuer_state("0001711754")
+        assert current is not None
+        assert current["cash_on_hand"] == 21358000.0
+        provenance = json.loads(str(current["hydration_provenance_json"] or "{}"))
+        assert provenance["fields"]["cash_on_hand"]["source_taxonomy_tag"] == "us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
+        assert provenance["fields"]["cash_on_hand"]["source_accession"] == "0001213900-26-053338"
     finally:
         schema.close()
         cache.close()

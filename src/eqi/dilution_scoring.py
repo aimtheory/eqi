@@ -265,8 +265,15 @@ class DilutionScoringEngine:
 
         cash_on_hand = self._maybe_float(issuer.get("cash_on_hand"))
         burn_rate = self._maybe_float(issuer.get("burn_rate"))
-        if cash_on_hand is None or burn_rate is None or cash_on_hand < 0 or burn_rate <= 0:
+        if cash_on_hand is None or burn_rate is None or cash_on_hand < 0 or burn_rate < 0:
             return {"score": None, "rating": _RATING_UNKNOWN, "details": {"reason": "missing_cash_or_burn"}}
+
+        if burn_rate == 0:
+            return {
+                "score": 0.0,
+                "rating": _RATING_LOW,
+                "details": {"cash_on_hand": cash_on_hand, "burn_rate": burn_rate, "months_remaining": None, "reason": "no_burn"},
+            }
 
         months_remaining = cash_on_hand / burn_rate
         if months_remaining < 6:
