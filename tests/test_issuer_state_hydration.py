@@ -108,9 +108,12 @@ def test_hydration_selects_latest_share_fact_and_writes_issuer_state(tmp_path: P
         assert current["shares_outstanding"] == 200.0
         assert current["shares_authorized"] == 300.0
         provenance = json.loads(str(current["hydration_provenance_json"] or "{}"))
-        assert provenance["source_accession"] == "0001111111-26-000002"
-        assert provenance["source_ticker"] == "ACME"
-        assert provenance["source_tag_outstanding"] == "dei:EntityCommonStockSharesOutstanding"
+        out_src = provenance["fields"]["shares_outstanding"]
+        auth_src = provenance["fields"]["shares_authorized"]
+        assert out_src["source_accession"] == "0001111111-26-000002"
+        assert out_src["source_ticker"] == "ACME"
+        assert out_src["source_tag"] == "dei:EntityCommonStockSharesOutstanding"
+        assert auth_src["source_accession"] == "0001111111-26-000002"
     finally:
         schema.close()
         cache.close()
@@ -207,6 +210,89 @@ def test_hydration_does_not_mutate_dilution_scores_and_clears_missing_outstandin
         after = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
         assert "shares_outstanding_missing" not in after.results[0].missing_inputs
         assert _score_count(schema) == before_scores
+    finally:
+        schema.close()
+        cache.close()
+
+
+def test_hydration_preserves_existing_authorized_when_latest_row_has_outstanding_only(tmp_path: Path) -> None:
+    cache, schema = _stores(tmp_path)
+    try:
+        schema.insert_issuer_state(
+            "0000123456",
+            "ACME",
+            {
+                "shares_authorized": 100_000_000.0,
+            },
+        )
+        _insert_filing_event_with_shares(
+            cache,
+            accession="0001111111-26-000010",
+            cik="0000123456",
+            ticker="ACME",
+            filed_date="2026-03-01",
+            updated_at="2026-03-01T01:00:00Z",
+            shares_outstanding=500.0,
+            shares_authorized=None,
+            as_of_date="2026-02-28",
+            tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
+            tag_used_authorized=None,
+        )
+
+        run_issuer_state_hydration(schema=schema, ciks=["0000123456"])
+
+        current = schema.get_latest_issuer_state("0000123456")
+        assert current is not None
+        assert current["shares_outstanding"] == 500.0
+        assert current["shares_authorized"] == 100_000_000.0
+    finally:
+        schema.close()
+        cache.close()
+
+
+def test_hydration_combines_fields_from_different_filing_event_rows_with_field_provenance(tmp_path: Path) -> None:
+    cache, schema = _stores(tmp_path)
+    try:
+        _insert_filing_event_with_shares(
+            cache,
+            accession="0001111111-26-000020",
+            cik="0000123456",
+            ticker="ACME",
+            filed_date="2026-03-01",
+            updated_at="2026-03-01T01:00:00Z",
+            shares_outstanding=None,
+            shares_authorized=900.0,
+            as_of_date="2026-02-27",
+            tag_used_outstanding=None,
+            tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
+        )
+        _insert_filing_event_with_shares(
+            cache,
+            accession="0001111111-26-000021",
+            cik="0000123456",
+            ticker="ACME",
+            filed_date="2026-03-02",
+            updated_at="2026-03-02T01:00:00Z",
+            shares_outstanding=800.0,
+            shares_authorized=None,
+            as_of_date="2026-03-01",
+            tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
+            tag_used_authorized=None,
+        )
+
+        run_issuer_state_hydration(schema=schema, ciks=["0000123456"])
+
+        current = schema.get_latest_issuer_state("0000123456")
+        assert current is not None
+        assert current["shares_outstanding"] == 800.0
+        assert current["shares_authorized"] == 900.0
+        provenance = json.loads(str(current["hydration_provenance_json"] or "{}"))
+        out_src = provenance["fields"]["shares_outstanding"]
+        auth_src = provenance["fields"]["shares_authorized"]
+        assert out_src["source_accession"] == "0001111111-26-000021"
+        assert auth_src["source_accession"] == "0001111111-26-000020"
+        assert out_src["source_tag"] == "dei:EntityCommonStockSharesOutstanding"
+        assert auth_src["source_tag"] == "us-gaap:CommonStockSharesAuthorized"
     finally:
         schema.close()
         cache.close()

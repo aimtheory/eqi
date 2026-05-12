@@ -8,24 +8,29 @@ from eqi.dilution_schema import DilutionSchema
 
 
 @dataclass(frozen=True)
-class IssuerStateHydrationCandidate:
-    cik: str
-    ticker: str
+class ShareFieldSource:
     accession: str
-    shares_outstanding: float | None
-    shares_authorized: float | None
+    ticker: str
+    value: float
     as_of_date: str | None
     filed_date: str | None
     updated_at: str | None
     discovered_at: int
-    tag_used_outstanding: str | None
-    tag_used_authorized: str | None
+    tag_used: str | None
+
+
+@dataclass(frozen=True)
+class IssuerStateHydrationCandidate:
+    cik: str
+    ticker: str
+    shares_outstanding_source: ShareFieldSource | None
+    shares_authorized_source: ShareFieldSource | None
 
 
 @dataclass(frozen=True)
 class IssuerStateHydrationResult:
     cik: str
-    accession: str
+    accession: str | None
     action: str
     state_id: int | None
     shares_outstanding: float | None
@@ -72,8 +77,14 @@ def run_issuer_state_hydration(
         current = schema.get_latest_issuer_state(candidate.cik)
         merged = dict(current) if current else {}
         ticker = merged.get("ticker") or candidate.ticker
-        merged["shares_outstanding"] = candidate.shares_outstanding
-        merged["shares_authorized"] = candidate.shares_authorized
+        merged["shares_outstanding"] = _merged_share_value(
+            existing=_maybe_float(merged.get("shares_outstanding")),
+            sourced=(candidate.shares_outstanding_source.value if candidate.shares_outstanding_source else None),
+        )
+        merged["shares_authorized"] = _merged_share_value(
+            existing=_maybe_float(merged.get("shares_authorized")),
+            sourced=(candidate.shares_authorized_source.value if candidate.shares_authorized_source else None),
+        )
         merged["hydration_provenance_json"] = _hydration_provenance(candidate)
 
         state_id = schema.upsert_issuer_state_if_changed(candidate.cik, ticker, merged)
@@ -85,11 +96,11 @@ def run_issuer_state_hydration(
         results.append(
             IssuerStateHydrationResult(
                 cik=candidate.cik,
-                accession=candidate.accession,
+                accession=_primary_accession(candidate),
                 action=action,
                 state_id=state_id,
-                shares_outstanding=candidate.shares_outstanding,
-                shares_authorized=candidate.shares_authorized,
+                shares_outstanding=merged["shares_outstanding"],
+                shares_authorized=merged["shares_authorized"],
             )
         )
 
@@ -159,44 +170,105 @@ def _select_candidates(
     by_cik: dict[str, IssuerStateHydrationCandidate] = {}
     for row in rows:
         cik = str(row["cik"] or "").strip()
-        if not cik or cik in by_cik:
+        if not cik:
             continue
         ticker = str(row["ticker"] or "").strip().upper()
         if not ticker:
             continue
-        by_cik[cik] = IssuerStateHydrationCandidate(
-            cik=cik,
-            ticker=ticker,
-            accession=str(row["accession"] or "").strip(),
-            shares_outstanding=_maybe_float(row["shares_outstanding"]),
-            shares_authorized=_maybe_float(row["shares_authorized"]),
-            as_of_date=_nullable_str(row["as_of_date"]),
-            filed_date=_nullable_str(row["filed_date"]),
-            updated_at=_nullable_str(row["updated_at"]),
-            discovered_at=int(row["discovered_at"] or 0),
-            tag_used_outstanding=_nullable_str(row["tag_used_outstanding"]),
-            tag_used_authorized=_nullable_str(row["tag_used_authorized"]),
-        )
+        outstanding_value = _maybe_float(row["shares_outstanding"])
+        authorized_value = _maybe_float(row["shares_authorized"])
+        current = by_cik.get(cik)
+        if current is None:
+            current = IssuerStateHydrationCandidate(
+                cik=cik,
+                ticker=ticker,
+                shares_outstanding_source=None,
+                shares_authorized_source=None,
+            )
+        if current.shares_outstanding_source is None and outstanding_value is not None:
+            current = IssuerStateHydrationCandidate(
+                cik=current.cik,
+                ticker=current.ticker,
+                shares_outstanding_source=ShareFieldSource(
+                    accession=str(row["accession"] or "").strip(),
+                    ticker=ticker,
+                    value=outstanding_value,
+                    as_of_date=_nullable_str(row["as_of_date"]),
+                    filed_date=_nullable_str(row["filed_date"]),
+                    updated_at=_nullable_str(row["updated_at"]),
+                    discovered_at=int(row["discovered_at"] or 0),
+                    tag_used=_nullable_str(row["tag_used_outstanding"]),
+                ),
+                shares_authorized_source=current.shares_authorized_source,
+            )
+        if current.shares_authorized_source is None and authorized_value is not None:
+            current = IssuerStateHydrationCandidate(
+                cik=current.cik,
+                ticker=current.ticker,
+                shares_outstanding_source=current.shares_outstanding_source,
+                shares_authorized_source=ShareFieldSource(
+                    accession=str(row["accession"] or "").strip(),
+                    ticker=ticker,
+                    value=authorized_value,
+                    as_of_date=_nullable_str(row["as_of_date"]),
+                    filed_date=_nullable_str(row["filed_date"]),
+                    updated_at=_nullable_str(row["updated_at"]),
+                    discovered_at=int(row["discovered_at"] or 0),
+                    tag_used=_nullable_str(row["tag_used_authorized"]),
+                ),
+            )
+        by_cik[cik] = current
 
-    selected = [by_cik[cik] for cik in sorted(by_cik.keys())]
+    selected = [
+        by_cik[cik]
+        for cik in sorted(by_cik.keys())
+        if by_cik[cik].shares_outstanding_source is not None or by_cik[cik].shares_authorized_source is not None
+    ]
     if max_ciks is not None:
         return selected[:max_ciks]
     return selected
 
 
 def _hydration_provenance(candidate: IssuerStateHydrationCandidate) -> str:
+    source_outstanding = candidate.shares_outstanding_source
+    source_authorized = candidate.shares_authorized_source
     payload = {
         "hydration_source": "filing_events_shares_v1",
-        "source_accession": candidate.accession,
-        "source_ticker": candidate.ticker,
-        "source_as_of_date": candidate.as_of_date,
-        "source_filed_date": candidate.filed_date,
-        "source_updated_at": candidate.updated_at,
-        "source_discovered_at": candidate.discovered_at,
-        "source_tag_outstanding": candidate.tag_used_outstanding,
-        "source_tag_authorized": candidate.tag_used_authorized,
+        "fields": {
+            "shares_outstanding": _field_source_payload(source_outstanding),
+            "shares_authorized": _field_source_payload(source_authorized),
+        },
     }
     return json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+
+
+def _field_source_payload(source: ShareFieldSource | None) -> dict[str, Any] | None:
+    if source is None:
+        return None
+    return {
+        "source_accession": source.accession,
+        "source_ticker": source.ticker,
+        "source_value": source.value,
+        "source_as_of_date": source.as_of_date,
+        "source_filed_date": source.filed_date,
+        "source_updated_at": source.updated_at,
+        "source_discovered_at": source.discovered_at,
+        "source_tag": source.tag_used,
+    }
+
+
+def _merged_share_value(*, existing: float | None, sourced: float | None) -> float | None:
+    if sourced is None:
+        return existing
+    return sourced
+
+
+def _primary_accession(candidate: IssuerStateHydrationCandidate) -> str | None:
+    if candidate.shares_outstanding_source is not None:
+        return candidate.shares_outstanding_source.accession
+    if candidate.shares_authorized_source is not None:
+        return candidate.shares_authorized_source.accession
+    return None
 
 
 def _nullable_str(value: Any) -> str | None:
