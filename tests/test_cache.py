@@ -64,6 +64,30 @@ def test_schema_initialization_runs_once_per_db_path(tmp_path: Path, monkeypatch
         third.close()
 
 
+def test_dilution_schema_initialization_runs_once_per_db_path(tmp_path: Path, monkeypatch) -> None:
+    db_path = str(tmp_path / "eqi.sqlite")
+    init_calls = 0
+    original = DilutionSchema._init_schema_on_conn
+
+    def counted_init(conn: sqlite3.Connection) -> None:
+        nonlocal init_calls
+        init_calls += 1
+        original(conn)
+
+    monkeypatch.setattr(DilutionSchema, "_init_schema_on_conn", counted_init)
+
+    DilutionSchema.ensure_schema_initialized(db_path)
+    first = DilutionSchema(db_path)
+    second = DilutionSchema(db_path)
+    third = DilutionSchema(db_path)
+    try:
+        assert init_calls == 1
+    finally:
+        first.close()
+        second.close()
+        third.close()
+
+
 def test_claim_next_filing_document_job_is_single_winner_under_concurrency(tmp_path: Path) -> None:
     db_path = str(tmp_path / "eqi.sqlite")
     seed = CacheStore(db_path)
