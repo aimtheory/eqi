@@ -166,7 +166,15 @@ class DilutionScoringEngine:
         score = 0.0
         reasons: list[str] = []
 
-        active_shelves = sum(1 for row in registrations if (row.get("status") or "").upper() not in {"EXPIRED", "FULLY_DRAWN"} and self._maybe_float(row.get("shares_remaining")) is not None)
+        active_shelves = sum(
+            1
+            for row in registrations
+            if (row.get("status") or "").upper() not in {"EXPIRED", "FULLY_DRAWN"}
+            and (
+                self._maybe_float(row.get("shares_remaining")) is not None
+                or self._maybe_float(row.get("dollar_remaining")) is not None
+            )
+        )
         active_atms = sum(1 for row in offerings if (row.get("status") or "").upper() not in {"COMPLETED", "WITHDRAWN"} and (row.get("form_type") or "").upper().startswith("424B"))
         pending_s1 = sum(1 for row in offerings if (row.get("status") or "").upper() not in {"COMPLETED", "WITHDRAWN"} and (row.get("form_type") or "").upper().startswith("S-1"))
 
@@ -181,10 +189,14 @@ class DilutionScoringEngine:
             reasons.append("pending_s1")
 
         shelf_capacity_remaining = 0.0
+        shelf_capacity_remaining_dollars = 0.0
         for row in registrations:
             remaining = self._maybe_float(row.get("shares_remaining"))
             if remaining is not None:
                 shelf_capacity_remaining += max(0.0, remaining)
+            remaining_dollars = self._maybe_float(row.get("dollar_remaining"))
+            if remaining_dollars is not None:
+                shelf_capacity_remaining_dollars += max(0.0, remaining_dollars)
         if shelf_capacity_remaining > 10_000_000:
             score += 20.0
             reasons.append("shelf_capacity_remaining_gt_10m")
@@ -198,6 +210,7 @@ class DilutionScoringEngine:
                 "active_atms": active_atms,
                 "pending_s1": pending_s1,
                 "shelf_capacity_remaining": shelf_capacity_remaining,
+                "shelf_capacity_remaining_dollars": shelf_capacity_remaining_dollars,
                 "reasons": reasons,
             },
         }

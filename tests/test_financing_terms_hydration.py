@@ -104,13 +104,40 @@ class TestFinancingTermsExtractor:
     def test_extract_maximum_aggregate_offering_price(self) -> None:
         """Test extraction of maximum aggregate offering price (shelf capacity)."""
         extractor = FinancingTermsExtractor()
-        # Note: max aggregate is a dollar amount, not shares; registration needs shares
         text = "The maximum aggregate offering price is $250,000,000."
         
         result = extractor.extract_registration_capacity(text)
         
-        # Should not extract dollar amounts as registration capacity
+        assert result.total_dollar_registered == 250_000_000.0
         assert result.total_shares_registered is None
+
+    def test_extract_aggregate_public_offering_price_up_to(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "securities having an aggregate public offering price of up to $100,000,000"
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_dollar_registered == 100_000_000.0
+        assert result.total_shares_registered is None
+
+    def test_extract_dollar_remaining_available(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "$62,040,126 remains available for issuance under the shelf registration statement."
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.dollar_remaining == 62_040_126.0
+        assert result.total_shares_registered is None
+
+    def test_share_counts_do_not_populate_dollar_fields(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "A total of 8,736,422 common shares are registered for resale."
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_shares_registered == 8_736_422.0
+        assert result.total_dollar_registered is None
+        assert result.dollar_remaining is None
     
     def test_extract_resale_shelf_shares(self) -> None:
         """Test extraction of resale shelf shares."""
@@ -396,6 +423,82 @@ class TestScoringGateIntegration:
                 assert before_shadow.before_score_fingerprints == after_shadow.before_score_fingerprints
                 assert before_shadow.after_score_fingerprints == after_shadow.after_score_fingerprints
             
+            finally:
+                schema.close()
+                cache.close()
+
+    def test_scoring_shadow_registration_capacity_missing_clears_after_dollar_hydration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/test.db"
+            schema = DilutionSchema(db_path)
+            cache = CacheStore(f"{tmpdir}/cache.db")
+
+            try:
+                cik = "0001234567"
+                schema.insert_dilution_score(
+                    cik=cik,
+                    ticker="TEST",
+                    sub_scores={"offering_ability": 0.5},
+                    rating="MEDIUM",
+                    score_version_id="v1.0",
+                    weights_json="{}",
+                    raw_inputs_json=json.dumps({"shares_outstanding": 10_000_000.0}),
+                )
+                schema.insert_issuer_state(
+                    cik=cik,
+                    ticker="TEST",
+                    state_data={
+                        "shares_outstanding": 10_000_000.0,
+                        "cash_on_hand": 50_000_000.0,
+                        "burn_rate": 1_000_000.0,
+                    },
+                )
+                reg_id = schema.insert_registration(
+                    cik=cik,
+                    ticker="TEST",
+                    accession="0001234567-25-000010",
+                    form_type="S-3",
+                    filed_date="2025-01-15",
+                    status="active",
+                )
+                cache.insert_filing_event(
+                    {
+                        "accession": "0001234567-25-000010",
+                        "cik": cik,
+                        "form_type": "S-3",
+                        "filed_date": "2025-01-15",
+                    }
+                )
+
+                before_shadow = run_scoring_shadow(schema=schema, ciks=[cik], max_ciks=1)
+                assert "registration_capacity_missing" in before_shadow.results[0].missing_inputs
+                before_score_count = schema._conn.execute("SELECT COUNT(*) AS cnt FROM dilution_scores").fetchone()["cnt"]
+
+                provider = FakeTextProvider(
+                    {
+                        "0001234567-25-000010": "The maximum aggregate offering price is $250,000,000. $62,040,126 remains available.",
+                    }
+                )
+                result = run_financing_terms_hydration(
+                    schema=schema,
+                    text_provider=provider,
+                    cache=cache,
+                    ciks=[cik],
+                    max_ciks=1,
+                    dry_run=False,
+                )
+
+                assert result["results"][0]["registration_capacity_updated"] is True
+                reg_after = schema.get_registration_by_id(reg_id)
+                assert reg_after["total_shares_registered"] is None
+                assert reg_after["shares_remaining"] is None
+                assert reg_after["total_dollar_registered"] == 250_000_000.0
+                assert reg_after["dollar_remaining"] == 62_040_126.0
+
+                after_shadow = run_scoring_shadow(schema=schema, ciks=[cik], max_ciks=1)
+                after_score_count = schema._conn.execute("SELECT COUNT(*) AS cnt FROM dilution_scores").fetchone()["cnt"]
+                assert "registration_capacity_missing" not in after_shadow.results[0].missing_inputs
+                assert before_score_count == after_score_count
             finally:
                 schema.close()
                 cache.close()

@@ -358,7 +358,13 @@ def _missing_inputs(schema: DilutionSchema, cik: str) -> list[str]:
         missing.append("no_financing_state")
     if offerings and not any(_maybe_float(row.get("shares_offered")) or _maybe_float(row.get("gross_proceeds")) or _maybe_float(row.get("price_per_share")) for row in offerings):
         missing.append("offering_terms_missing")
-    if registrations and not any(_maybe_float(row.get("total_shares_registered")) or _maybe_float(row.get("shares_remaining")) for row in registrations):
+    if registrations and not any(
+        _maybe_float(row.get("total_shares_registered"))
+        or _maybe_float(row.get("shares_remaining"))
+        or _maybe_float(row.get("total_dollar_registered"))
+        or _maybe_float(row.get("dollar_remaining"))
+        for row in registrations
+    ):
         missing.append("registration_capacity_missing")
     if warrants and not any(_maybe_float(row.get("shares_underlying")) for row in warrants):
         missing.append("warrant_underlying_missing")

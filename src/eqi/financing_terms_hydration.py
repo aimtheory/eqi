@@ -42,6 +42,14 @@ _MAXIMUM_AGGREGATE_OFFERING_RE = re.compile(
     r"maximum\s+aggregate\s+offering\s+price\s+(?:is|of|at)?\s*:?\s*\$?([\d,]+(?:\.\d+)?)\s*(million|billion)?",
     re.IGNORECASE
 )
+_AGGREGATE_PUBLIC_OFFERING_PRICE_UP_TO_RE = re.compile(
+    r"aggregate\s+public\s+offering\s+price\s+of\s+up\s+to\s+\$([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    re.IGNORECASE,
+)
+_DOLLAR_REMAINS_AVAILABLE_RE = re.compile(
+    r"\$([\d,]+(?:\.\d+)?)\s+remains\s+available",
+    re.IGNORECASE,
+)
 _RESALE_SHELF_SHARES_RE = re.compile(
     r"([\d,]+)\s+(?:common\s+)?shares\s+(?:issuable\s+upon\s+exercise|for\s+resale)",
     re.IGNORECASE
@@ -67,6 +75,8 @@ class ParsedOfferingTerms:
 class ParsedRegistrationCapacity:
     """Extracted registration capacity from filing text."""
     total_shares_registered: float | None = None
+    total_dollar_registered: float | None = None
+    dollar_remaining: float | None = None
     confidence: float = 0.0
     matched_snippets: list[str] | None = None
 
@@ -160,12 +170,40 @@ class FinancingTermsExtractor:
         
         snippets: list[str] = []
         total_shares_registered = None
+        total_dollar_registered = None
+        dollar_remaining = None
         
         # Try maximum aggregate offering price first (shelf capacity)
         max_match = _MAXIMUM_AGGREGATE_OFFERING_RE.search(text)
         if max_match:
-            # This is a dollar amount, not shares; skip for registration total_shares_registered
-            pass
+            try:
+                total_dollar_registered = self._parse_number_with_multiplier(
+                    max_match.group(1),
+                    max_match.group(2) if max_match.lastindex and max_match.lastindex >= 2 else None,
+                )
+                snippets.append(max_match.group(0)[:100])
+            except (ValueError, TypeError):
+                pass
+
+        if total_dollar_registered is None:
+            aggregate_public_match = _AGGREGATE_PUBLIC_OFFERING_PRICE_UP_TO_RE.search(text)
+            if aggregate_public_match:
+                try:
+                    total_dollar_registered = self._parse_number_with_multiplier(
+                        aggregate_public_match.group(1),
+                        aggregate_public_match.group(2) if aggregate_public_match.lastindex and aggregate_public_match.lastindex >= 2 else None,
+                    )
+                    snippets.append(aggregate_public_match.group(0)[:100])
+                except (ValueError, TypeError):
+                    pass
+
+        remaining_dollar_match = _DOLLAR_REMAINS_AVAILABLE_RE.search(text)
+        if remaining_dollar_match:
+            try:
+                dollar_remaining = self._parse_number(remaining_dollar_match.group(1))
+                snippets.append(remaining_dollar_match.group(0)[:100])
+            except (ValueError, TypeError):
+                pass
         
         # Try total shares registered
         shares_match = _TOTAL_SHARES_REGISTERED_RE.search(text)
@@ -186,10 +224,17 @@ class FinancingTermsExtractor:
                 except (ValueError, TypeError):
                     pass
         
-        confidence = 0.8 if total_shares_registered is not None else 0.0
+        fields_found = sum(
+            1
+            for v in (total_shares_registered, total_dollar_registered, dollar_remaining)
+            if v is not None
+        )
+        confidence = 0.5 + (0.15 * fields_found) if fields_found else 0.0
         
         return ParsedRegistrationCapacity(
             total_shares_registered=total_shares_registered,
+            total_dollar_registered=total_dollar_registered,
+            dollar_remaining=dollar_remaining,
             confidence=confidence,
             matched_snippets=snippets if snippets else None
         )
@@ -620,6 +665,12 @@ def _update_registrations(
         has_updates = (
             registration_capacity.total_shares_registered is not None 
             and registration.get("total_shares_registered") is None
+        ) or (
+            registration_capacity.total_dollar_registered is not None
+            and registration.get("total_dollar_registered") is None
+        ) or (
+            registration_capacity.dollar_remaining is not None
+            and registration.get("dollar_remaining") is None
         )
         
         if not has_updates:
@@ -629,6 +680,10 @@ def _update_registrations(
         extracted_fields = {}
         if registration_capacity.total_shares_registered is not None and registration.get("total_shares_registered") is None:
             extracted_fields["total_shares_registered"] = registration_capacity.total_shares_registered
+        if registration_capacity.total_dollar_registered is not None and registration.get("total_dollar_registered") is None:
+            extracted_fields["total_dollar_registered"] = registration_capacity.total_dollar_registered
+        if registration_capacity.dollar_remaining is not None and registration.get("dollar_remaining") is None:
+            extracted_fields["dollar_remaining"] = registration_capacity.dollar_remaining
         
         prov = FinancingTermsProvenance(
             parser_version=_PARSER_VERSION,
@@ -646,6 +701,8 @@ def _update_registrations(
             schema.update_registration_capacity(
                 registration_id=registration_id,
                 total_shares_registered=registration_capacity.total_shares_registered if registration.get("total_shares_registered") is None else None,
+                total_dollar_registered=registration_capacity.total_dollar_registered if registration.get("total_dollar_registered") is None else None,
+                dollar_remaining=registration_capacity.dollar_remaining if registration.get("dollar_remaining") is None else None,
                 confidence=registration_capacity.confidence,
                 extracted_facts_json=provenance_json,
             )

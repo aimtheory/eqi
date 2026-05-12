@@ -114,6 +114,8 @@ class DilutionSchema:
                 status TEXT NOT NULL,
                 total_shares_registered REAL,
                 shares_remaining REAL,
+                total_dollar_registered REAL,
+                dollar_remaining REAL,
                 effective_date TEXT,
                 expiration_date TEXT,
                 extracted_facts_json TEXT,
@@ -175,6 +177,7 @@ class DilutionSchema:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_warrants_cik ON warrants(cik)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_convertibles_cik ON convertibles(cik)")
         DilutionSchema._migrate_issuer_state_schema_if_needed(conn)
+        DilutionSchema._migrate_registrations_schema_if_needed(conn)
         conn.commit()
 
     @staticmethod
@@ -189,6 +192,21 @@ class DilutionSchema:
             return
         if "hydration_provenance_json" not in cols:
             conn.execute("ALTER TABLE issuer_state ADD COLUMN hydration_provenance_json TEXT")
+
+    @staticmethod
+    def _registrations_columns_on_conn(conn: sqlite3.Connection) -> set[str]:
+        rows = conn.execute("PRAGMA table_info(registrations)").fetchall()
+        return {str(row["name"]) for row in rows if row and row["name"]}
+
+    @staticmethod
+    def _migrate_registrations_schema_if_needed(conn: sqlite3.Connection) -> None:
+        cols = DilutionSchema._registrations_columns_on_conn(conn)
+        if not cols:
+            return
+        if "total_dollar_registered" not in cols:
+            conn.execute("ALTER TABLE registrations ADD COLUMN total_dollar_registered REAL")
+        if "dollar_remaining" not in cols:
+            conn.execute("ALTER TABLE registrations ADD COLUMN dollar_remaining REAL")
 
     def _init_schema(self) -> None:
         self._init_schema_on_conn(self._conn)
@@ -744,6 +762,8 @@ class DilutionSchema:
         *,
         total_shares_registered: float | None = None,
         shares_remaining: float | None = None,
+        total_dollar_registered: float | None = None,
+        dollar_remaining: float | None = None,
         effective_date: str | None = None,
         expiration_date: str | None = None,
         extracted_facts_json: str | None = None,
@@ -767,6 +787,8 @@ class DilutionSchema:
                 status,
                 total_shares_registered,
                 shares_remaining,
+                total_dollar_registered,
+                dollar_remaining,
                 effective_date,
                 expiration_date,
                 extracted_facts_json,
@@ -774,7 +796,7 @@ class DilutionSchema:
                 created_at,
                 updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 cik_norm,
@@ -785,6 +807,8 @@ class DilutionSchema:
                 status_norm,
                 total_shares_registered,
                 shares_remaining,
+                total_dollar_registered,
+                dollar_remaining,
                 effective_date,
                 expiration_date,
                 self._json_or_none(extracted_facts_json),
@@ -1030,6 +1054,8 @@ class DilutionSchema:
         registration_id: int,
         total_shares_registered: float | None = None,
         shares_remaining: float | None = None,
+        total_dollar_registered: float | None = None,
+        dollar_remaining: float | None = None,
         confidence: float | None = None,
         extracted_facts_json: str | None = None,
     ) -> None:
@@ -1059,6 +1085,14 @@ class DilutionSchema:
         if shares_remaining is not None:
             updates.append("shares_remaining = ?")
             params.append(shares_remaining)
+
+        if total_dollar_registered is not None:
+            updates.append("total_dollar_registered = ?")
+            params.append(total_dollar_registered)
+
+        if dollar_remaining is not None:
+            updates.append("dollar_remaining = ?")
+            params.append(dollar_remaining)
         
         if confidence is not None:
             updates.append("confidence = ?")
