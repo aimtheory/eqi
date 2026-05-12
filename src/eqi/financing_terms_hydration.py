@@ -59,8 +59,24 @@ _WARRANTS_TO_PURCHASE_RE = re.compile(
     r"warrants?\s+to\s+purchase\s+(?:up\s+to\s+)?([\d,]+)\s+(?:common\s+)?shares?",
     re.IGNORECASE,
 )
+_WARRANTS_OFFERED_BY_US_TO_PURCHASE_RE = re.compile(
+    r"warrants\s+offered\s+by\s+us[^.\n]*warrants?\s+to\s+purchase\s+(?:up\s+to\s+)?([\d,]+)\s+(?:common\s+)?shares?",
+    re.IGNORECASE,
+)
+_WARRANTS_EXERCISABLE_FOR_UP_TO_RE = re.compile(
+    r"warrants?[^.\n]*exercisable\s+for\s+up\s+to\s+([\d,]+)\s+shares?\s+of\s+(?:our\s+)?common\s+stock",
+    re.IGNORECASE,
+)
+_WARRANTS_TO_PURCHASE_AGGREGATE_RE = re.compile(
+    r"warrants?[^.\n]*to\s+purchase\s+an\s+aggregate\s+of\s+([\d,]+)\s+shares?\s+of\s+(?:our\s+)?common\s+stock",
+    re.IGNORECASE,
+)
 _SHARES_ISSUABLE_UPON_EXERCISE_RE = re.compile(
     r"([\d,]+)\s+(?:common\s+)?shares?\s+issuable\s+upon\s+exercise\s+of\s+warrants?",
+    re.IGNORECASE,
+)
+_SHARES_OF_COMMON_STOCK_ISSUABLE_UPON_EXERCISE_RE = re.compile(
+    r"([\d,]+)\s+shares?\s+of\s+(?:our\s+)?common\s+stock\s+issuable\s+upon\s+(?:the\s+)?exercise\s+of\s+warrants?(?:\s+outstanding)?",
     re.IGNORECASE,
 )
 _SHARES_ISSUABLE_UPON_IMMEDIATE_EXERCISE_RE = re.compile(
@@ -261,40 +277,55 @@ class FinancingTermsExtractor:
         )
 
     def extract_warrant_underlying(self, text: str) -> ParsedWarrantUnderlying:
-        """Extract warrant-underlying shares from explicit warrant contexts only."""
+        """Extract warrant-underlying shares using deterministic priority buckets."""
         if not text:
             return ParsedWarrantUnderlying()
 
-        snippets: list[str] = []
-        values: list[float] = []
+        buckets: tuple[tuple[re.Pattern[str], ...], ...] = (
+            # 1) Strong title/cover phrases
+            (_WARRANTS_OFFERED_BY_US_TO_PURCHASE_RE, _WARRANTS_TO_PURCHASE_RE),
+            # 2) Explicit aggregate/exercisable phrases
+            (_WARRANTS_TO_PURCHASE_AGGREGATE_RE, _WARRANTS_EXERCISABLE_FOR_UP_TO_RE),
+            # 3) Shares issuable upon exercise phrases
+            (
+                _SHARES_ISSUABLE_UPON_EXERCISE_RE,
+                _SHARES_OF_COMMON_STOCK_ISSUABLE_UPON_EXERCISE_RE,
+                _SHARES_ISSUABLE_UPON_IMMEDIATE_EXERCISE_RE,
+            ),
+        )
 
-        for pattern in (
-            _WARRANTS_TO_PURCHASE_RE,
-            _SHARES_ISSUABLE_UPON_EXERCISE_RE,
-            _SHARES_ISSUABLE_UPON_IMMEDIATE_EXERCISE_RE,
-        ):
+        for index, patterns in enumerate(buckets):
+            values, snippets = self._collect_warrant_values(text, patterns)
+            if not values:
+                continue
+            unique_values = {v for v in values}
+            if len(unique_values) != 1:
+                return ParsedWarrantUnderlying()
+            confidence = 0.95 if index == 0 else 0.9 if index == 1 else 0.85
+            return ParsedWarrantUnderlying(
+                shares_underlying=values[0],
+                confidence=confidence,
+                matched_snippets=snippets,
+            )
+
+        return ParsedWarrantUnderlying()
+
+    def _collect_warrant_values(
+        self,
+        text: str,
+        patterns: tuple[re.Pattern[str], ...],
+    ) -> tuple[list[float], list[str]]:
+        values: list[float] = []
+        snippets: list[str] = []
+        for pattern in patterns:
             for match in pattern.finditer(text):
                 try:
                     value = self._parse_number(match.group(1))
                 except (ValueError, TypeError):
                     continue
-
                 values.append(value)
-                snippets.append(match.group(0)[:120])
-
-        if not values:
-            return ParsedWarrantUnderlying()
-
-        # fail-closed on ambiguity: different extracted values in same document
-        unique_values = {v for v in values}
-        if len(unique_values) != 1:
-            return ParsedWarrantUnderlying()
-
-        return ParsedWarrantUnderlying(
-            shares_underlying=values[0],
-            confidence=0.9,
-            matched_snippets=snippets,
-        )
+                snippets.append(match.group(0)[:160])
+        return values, snippets
     
     @staticmethod
     def _parse_number(value: str) -> float:

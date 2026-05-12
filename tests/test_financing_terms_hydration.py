@@ -313,8 +313,62 @@ class TestFinancingTermsExtractor:
 
         result = extractor.extract_warrant_underlying(text)
 
+        # Priority bucket 1 wins over lower-priority bucket 3 values.
+        assert result.shares_underlying == 11_300_000.0
+        assert result.confidence > 0.0
+
+    def test_extract_warrant_underlying_fails_closed_on_ambiguous_values_within_bucket(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "Warrants to Purchase up to 11,300,000 Common Shares. "
+            "Warrants to Purchase up to 2,000,000 Common Shares."
+        )
+
+        result = extractor.extract_warrant_underlying(text)
+
         assert result.shares_underlying is None
         assert result.confidence == 0.0
+
+    def test_extract_warrant_underlying_real_any_snippet_uses_strong_phrase(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "Warrants to Purchase up to 11,300,000 Common Shares. "
+            "Elsewhere this filing references 2,000,000 and 111,563 in other warrant contexts."
+        )
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying == 11_300_000.0
+
+    def test_extract_warrant_underlying_real_vel_exercisable_phrase(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "warrants (the “Warrants”) exercisable for up to 3,013,125 shares of our common stock"
+        )
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying == 3_013_125.0
+
+    def test_extract_warrant_underlying_real_vel_aggregate_phrase(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "warrants (the “Warrants”) to purchase an aggregate of 3,013,125 shares of our common stock"
+        )
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying == 3_013_125.0
+
+    def test_extract_warrant_underlying_real_inmb_issuable_outstanding_phrase(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "1,955,922 shares of our common stock issuable upon the exercise of warrants outstanding"
+        )
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying == 1_955_922.0
 
 
 class TestFinancingTermsHydrationBounded:
