@@ -215,6 +215,58 @@ def test_hydration_does_not_mutate_dilution_scores_and_clears_missing_outstandin
         cache.close()
 
 
+def test_hydration_clears_outstanding_but_scoring_shadow_stays_stopped_for_other_required_gaps(tmp_path: Path) -> None:
+    cache, schema = _stores(tmp_path)
+    try:
+        schema.insert_issuer_state(
+            "0000123456",
+            "ACME",
+            {
+                "shares_outstanding": None,
+            },
+        )
+        schema.insert_offering(
+            "0000123456",
+            "ACME",
+            "0001111111-26-700010",
+            "S-1",
+            "2026-01-01",
+            "FILED",
+            shares_offered=None,
+            gross_proceeds=None,
+            price_per_share=None,
+        )
+        _insert_filing_event_with_shares(
+            cache,
+            accession="0001111111-26-000040",
+            cik="0000123456",
+            ticker="ACME",
+            filed_date="2026-03-20",
+            updated_at="2026-03-20T01:00:00Z",
+            shares_outstanding=401.0,
+            shares_authorized=None,
+            as_of_date="2026-03-19",
+            tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
+            tag_used_authorized=None,
+        )
+
+        before = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
+        assert "shares_outstanding_missing" in before.results[0].missing_inputs
+
+        run_issuer_state_hydration(schema=schema, accessions=["0001111111-26-000040"])
+
+        after = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
+        assert "shares_outstanding_missing" not in after.results[0].missing_inputs
+        assert "cash_need_inputs_missing" in after.results[0].missing_inputs
+        assert "offering_terms_missing" in after.results[0].missing_inputs
+        assert after.stop_the_line is True
+        stop_codes = {finding.code for finding in after.findings if finding.severity == "stop"}
+        assert "required_inputs_missing" in stop_codes
+    finally:
+        schema.close()
+        cache.close()
+
+
 def test_hydration_preserves_existing_authorized_when_latest_row_has_outstanding_only(tmp_path: Path) -> None:
     cache, schema = _stores(tmp_path)
     try:
