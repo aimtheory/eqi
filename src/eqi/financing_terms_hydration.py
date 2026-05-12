@@ -112,7 +112,7 @@ class FinancingTermsExtractor:
             generic_price_match = _GENERIC_PER_SHARE_PRICE_RE.search(text)
             if generic_price_match and self._is_offering_price_context(text, generic_price_match.start(), generic_price_match.end()):
                 price_match = generic_price_match
-        if price_match:
+        if price_match and self._is_offering_price_context(text, price_match.start(), price_match.end()):
             try:
                 # Handle multiple groups (different pattern variations)
                 price_str = next((group for group in price_match.groups() if group), None)

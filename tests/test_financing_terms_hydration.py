@@ -181,6 +181,21 @@ class TestFinancingTermsExtractor:
         assert result.price_per_share is None
         assert result.confidence == 0.0
 
+    def test_warrant_exercise_price_per_share_is_not_offering_price(self) -> None:
+        """Exercise-price wording must never hydrate offering price-per-share fields."""
+        extractor = FinancingTermsExtractor()
+        text = (
+            "The warrants have an exercise price per share of $2.50. "
+            "Warrant exercise price per share of $2.50 applies to holders."
+        )
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.shares_offered is None
+        assert result.gross_proceeds is None
+        assert result.price_per_share is None
+        assert result.confidence == 0.0
+
 
 class TestFinancingTermsHydrationBounded:
     """Tests for bounded hydration enforcement."""
