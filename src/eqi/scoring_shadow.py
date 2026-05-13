@@ -282,8 +282,18 @@ def _score_shadow_results(
         )
     return results
 def _candidate_snapshot(candidate: dict[str, Any]) -> dict[str, Any]:
-    raw_sub_scores = candidate.get("sub_scores")
-    sub_scores_raw: dict[str, Any] = raw_sub_scores if isinstance(raw_sub_scores, dict) else {}
+def _candidate_snapshot(
+    *,
+    cik: str,
+    ticker: str | None,
+    score_version_id: str,
+    weights: dict[str, Any],
+    offering_ability: dict[str, Any],
+    dilution_pct: dict[str, Any],
+    offering_frequency: dict[str, Any],
+    cash_need: dict[str, Any],
+    warrant_exercise: dict[str, Any],
+) -> dict[str, Any]:
     sub_scores = {
         "offering_ability": offering_ability,
         "dilution_pct": dilution_pct,
