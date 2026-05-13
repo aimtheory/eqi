@@ -281,7 +281,8 @@ def _score_shadow_results(
             )
         )
     return results
-def _candidate_snapshot(candidate: dict[str, Any]) -> dict[str, Any]:
+
+
 def _candidate_snapshot(
     *,
     cik: str,
