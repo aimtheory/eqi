@@ -6,7 +6,6 @@ resources:
   - ../../bases/eqi
   - ingress-eqi.yaml
   - middleware-dashboard-cors.yaml
-  - pvc-eqi-data.yaml
   - cronjob-reconcile.yaml
   - cronjob-historical-repair.yaml
 
