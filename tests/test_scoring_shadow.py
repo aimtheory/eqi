@@ -112,6 +112,25 @@ def test_scoring_shadow_is_bounded_idempotent_and_non_mutating(tmp_path: Path) -
         schema.close()
 
 
+def test_scoring_shadow_does_not_call_heavy_candidate_builder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_issuer(schema)
+        _seed_offering(schema, shares_offered=10.0)
+
+        def fail_if_called(*args: object, **kwargs: object) -> dict[str, object]:
+            raise AssertionError("scoring-shadow must not call build_candidate_dilution_rating")
+
+        monkeypatch.setattr(DilutionScoringEngine, "build_candidate_dilution_rating", fail_if_called)
+
+        report = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
+
+        assert report.selected_ciks == ["0000123456"]
+        assert report.results[0].candidate["rating"] in {"High", "Medium", "Low", "Unknown"}
+    finally:
+        schema.close()
+
+
 def test_scoring_shadow_accession_selection_uses_cache_and_bound(tmp_path: Path) -> None:
     db_path = str(tmp_path / "eqi.sqlite")
     cache = CacheStore(db_path)
@@ -287,18 +306,16 @@ def test_scoring_shadow_stops_on_in_place_score_mutation_during_rerun(
         baseline = DilutionScoringEngine(schema).compute_dilution_rating("0000123456", "ACME", "v1.0")
         score_id = baseline["score_id"]
         before_count = _score_count(schema)
-        original_build = DilutionScoringEngine.build_candidate_dilution_rating
+        original_score_offering_ability = DilutionScoringEngine.score_offering_ability
         call_count = 0
 
-        def mutating_candidate(
+        def mutating_score_offering_ability(
             self: DilutionScoringEngine,
             cik: str,
-            ticker: str | None,
-            score_version_id: str | None,
         ) -> dict[str, object]:
             nonlocal call_count
             call_count += 1
-            candidate = original_build(self, cik, ticker, score_version_id)
+            candidate = original_score_offering_ability(self, cik)
             if call_count == 2:
                 schema._conn.execute(
                     "UPDATE dilution_scores SET composite_score = composite_score + 1 WHERE score_id = ?",
@@ -307,7 +324,7 @@ def test_scoring_shadow_stops_on_in_place_score_mutation_during_rerun(
                 schema._conn.commit()
             return candidate
 
-        monkeypatch.setattr(DilutionScoringEngine, "build_candidate_dilution_rating", mutating_candidate)
+        monkeypatch.setattr(DilutionScoringEngine, "score_offering_ability", mutating_score_offering_ability)
 
         report = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
 

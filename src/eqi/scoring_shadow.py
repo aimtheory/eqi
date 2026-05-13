@@ -238,11 +238,24 @@ def _score_shadow_results(
     price_feed: PriceFeed | None,
 ) -> list[ScoringShadowResult]:
     engine = DilutionScoringEngine(schema, price_feed=price_feed)
+    version = engine.get_score_version(score_version_id)
+    weights = version["weights"]
     results: list[ScoringShadowResult] = []
     for cik in selected:
         previous = _score_snapshot(schema.get_latest_dilution_score(cik))
         ticker = _ticker_for_cik(schema, cik, previous)
-        candidate = _candidate_snapshot(engine.build_candidate_dilution_rating(cik=cik, ticker=ticker, score_version_id=score_version_id))
+        missing_inputs = _missing_inputs(schema, cik)
+        candidate = _candidate_snapshot(
+            cik=cik,
+            ticker=ticker,
+            score_version_id=version["version_id"],
+            weights=weights,
+            offering_ability=engine.score_offering_ability(cik),
+            dilution_pct=engine.score_dilution_pct(cik),
+            offering_frequency=engine.score_offering_frequency(cik),
+            cash_need=engine.score_cash_need(cik),
+            warrant_exercise=engine.score_warrant_exercise_risk(cik, ticker=ticker),
+        )
         deltas = _sub_score_deltas(previous, candidate)
         transition = f"{_score_rating(previous)}->{candidate.get('rating') or 'Unknown'}"
         changed = _score_changed(previous, candidate, deltas)
@@ -250,7 +263,7 @@ def _score_shadow_results(
             {
                 "previous": previous,
                 "candidate": candidate,
-                "missing_inputs": _missing_inputs(schema, cik),
+                "missing_inputs": missing_inputs,
                 "sub_score_deltas": deltas,
             }
         )
@@ -260,7 +273,7 @@ def _score_shadow_results(
                 ticker=ticker,
                 previous=previous,
                 candidate=candidate,
-                missing_inputs=_missing_inputs(schema, cik),
+                missing_inputs=missing_inputs,
                 sub_score_deltas=deltas,
                 rating_transition=transition,
                 changed=changed,
@@ -268,27 +281,33 @@ def _score_shadow_results(
             )
         )
     return results
-
-
 def _candidate_snapshot(candidate: dict[str, Any]) -> dict[str, Any]:
     raw_sub_scores = candidate.get("sub_scores")
     sub_scores_raw: dict[str, Any] = raw_sub_scores if isinstance(raw_sub_scores, dict) else {}
     sub_scores = {
-        key: {
-            "score": payload.get("score") if isinstance(payload, dict) else None,
-            "rating": payload.get("rating") if isinstance(payload, dict) else "Unknown",
-            "details": payload.get("details") if isinstance(payload, dict) else {},
-        }
-        for key, payload in sub_scores_raw.items()
+        "offering_ability": offering_ability,
+        "dilution_pct": dilution_pct,
+        "offering_frequency": offering_frequency,
+        "cash_need": cash_need,
+        "warrant_exercise": warrant_exercise,
     }
+    score_payload = {
+        "offering_ability": offering_ability.get("score"),
+        "dilution_pct": dilution_pct.get("score"),
+        "offering_frequency": offering_frequency.get("score"),
+        "cash_need": cash_need.get("score"),
+        "warrant_exercise_risk": warrant_exercise.get("score"),
+    }
+    composite_score = _weighted_average(score_payload, weights)
+    rating = DilutionScoringEngine._rating_from_score(composite_score)
     payload = {
-        "cik": candidate.get("cik"),
-        "ticker": candidate.get("ticker"),
-        "rating": candidate.get("rating") or "Unknown",
-        "composite_score": candidate.get("composite_score"),
-        "score_version_id": candidate.get("score_version_id"),
-        "weights_sha256": _json_sha(candidate.get("weights")),
-        "raw_inputs_sha256": _json_sha(candidate.get("raw_inputs")),
+        "cik": cik,
+        "ticker": ticker,
+        "rating": rating,
+        "composite_score": composite_score,
+        "score_version_id": score_version_id,
+        "weights_sha256": _json_sha(weights),
+        "score_payload_sha256": _json_sha(score_payload),
         "sub_scores": sub_scores,
     }
     payload["functional_fingerprint"] = _fingerprint(
@@ -297,7 +316,7 @@ def _candidate_snapshot(candidate: dict[str, Any]) -> dict[str, Any]:
             "composite_score": payload["composite_score"],
             "score_version_id": payload["score_version_id"],
             "weights_sha256": payload["weights_sha256"],
-            "raw_inputs_sha256": payload["raw_inputs_sha256"],
+            "score_payload_sha256": payload["score_payload_sha256"],
             "sub_scores": sub_scores,
         }
     )
@@ -542,6 +561,24 @@ def _json_field_sha(value: Any) -> str | None:
 
 def _json_sha(value: Any) -> str:
     return _fingerprint(value)
+
+
+def _weighted_average(score_payload: dict[str, Any], weights: dict[str, Any]) -> float:
+    numeric_total = 0.0
+    weight_total = 0.0
+    for key, score_key in (
+        ("offering_ability", "offering_ability"),
+        ("dilution_pct", "dilution_pct"),
+        ("offering_frequency", "offering_frequency"),
+        ("cash_need", "cash_need"),
+        ("warrant_exercise_risk", "warrant_exercise"),
+    ):
+        weight = float(weights.get(score_key, 0.0))
+        if weight <= 0:
+            continue
+        numeric_total += float(score_payload.get(key) or 0.0) * weight
+        weight_total += weight
+    return float(numeric_total / weight_total) if weight_total > 0 else 0.0
 
 
 def _fingerprint(payload: Any) -> str:
