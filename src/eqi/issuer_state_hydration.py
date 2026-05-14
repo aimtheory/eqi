@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import json
-from typing import Any
+from typing import Any, Protocol
+
+import httpx
 
 from eqi.cache import CacheStore
 from eqi.config import load_settings
@@ -57,13 +59,17 @@ class IssuerStateHydrationReport:
         return asdict(self)
 
 
+class _SecClientLike(Protocol):
+    def fetch_json(self, url: str, /) -> Any: ...
+
+
 def run_issuer_state_hydration(
     *,
     schema: DilutionSchema,
     ciks: list[str] | None = None,
     accessions: list[str] | None = None,
     max_ciks: int | None = None,
-    sec_client: SecClient | None = None,
+    sec_client: _SecClientLike | None = None,
 ) -> IssuerStateHydrationReport:
     max_value = _positive_int(max_ciks)
     explicit_ciks = _unique_normalized_strings(ciks or [])
@@ -425,8 +431,8 @@ def _cash_source_payload(source: CanonicalFact | None) -> dict[str, Any] | None:
     }
 
 
-def _cash_burn_canonical_for_candidate(cik: str, *, sec_client: SecClient | None) -> CashBurnCanonical | None:
-    client = sec_client
+def _cash_burn_canonical_for_candidate(cik: str, *, sec_client: _SecClientLike | None) -> CashBurnCanonical | None:
+    client: Any = sec_client
     close_client_cache = False
     cache: CacheStore | None = None
     if client is None:
@@ -436,6 +442,10 @@ def _cash_burn_canonical_for_candidate(cik: str, *, sec_client: SecClient | None
         close_client_cache = True
     try:
         return hydrate_cash_burn_for_cik(sec_client=client, cik=cik)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            return None
+        raise
     finally:
         if close_client_cache:
             # SecClient does not own cache lifecycle; close local cache we created.

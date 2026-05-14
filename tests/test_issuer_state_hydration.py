@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import httpx
 import pytest
 
 from eqi.cache import CacheStore
@@ -25,6 +26,32 @@ class _FakeSecClient:
 class _RaisingSecClient:
     def fetch_json(self, _url: str) -> dict[str, object]:
         raise RuntimeError("sec fetch failed")
+
+
+class _StatusErrorSecClient:
+    def __init__(self, status_code: int) -> None:
+        self._status_code = status_code
+
+    def fetch_json(self, _url: str) -> dict[str, object]:
+        request = httpx.Request("GET", "https://data.sec.gov/api/xbrl/companyfacts/CIK0000000000.json")
+        response = httpx.Response(self._status_code, request=request)
+        raise httpx.HTTPStatusError("sec status error", request=request, response=response)
+
+
+class _MixedSecClient:
+    def __init__(self, outcomes: dict[str, dict[str, object] | int]) -> None:
+        self._outcomes = outcomes
+
+    def fetch_json(self, url: str) -> dict[str, object]:
+        for cik, outcome in self._outcomes.items():
+            if f"CIK{cik}.json" not in url:
+                continue
+            if isinstance(outcome, int):
+                request = httpx.Request("GET", url)
+                response = httpx.Response(outcome, request=request)
+                raise httpx.HTTPStatusError("sec status error", request=request, response=response)
+            return outcome
+        raise AssertionError(f"unexpected url: {url}")
 
 
 def _facts_payload(
@@ -654,6 +681,71 @@ def test_hydration_clears_stale_cash_fields_when_companyfacts_missing(tmp_path: 
         cache.close()
 
 
+def test_hydration_continues_when_one_cik_companyfacts_404s(tmp_path: Path) -> None:
+    cache, schema = _stores(tmp_path)
+    try:
+        _insert_filing_event_with_shares(
+            cache,
+            accession="0001111111-26-000080",
+            cik="0000123456",
+            ticker="ACME",
+            filed_date="2026-06-10",
+            updated_at="2026-06-10T01:00:00Z",
+            shares_outstanding=100.0,
+            shares_authorized=200.0,
+            as_of_date="2026-06-09",
+            tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
+            tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
+        )
+        _insert_filing_event_with_shares(
+            cache,
+            accession="0001111111-26-000081",
+            cik="0000654321",
+            ticker="BETA",
+            filed_date="2026-06-11",
+            updated_at="2026-06-11T01:00:00Z",
+            shares_outstanding=300.0,
+            shares_authorized=400.0,
+            as_of_date="2026-06-10",
+            tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
+            tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
+        )
+
+        report = run_issuer_state_hydration(
+            schema=schema,
+            ciks=["0000123456", "0000654321"],
+            sec_client=_MixedSecClient(
+                {
+                    "0000123456": 404,
+                    "0000654321": _facts_payload(
+                        cash_entries=[{"val": 2500.0, "end": "2026-06-10", "filed": "2026-06-11", "accn": "B", "form": "10-Q"}],
+                        ocf_entries=[{"val": -125.0, "start": "2026-05-01", "end": "2026-05-31", "filed": "2026-06-11", "accn": "B", "form": "10-Q"}],
+                    ),
+                }
+            ),
+        )
+
+        assert report.selected_ciks == ["0000123456", "0000654321"]
+        first = schema.get_latest_issuer_state("0000123456")
+        second = schema.get_latest_issuer_state("0000654321")
+        assert first is not None
+        assert first["cash_on_hand"] is None
+        assert first["burn_rate"] is None
+        assert first["cash_runway_months"] is None
+        provenance = json.loads(str(first["hydration_provenance_json"] or "{}"))
+        assert provenance["fields"]["cash_on_hand"]["source"] == "canonical_fact_missing"
+        assert provenance["fields"]["burn_rate"]["source"] == "canonical_fact_missing"
+        assert provenance["fields"]["cash_runway_months"]["source"] == "canonical_fact_missing"
+
+        assert second is not None
+        assert second["cash_on_hand"] == 2500.0
+        assert second["burn_rate"] is not None
+        assert second["cash_runway_months"] is not None
+    finally:
+        schema.close()
+        cache.close()
+
+
 def test_hydration_raises_when_companyfacts_fetch_fails(tmp_path: Path) -> None:
     cache, schema = _stores(tmp_path)
     try:
@@ -673,6 +765,34 @@ def test_hydration_raises_when_companyfacts_fetch_fails(tmp_path: Path) -> None:
 
         with pytest.raises(RuntimeError, match="sec fetch failed"):
             run_issuer_state_hydration(schema=schema, ciks=["0000123456"], sec_client=_RaisingSecClient())
+    finally:
+        schema.close()
+        cache.close()
+
+
+def test_hydration_raises_when_companyfacts_returns_non_404_status(tmp_path: Path) -> None:
+    cache, schema = _stores(tmp_path)
+    try:
+        _insert_filing_event_with_shares(
+            cache,
+            accession="0001111111-26-000090",
+            cik="0000123456",
+            ticker="ACME",
+            filed_date="2026-06-15",
+            updated_at="2026-06-15T01:00:00Z",
+            shares_outstanding=100.0,
+            shares_authorized=200.0,
+            as_of_date="2026-06-14",
+            tag_used_outstanding="dei:EntityCommonStockSharesOutstanding",
+            tag_used_authorized="us-gaap:CommonStockSharesAuthorized",
+        )
+
+        with pytest.raises(httpx.HTTPStatusError, match="sec status error"):
+            run_issuer_state_hydration(
+                schema=schema,
+                ciks=["0000123456"],
+                sec_client=_StatusErrorSecClient(500),
+            )
     finally:
         schema.close()
         cache.close()
