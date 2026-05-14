@@ -14,6 +14,34 @@ from eqi.price_feed import PriceFeed
 ScoringShadowSeverity = Literal["warning", "stop"]
 
 
+_SCORE_FINGERPRINT_COLUMNS: tuple[str, ...] = (
+    "score_id",
+    "cik",
+    "ticker",
+    "version",
+    "effective_from",
+    "effective_until",
+    "superseded_by",
+    "offering_ability",
+    "dilution_pct",
+    "offering_frequency",
+    "cash_need",
+    "warrant_exercise_risk",
+    "composite_score",
+    "rating",
+    "score_version_id",
+    "weights_json",
+    "created_at",
+)
+
+_SCORE_FINGERPRINT_QUERY = f"""
+        SELECT {", ".join(_SCORE_FINGERPRINT_COLUMNS)}
+        FROM dilution_scores
+        WHERE cik = ?
+        ORDER BY version ASC, score_id ASC
+        """
+
+
 @dataclass(frozen=True)
 class ScoringShadowFinding:
     code: str
@@ -499,16 +527,15 @@ def _score_fingerprints(schema: DilutionSchema, ciks: list[str]) -> dict[str, st
     fingerprints: dict[str, str] = {}
     for cik in ciks:
         rows = schema._conn.execute(
-            """
-            SELECT *
-            FROM dilution_scores
-            WHERE cik = ?
-            ORDER BY version ASC, score_id ASC
-            """,
+            _SCORE_FINGERPRINT_QUERY,
             (cik,),
         ).fetchall()
-        fingerprints[cik] = _fingerprint([dict(row) for row in rows])
+        fingerprints[cik] = _fingerprint([_score_fingerprint_row(row) for row in rows])
     return fingerprints
+
+
+def _score_fingerprint_row(row: dict[str, Any]) -> dict[str, Any]:
+    return {column: row[column] for column in _SCORE_FINGERPRINT_COLUMNS}
 
 
 def _score_rating(row: dict[str, Any] | None) -> str:

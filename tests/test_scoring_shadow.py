@@ -59,6 +59,34 @@ def _score_count(schema: DilutionSchema) -> int:
     return int(row["cnt"] or 0) if row else 0
 
 
+def _seed_dilution_score(
+    schema: DilutionSchema,
+    *,
+    cik: str = "0000123456",
+    ticker: str = "ACME",
+    sub_scores: dict[str, object] | None = None,
+    rating: str = "Low",
+    score_version_id: str = "v1.0",
+    weights_json: str = "{\"offering_ability\":1}",
+    raw_inputs_json: str | None = None,
+) -> int | None:
+    return schema.insert_dilution_score(
+        cik,
+        ticker,
+        sub_scores or {
+            "offering_ability": 1.0,
+            "dilution_pct": 1.0,
+            "offering_frequency": 1.0,
+            "cash_need": 1.0,
+            "warrant_exercise_risk": 1.0,
+        },
+        rating,
+        score_version_id,
+        weights_json,
+        raw_inputs_json,
+    )
+
+
 def test_candidate_dilution_rating_does_not_write_score_rows(tmp_path: Path) -> None:
     schema = _schema(tmp_path)
     try:
@@ -335,5 +363,50 @@ def test_scoring_shadow_stops_on_in_place_score_mutation_during_rerun(
         assert "unexpected_score_mutation" in codes
         assert report.stop_the_line is True
         assert _score_count(schema) == before_count
+    finally:
+        schema.close()
+
+
+def test_score_fingerprints_omit_raw_inputs_json_and_select_only_scalar_state(
+    tmp_path: Path,
+) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_issuer(schema)
+        _seed_dilution_score(schema, raw_inputs_json="x" * 100_000)
+        statements: list[str] = []
+        schema._conn.set_trace_callback(lambda sql: statements.append(sql))
+        try:
+            report = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
+        finally:
+            schema._conn.set_trace_callback(None)
+
+        assert report.before_score_fingerprints == report.after_score_fingerprints
+        assert report.before_score_rows == report.after_score_rows == 1
+        fingerprint_sql = next(
+            stmt for stmt in statements if "FROM dilution_scores" in stmt and "ORDER BY version ASC, score_id ASC" in stmt
+        )
+        assert "SELECT *" not in fingerprint_sql
+        assert "raw_inputs_json" not in fingerprint_sql
+        assert "weights_json" in fingerprint_sql
+        assert "score_id" in fingerprint_sql
+    finally:
+        schema.close()
+
+
+def test_score_fingerprints_detect_scalar_mutation_but_ignore_raw_inputs_only_change(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_issuer(schema)
+        score_id = _seed_dilution_score(schema, raw_inputs_json='{"raw":"before"}')
+        before = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
+
+        schema._conn.execute("UPDATE dilution_scores SET raw_inputs_json = ? WHERE score_id = ?", ('{"raw":"after"}', score_id))
+        schema._conn.commit()
+        after_raw = run_scoring_shadow(schema=schema, ciks=["0000123456"], max_ciks=1)
+
+        assert before.before_score_fingerprints == before.after_score_fingerprints
+        assert before.before_score_fingerprints == after_raw.before_score_fingerprints
+        assert after_raw.before_score_fingerprints == after_raw.after_score_fingerprints
     finally:
         schema.close()
