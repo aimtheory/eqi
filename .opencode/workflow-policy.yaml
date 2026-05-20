@@ -1,0 +1,184 @@
+version: 1
+repo_id: quantifai/eqi
+
+quick_check:
+  command: |
+    touched="${QF_TOUCHED_FILES:-${QF_CHANGED_FILES:-}}"
+    if printf '%s\n' "$touched" | grep -Eq '(^|/)tests/|\.py$'; then
+      exec uv run --with pytest --with build python -m pytest tests/test_financing_terms_hydration.py tests/test_issuer_state_hydration.py tests/test_issuer_cash_hydration.py tests/test_scoring_shadow.py
+    fi
+    if printf '%s\n' "$touched" | grep -Eq '^k8s/'; then
+      exec kubectl kustomize k8s/overlays/staging >/dev/null
+    fi
+    echo "quick-check: no Python or k8s paths in scope"
+
+verify:
+  command: |
+    uv run --with pytest --with build python -m pytest tests/test_financing_terms_hydration.py tests/test_issuer_state_hydration.py tests/test_issuer_cash_hydration.py tests/test_scoring_shadow.py
+    kubectl kustomize k8s/overlays/staging >/dev/null
+
+acceptance:
+  command: |
+    set -euo pipefail
+    KUBECTL="/Users/ianrossi/quantifai-project/bin/kubectl"
+    if [ "$($KUBECTL config current-context)" != "quantifai-berlin" ]; then
+      echo "acceptance failed: not on quantifai-berlin" >&2
+      exit 1
+    fi
+    image="$($KUBECTL -n eqi get deploy eqi -o jsonpath='{.spec.template.spec.containers[0].image}')"
+    case "$image" in
+      *":${QF_VERIFIED_SHA}") ;;
+      *) echo "acceptance failed: deployment image $image does not include ${QF_VERIFIED_SHA}" >&2; exit 1 ;;
+    esac
+    $KUBECTL -n eqi exec deploy/eqi -- python - <<'PY'
+    from eqi.financing_terms_hydration import FinancingTermsExtractor
+
+    extractor = FinancingTermsExtractor()
+    assert extractor.extract_offering_terms(
+        "We expect to receive gross proceeds of approximately $10 million before expenses."
+    ).gross_proceeds == 10_000_000.0
+    assert extractor.extract_registration_capacity(
+        "Total Primary Offering $150,000,000 $13,905 Secondary Offering: Common Stock."
+    ).total_dollar_registered == 150_000_000.0
+    assert extractor.extract_warrant_underlying(
+        "Warrants to Purchase 928,127 Shares of Common Stock"
+    ).shares_underlying == 928_127.0
+    print("acceptance verified: deployed financing-term extractor handles new patterns")
+    PY
+
+scope:
+  default_allowed_paths:
+    - "src/**"
+    - "tests/**"
+    - "docs/**"
+    - "k8s/**"
+    - ".gitea/**"
+    - ".opencode/**"
+    - "Dockerfile"
+    - "pyproject.toml"
+    - "uv.lock"
+    - "README.md"
+
+tdd:
+  rules:
+    - name: python-tests-first
+      source:
+        - "src/**/*.py"
+      tests:
+        - "tests/**/*.py"
+      require_tests_first: true
+
+bash:
+  deny_patterns:
+    - "\\brm\\s+-rf\\s+/"
+    - "\\bgit\\s+reset\\s+--hard\\b"
+    - "\\bgit\\s+checkout\\s+--\\b"
+    - "\\bkubectl\\s+delete\\s+namespace\\b"
+
+managed_ops:
+  block_bypass: true
+  allowed_commands:
+    - "qf ship status"
+    - "qf ship logs --summary"
+    - "qf ship explain-stall"
+    - "qf ship cancel"
+    - "qf ship resume"
+  denied_prefixes:
+    - "kubectl"
+    - "argocd"
+    - "tea"
+    - "curl"
+
+delivery:
+  app_name: eqi
+  image_repo: gitea.quantifai.aimtheory.com/quantifai/eqi
+  build_command: |
+    QUANTIFAI_PROJECT_ROOT="${QUANTIFAI_PROJECT_ROOT:-/Users/ianrossi/quantifai-project}"
+    "$QUANTIFAI_PROJECT_ROOT/qf/bin/qf-buildkit-build"
+  deploy_pin_command: |
+    set -euo pipefail
+    tmpdir="$(mktemp -d)"
+    cleanup() {
+      git worktree remove --force "$tmpdir/eqi-main" >/dev/null 2>&1 || true
+      git branch -D "codex/qf-managed-op-${QF_MANAGED_OP_ID}" >/dev/null 2>&1 || true
+      rm -rf "$tmpdir"
+    }
+    trap cleanup EXIT
+    git fetch --quiet origin main
+    git worktree add --quiet -b "codex/qf-managed-op-${QF_MANAGED_OP_ID}" "$tmpdir/eqi-main" origin/main
+    python3 - "$tmpdir/eqi-main/k8s/overlays/staging/kustomization.yaml" "$QF_VERIFIED_SHA" <<'PY'
+    from pathlib import Path
+    import sys
+
+    path = Path(sys.argv[1])
+    tag = sys.argv[2]
+    lines = path.read_text().splitlines()
+    out = []
+    changed = False
+    in_eqi_image = False
+    tag_written = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped == "- name: eqi":
+            in_eqi_image = True
+            tag_written = False
+            out.append(line)
+            continue
+        if in_eqi_image and stripped.startswith("digest:"):
+            out.append(f"    newTag: {tag}")
+            changed = True
+            tag_written = True
+            continue
+        if in_eqi_image and stripped.startswith("newTag:"):
+            out.append(f"    newTag: {tag}")
+            changed = True
+            tag_written = True
+            continue
+        if in_eqi_image and stripped.startswith("patches:"):
+            if not tag_written:
+                out.append(f"    newTag: {tag}")
+                changed = True
+            in_eqi_image = False
+        out.append(line)
+    path.write_text("\n".join(out) + "\n")
+    if not changed:
+        print("already-updated")
+    PY
+    if git -C "$tmpdir/eqi-main" diff --quiet; then
+      git -C "$tmpdir/eqi-main" rev-parse HEAD
+      exit 0
+    fi
+    git -C "$tmpdir/eqi-main" add k8s/overlays/staging/kustomization.yaml
+    git -C "$tmpdir/eqi-main" commit -m "qf: update eqi image to ${QF_VERIFIED_SHA}" -m "Managed-Op: ${QF_MANAGED_OP_ID}" >/dev/null
+    git -C "$tmpdir/eqi-main" push origin HEAD:main >/dev/null
+    git -C "$tmpdir/eqi-main" rev-parse HEAD
+  rollout_command: |
+    set -euo pipefail
+    KUBECTL="/Users/ianrossi/quantifai-project/bin/kubectl"
+    if [ "$($KUBECTL config current-context)" != "quantifai-berlin" ]; then
+      echo "rollout failed: not on quantifai-berlin" >&2
+      exit 1
+    fi
+    deadline=$((SECONDS + 600))
+    while [ "$SECONDS" -lt "$deadline" ]; do
+      sync_status="$($KUBECTL -n argocd get application eqi -o jsonpath='{.status.sync.status}' 2>/dev/null || true)"
+      health_status="$($KUBECTL -n argocd get application eqi -o jsonpath='{.status.health.status}' 2>/dev/null || true)"
+      image="$($KUBECTL -n eqi get deploy eqi -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
+      if [ "$sync_status" = "Synced" ] && [ "$health_status" = "Healthy" ]; then
+        case "$image" in
+          *":${QF_VERIFIED_SHA}")
+            $KUBECTL -n eqi rollout status deploy/eqi --timeout=120s
+            echo "eqi rollout healthy at ${QF_VERIFIED_SHA}"
+            exit 0
+            ;;
+        esac
+      fi
+      sleep 5
+    done
+    echo "rollout failed: eqi did not sync healthy with image tag ${QF_VERIFIED_SHA}" >&2
+    exit 1
+  deploy_repo: /Users/ianrossi/quantifai_workspaces/worktrees/eqi-74-next-issuer-state-cash-rollout
+  deploy_branch: main
+  health_urls:
+    - "https://eqi.quantifai.aimtheory.com/api/v1/health"
+  environment: staging
