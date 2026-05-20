@@ -90,6 +90,41 @@ class TestFinancingTermsExtractor:
         result = extractor.extract_offering_terms(text)
         
         assert result.gross_proceeds == 100_000_000.0
+
+    def test_extract_offering_aggregate_offering_value(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "The Subscription Rights may purchase shares of common stock with an "
+            "aggregate offering value of up to $50.0 million."
+        )
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.gross_proceeds == 50_000_000.0
+
+    def test_extract_offering_aggregate_rights_offering_value(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "The aggregate rights offering value of up to $100 million is expected."
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.gross_proceeds == 100_000_000.0
+
+    def test_extract_offering_gross_proceeds_before_expenses(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "We expect to receive gross proceeds of approximately $10 million before expenses."
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.gross_proceeds == 10_000_000.0
+
+    def test_tax_gross_proceeds_without_offering_context_is_not_extracted(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "Backup withholding may apply to gross proceeds from a disposition of a note."
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.gross_proceeds is None
     
     def test_extract_registration_total_shares(self) -> None:
         """Test extraction of total shares registered."""
@@ -118,6 +153,33 @@ class TestFinancingTermsExtractor:
         result = extractor.extract_registration_capacity(text)
 
         assert result.total_dollar_registered == 100_000_000.0
+        assert result.total_shares_registered is None
+
+    def test_extract_aggregate_offering_value_up_to(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "the voting common stock, with an aggregate offering value of up to "
+            "$50.0 million (the Aggregate Rights Offering Amount)."
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_dollar_registered == 50_000_000.0
+        assert result.total_shares_registered is None
+
+    def test_extract_total_primary_offering_from_fee_table_text(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "CALCULATION OF REGISTRATION FEE Title of each class of securities "
+            "to be registered Amount to be registered Proposed maximum aggregate "
+            "offering price Amount of registration fee Primary Offering: Debt "
+            "Securities Common Stock Preferred Stock Warrants Total Primary "
+            "Offering $150,000,000 $13,905 Secondary Offering: Common Stock."
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_dollar_registered == 150_000_000.0
         assert result.total_shares_registered is None
 
     def test_extract_dollar_remaining_available(self) -> None:
@@ -150,6 +212,28 @@ class TestFinancingTermsExtractor:
         result = extractor.extract_registration_capacity(text)
         
         assert result.total_shares_registered == 8_736_422.0
+
+    def test_extract_resale_basis_aggregate_common_stock_shares(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "The Selling Stockholders are offering on a resale basis an aggregate "
+            "of up to 25,531,228 shares of common stock, par value $0.01 per share."
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_shares_registered == 25_531_228.0
+
+    def test_extract_common_stock_shares_pursuant_to_registration_statement(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "In addition, up to 5,000,000 shares of the registrant's common stock "
+            "may be sold pursuant to this registration statement by the selling shareholders."
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_shares_registered == 5_000_000.0
     
     def test_empty_text_returns_zero_confidence(self) -> None:
         """Test that empty text returns zero confidence."""
@@ -230,6 +314,24 @@ class TestFinancingTermsExtractor:
         result = extractor.extract_warrant_underlying(text)
 
         assert result.shares_underlying == 11_300_000.0
+        assert result.confidence > 0.0
+
+    def test_extract_warrant_underlying_title_shares_of_common_stock(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "Warrants to Purchase 928,127 Shares of Common Stock"
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying == 928_127.0
+        assert result.confidence > 0.0
+
+    def test_extract_warrant_underlying_issued_aggregate_common_stock(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "The company issued five-year warrants to purchase an aggregate of 399,996 shares of common stock."
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying == 399_996.0
         assert result.confidence > 0.0
 
     def test_extract_warrant_underlying_warrants_to_purchase_common_stock(self) -> None:

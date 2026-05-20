@@ -47,6 +47,22 @@ _AGGREGATE_PUBLIC_OFFERING_PRICE_UP_TO_RE = re.compile(
     r"aggregate\s+public\s+offering\s+price\s+of\s+up\s+to\s+\$([\d,]+(?:\.\d+)?)\s*(million|billion)?",
     re.IGNORECASE,
 )
+_AGGREGATE_OFFERING_VALUE_UP_TO_RE = re.compile(
+    r"aggregate\s+offering\s+value\s+of\s+up\s+to\s+\$?([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    re.IGNORECASE,
+)
+_AGGREGATE_RIGHTS_OFFERING_VALUE_UP_TO_RE = re.compile(
+    r"aggregate\s+rights\s+offering\s+value\s+of\s+up\s+to\s+\$?([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    re.IGNORECASE,
+)
+_GROSS_PROCEEDS_APPROXIMATELY_RE = re.compile(
+    r"(?:expect\s+to\s+receive\s+|receive\s+)?gross\s+proceeds\s+(?:of|equal\s+to|of\s+approximately|approximately)?\s*\$?([\d,]+(?:\.\d+)?)\s*(million|billion)?\s+(?:before\s+expenses|in\s+connection\s+with\s+the\s+offering|from\s+the\s+offering|from\s+this\s+offering)",
+    re.IGNORECASE,
+)
+_TOTAL_PRIMARY_OFFERING_RE = re.compile(
+    r"total\s+primary\s+offering\s+\$?\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    re.IGNORECASE,
+)
 _DOLLAR_REMAINS_AVAILABLE_RE = re.compile(
     r"\$([\d,]+(?:\.\d+)?)\s+remains\s+available",
     re.IGNORECASE,
@@ -55,12 +71,24 @@ _RESALE_SHELF_SHARES_RE = re.compile(
     r"([\d,]+)\s+(?:common\s+)?shares\s+(?:issuable\s+upon\s+exercise|for\s+resale)",
     re.IGNORECASE
 )
+_RESALE_BASIS_AGGREGATE_SHARES_RE = re.compile(
+    r"resale\s+basis\s+an\s+aggregate\s+of\s+(?:up\s+to\s+)?([\d,]+(?:\.\d+)?)\s+shares?\s+of\s+(?:common\s+stock|common\s+shares)",
+    re.IGNORECASE,
+)
+_REGISTRATION_STATEMENT_SHARES_RE = re.compile(
+    r"(?:up\s+to\s+)?([\d,]+(?:\.\d+)?)\s+shares?\s+of\s+(?:the\s+registrant[’']s\s+)?(?:common\s+stock|common\s+shares)[^.\n]{0,180}?(?:registered\s+hereunder|registered\s+hereby|pursuant\s+to\s+this\s+registration\s+statement|may\s+be\s+sold\s+pursuant\s+to\s+this\s+registration\s+statement)",
+    re.IGNORECASE,
+)
 _WARRANTS_TO_PURCHASE_RE = re.compile(
     r"warrants?\s+to\s+purchase\s+(?:up\s+to\s+)?([\d,]+)\s+(?:common\s+)?shares?",
     re.IGNORECASE,
 )
 _TITLECASE_WARRANTS_TO_PURCHASE_UP_TO_COMMON_SHARES_RE = re.compile(
-    r"Warrants\s+to\s+Purchase\s+up\s+to\s+([\d,]+)\s+Common\s+Shares",
+    r"Warrants\s+to\s+Purchase\s+(?:up\s+to\s+)?([\d,]+)\s+(?:Common\s+Shares|Shares\s+of\s+Common\s+Stock)",
+)
+_ISSUED_WARRANTS_TO_PURCHASE_AGGREGATE_COMMON_STOCK_RE = re.compile(
+    r"issued[^.\n]{0,120}warrants?\s+to\s+purchase\s+an\s+aggregate\s+of\s+([\d,]+)\s+shares?\s+of\s+common\s+stock",
+    re.IGNORECASE,
 )
 _WARRANTS_OFFERED_BY_US_TO_PURCHASE_RE = re.compile(
     r"warrants\s+offered\s+by\s+us[^.\n]*warrants?\s+to\s+purchase\s+(?:up\s+to\s+)?([\d,]+)\s+(?:common\s+)?shares?",
@@ -178,7 +206,16 @@ class FinancingTermsExtractor:
         if not gross_match:
             # Only use "up to $X" if it has explicit securities/shares context (not bare share count)
             gross_match = _UP_TO_OFFERING_PRICE_WITH_CONTEXT_RE.search(text)
-        
+        if not gross_match:
+            for gross_pattern in (
+                _AGGREGATE_OFFERING_VALUE_UP_TO_RE,
+                _AGGREGATE_RIGHTS_OFFERING_VALUE_UP_TO_RE,
+                _GROSS_PROCEEDS_APPROXIMATELY_RE,
+            ):
+                gross_match = gross_pattern.search(text)
+                if gross_match:
+                    break
+
         if gross_match:
             try:
                 gross_proceeds = self._parse_number_with_multiplier(
@@ -237,6 +274,21 @@ class FinancingTermsExtractor:
                 except (ValueError, TypeError):
                     pass
 
+        if total_dollar_registered is None:
+            for dollar_pattern in (_AGGREGATE_OFFERING_VALUE_UP_TO_RE, _TOTAL_PRIMARY_OFFERING_RE):
+                dollar_match = dollar_pattern.search(text)
+                if not dollar_match:
+                    continue
+                try:
+                    total_dollar_registered = self._parse_number_with_multiplier(
+                        dollar_match.group(1),
+                        dollar_match.group(2) if dollar_match.lastindex and dollar_match.lastindex >= 2 else None,
+                    )
+                    snippets.append(dollar_match.group(0)[:100])
+                    break
+                except (ValueError, TypeError):
+                    pass
+
         remaining_dollar_match = _DOLLAR_REMAINS_AVAILABLE_RE.search(text)
         if remaining_dollar_match:
             try:
@@ -261,6 +313,18 @@ class FinancingTermsExtractor:
                 try:
                     total_shares_registered = self._parse_number(resale_match.group(1))
                     snippets.append(resale_match.group(0)[:100])
+                except (ValueError, TypeError):
+                    pass
+
+        if total_shares_registered is None:
+            for shares_pattern in (_RESALE_BASIS_AGGREGATE_SHARES_RE, _REGISTRATION_STATEMENT_SHARES_RE):
+                contextual_shares_match = shares_pattern.search(text)
+                if not contextual_shares_match:
+                    continue
+                try:
+                    total_shares_registered = self._parse_number(contextual_shares_match.group(1))
+                    snippets.append(contextual_shares_match.group(0)[:100])
+                    break
                 except (ValueError, TypeError):
                     pass
         
@@ -288,6 +352,7 @@ class FinancingTermsExtractor:
             # 1) Strong title/cover phrases
             (
                 _TITLECASE_WARRANTS_TO_PURCHASE_UP_TO_COMMON_SHARES_RE,
+                _ISSUED_WARRANTS_TO_PURCHASE_AGGREGATE_COMMON_STOCK_RE,
                 _WARRANTS_OFFERED_BY_US_TO_PURCHASE_RE,
             ),
             # 2) Explicit aggregate/exercisable phrases
