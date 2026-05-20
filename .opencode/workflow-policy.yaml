@@ -21,14 +21,26 @@ acceptance:
   command: |
     set -euo pipefail
     KUBECTL="/Users/ianrossi/quantifai-project/bin/kubectl"
+    image_digest="$(python3 - "$QF_MANAGED_OP_LOG" <<'PY'
+    import pathlib
+    import re
+    import sys
+
+    text = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+    matches = re.findall(r"(?:exporting manifest\s+|@)(sha256:[0-9a-f]{64})", text)
+    if not matches:
+        raise SystemExit("could not find built image manifest digest in qf managed-op log")
+    print(matches[-1])
+    PY
+    )"
     if [ "$($KUBECTL config current-context)" != "quantifai-berlin" ]; then
       echo "acceptance failed: not on quantifai-berlin" >&2
       exit 1
     fi
     image="$($KUBECTL -n eqi get deploy eqi -o jsonpath='{.spec.template.spec.containers[0].image}')"
     case "$image" in
-      *":${QF_VERIFIED_SHA}") ;;
-      *) echo "acceptance failed: deployment image $image does not include ${QF_VERIFIED_SHA}" >&2; exit 1 ;;
+      *"@${image_digest}") ;;
+      *) echo "acceptance failed: deployment image $image does not include ${image_digest}" >&2; exit 1 ;;
     esac
     $KUBECTL -n eqi exec deploy/eqi -- python - <<'PY'
     from eqi.financing_terms_hydration import FinancingTermsExtractor
@@ -97,6 +109,18 @@ delivery:
     "$QUANTIFAI_PROJECT_ROOT/qf/bin/qf-buildkit-build"
   deploy_pin_command: |
     set -euo pipefail
+    image_digest="$(python3 - "$QF_MANAGED_OP_LOG" <<'PY'
+    import pathlib
+    import re
+    import sys
+
+    text = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+    matches = re.findall(r"(?:exporting manifest\s+|@)(sha256:[0-9a-f]{64})", text)
+    if not matches:
+        raise SystemExit("could not find built image manifest digest in qf managed-op log")
+    print(matches[-1])
+    PY
+    )"
     tmpdir="$(mktemp -d)"
     cleanup() {
       git worktree remove --force "$tmpdir/eqi-main" >/dev/null 2>&1 || true
@@ -106,37 +130,37 @@ delivery:
     trap cleanup EXIT
     git fetch --quiet origin main
     git worktree add --quiet -b "codex/qf-managed-op-${QF_MANAGED_OP_ID}" "$tmpdir/eqi-main" origin/main
-    python3 - "$tmpdir/eqi-main/k8s/overlays/staging/kustomization.yaml" "$QF_VERIFIED_SHA" <<'PY'
+    python3 - "$tmpdir/eqi-main/k8s/overlays/staging/kustomization.yaml" "$image_digest" <<'PY'
     from pathlib import Path
     import sys
 
     path = Path(sys.argv[1])
-    tag = sys.argv[2]
+    digest = sys.argv[2]
     lines = path.read_text().splitlines()
     out = []
     changed = False
     in_eqi_image = False
-    tag_written = False
+    digest_written = False
     for line in lines:
         stripped = line.strip()
         if stripped == "- name: eqi":
             in_eqi_image = True
-            tag_written = False
+            digest_written = False
             out.append(line)
             continue
         if in_eqi_image and stripped.startswith("digest:"):
-            out.append(f"    newTag: {tag}")
+            out.append(f"    digest: {digest}")
             changed = True
-            tag_written = True
+            digest_written = True
             continue
         if in_eqi_image and stripped.startswith("newTag:"):
-            out.append(f"    newTag: {tag}")
+            out.append(f"    digest: {digest}")
             changed = True
-            tag_written = True
+            digest_written = True
             continue
         if in_eqi_image and stripped.startswith("patches:"):
-            if not tag_written:
-                out.append(f"    newTag: {tag}")
+            if not digest_written:
+                out.append(f"    digest: {digest}")
                 changed = True
             in_eqi_image = False
         out.append(line)
@@ -149,12 +173,24 @@ delivery:
       exit 0
     fi
     git -C "$tmpdir/eqi-main" add k8s/overlays/staging/kustomization.yaml
-    git -C "$tmpdir/eqi-main" commit -m "qf: update eqi image to ${QF_VERIFIED_SHA}" -m "Managed-Op: ${QF_MANAGED_OP_ID}" >/dev/null
+    git -C "$tmpdir/eqi-main" commit -m "qf: update eqi image to ${QF_VERIFIED_SHA}" -m "Managed-Op: ${QF_MANAGED_OP_ID}" -m "Image-Digest: ${image_digest}" >/dev/null
     git -C "$tmpdir/eqi-main" push origin HEAD:main >/dev/null
     git -C "$tmpdir/eqi-main" rev-parse HEAD
   rollout_command: |
     set -euo pipefail
     KUBECTL="/Users/ianrossi/quantifai-project/bin/kubectl"
+    image_digest="$(python3 - "$QF_MANAGED_OP_LOG" <<'PY'
+    import pathlib
+    import re
+    import sys
+
+    text = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+    matches = re.findall(r"(?:exporting manifest\s+|@)(sha256:[0-9a-f]{64})", text)
+    if not matches:
+        raise SystemExit("could not find built image manifest digest in qf managed-op log")
+    print(matches[-1])
+    PY
+    )"
     if [ "$($KUBECTL config current-context)" != "quantifai-berlin" ]; then
       echo "rollout failed: not on quantifai-berlin" >&2
       exit 1
@@ -166,16 +202,16 @@ delivery:
       image="$($KUBECTL -n eqi get deploy eqi -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
       if [ "$sync_status" = "Synced" ] && [ "$health_status" = "Healthy" ]; then
         case "$image" in
-          *":${QF_VERIFIED_SHA}")
+          *"@${image_digest}")
             $KUBECTL -n eqi rollout status deploy/eqi --timeout=120s
-            echo "eqi rollout healthy at ${QF_VERIFIED_SHA}"
+            echo "eqi rollout healthy at ${QF_VERIFIED_SHA} ${image_digest}"
             exit 0
             ;;
         esac
       fi
       sleep 5
     done
-    echo "rollout failed: eqi did not sync healthy with image tag ${QF_VERIFIED_SHA}" >&2
+    echo "rollout failed: eqi did not sync healthy with image digest ${image_digest}" >&2
     exit 1
   deploy_repo: /Users/ianrossi/quantifai_workspaces/worktrees/eqi-74-next-issuer-state-cash-rollout
   deploy_branch: main
