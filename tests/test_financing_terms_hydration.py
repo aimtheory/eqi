@@ -118,6 +118,40 @@ class TestFinancingTermsExtractor:
 
         assert result.gross_proceeds == 10_000_000.0
 
+    def test_extract_offering_total_public_offering_price_table_row(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "Per Note Total Public offering price 100.000 % $750,000,000 "
+            "Underwriting discount 1.000 % $7,500,000 "
+            "Proceeds, before expenses, to FMC (1) 99.000 % $742,500,000"
+        )
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.gross_proceeds == 750_000_000.0
+
+    def test_extract_offering_proceeds_to_issuer_before_expenses_table_row(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "Underwriting Discount 0.450 % $2,250,000 "
+            "Proceeds to Constellation Brands (before expenses) 99.266 % $496,330,000"
+        )
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.gross_proceeds == 496_330_000.0
+
+    def test_extract_offer_and_sale_from_time_to_time_shares(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "This prospectus supplement relates to the offer and sale from time "
+            "to time of up to 21,274,829 shares of Class A common stock."
+        )
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.shares_offered == 21_274_829.0
+
     def test_tax_gross_proceeds_without_offering_context_is_not_extracted(self) -> None:
         extractor = FinancingTermsExtractor()
         text = "Backup withholding may apply to gross proceeds from a disposition of a note."
@@ -180,6 +214,32 @@ class TestFinancingTermsExtractor:
         result = extractor.extract_registration_capacity(text)
 
         assert result.total_dollar_registered == 150_000_000.0
+        assert result.total_shares_registered is None
+
+    def test_extract_maximum_aggregate_offering_price_from_fee_table_row(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "CALCULATION OF REGISTRATION FEE Title of each Class of Securities "
+            "to be Registered Maximum Aggregate Offering Price Amount of Registration Fee "
+            "2.800% Senior Notes due 2031 $300,000,000 $32,730"
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_dollar_registered == 300_000_000.0
+        assert result.total_shares_registered is None
+
+    def test_extract_shelf_registration_total_value(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "Under this shelf registration statement process, we may offer shares "
+            "of our common stock, preferred stock, debt securities, warrants, "
+            "purchase contracts, and units, with a total value of up to $300,000,000."
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_dollar_registered == 300_000_000.0
         assert result.total_shares_registered is None
 
     def test_extract_dollar_remaining_available(self) -> None:
@@ -350,6 +410,15 @@ class TestFinancingTermsExtractor:
         result = extractor.extract_warrant_underlying(text)
 
         assert result.shares_underlying == 8_736_422.0
+        assert result.confidence > 0.0
+
+    def test_extract_warrant_underlying_common_stock_underlying_warrants(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = "3,400,000 shares of common stock underlying the common warrants."
+
+        result = extractor.extract_warrant_underlying(text)
+
+        assert result.shares_underlying == 3_400_000.0
         assert result.confidence > 0.0
 
     def test_extract_warrant_underlying_immediate_exercise(self) -> None:

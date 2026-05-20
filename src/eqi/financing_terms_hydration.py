@@ -22,9 +22,21 @@ _SHARES_OFFERED_RE = re.compile(
     r"(?:offering\s+(?:of|consists\s+of)|offering|shares?\s+offered)\s+(?:are\s+)?(?:up\s+to\s+)?([\d,]+)\s+(?:common\s+)?shares",
     re.IGNORECASE
 )
+_OFFER_AND_SALE_SHARES_RE = re.compile(
+    r"offer\s+and\s+sale(?:\s+from\s+time\s+to\s+time)?\s+of\s+(?:up\s+to\s+)?([\d,]+)\s+shares?\s+of\s+(?:class\s+[a-z]\s+)?common\s+stock",
+    re.IGNORECASE,
+)
 _AGGREGATE_OFFERING_PRICE_RE = re.compile(
     r"aggregate\s+offering\s+price\s+(?:is|of|at)?\s*:?\s*\$?([\d,]+(?:\.\d+)?)\s*(million|billion)?",
     re.IGNORECASE
+)
+_TOTAL_PUBLIC_OFFERING_PRICE_RE = re.compile(
+    r"total\s+public\s+offering\s+price(?:\s*\([^)]*\))?\s+(?:\d{1,3}(?:\.\d+)?\s*%\s*)?\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    re.IGNORECASE,
+)
+_PROCEEDS_TO_ISSUER_BEFORE_EXPENSES_RE = re.compile(
+    r"proceeds(?:\s*,\s*before\s+expenses\s*,)?\s+to\s+(?:us|the\s+company|[A-Z][A-Za-z0-9&.,'\-\s]{0,80})(?:\s*\([^)]*before\s+expenses[^)]*\))?(?:\s*\(\d+\))?\s+(?:\d{1,3}(?:\.\d+)?\s*%\s*)?\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    re.IGNORECASE,
 )
 _UP_TO_OFFERING_PRICE_WITH_CONTEXT_RE = re.compile(
     r"up\s+to\s+\$([\d,]+(?:\.\d+)?)\s*(million|billion)?\s+(?:in\s+)?(?:securities|offering|aggregate\s+offering\s+price)",
@@ -61,6 +73,14 @@ _GROSS_PROCEEDS_APPROXIMATELY_RE = re.compile(
 )
 _TOTAL_PRIMARY_OFFERING_RE = re.compile(
     r"total\s+primary\s+offering\s+\$?\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    re.IGNORECASE,
+)
+_FEE_TABLE_MAX_AGGREGATE_OFFERING_PRICE_RE = re.compile(
+    r"calculation\s+of\s+(?:registration|filing)\s+fee(?:\s+tables?)?[^$]{0,500}?maximum\s+aggregate\s+offering\s+price[^$]{0,250}?\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    re.IGNORECASE,
+)
+_SHELF_TOTAL_VALUE_UP_TO_RE = re.compile(
+    r"shelf\s+registration\s+(?:statement\s+)?process[^.]{0,350}?with\s+a\s+total\s+value\s+of\s+up\s+to\s+\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?",
     re.IGNORECASE,
 )
 _DOLLAR_REMAINS_AVAILABLE_RE = re.compile(
@@ -112,6 +132,10 @@ _SHARES_OF_COMMON_STOCK_ISSUABLE_UPON_EXERCISE_RE = re.compile(
 )
 _SHARES_ISSUABLE_UPON_IMMEDIATE_EXERCISE_RE = re.compile(
     r"([\d,]+)\s+shares?\s+issuable\s+upon\s+the\s+immediate\s+exercise\s+of\s+existing\s+warrants?",
+    re.IGNORECASE,
+)
+_SHARES_UNDERLYING_WARRANTS_RE = re.compile(
+    r"([\d,]+)\s+shares?\s+of\s+(?:our\s+)?common\s+stock\s+underlying\s+(?:the\s+)?(?:common\s+)?warrants?",
     re.IGNORECASE,
 )
 
@@ -177,6 +201,8 @@ class FinancingTermsExtractor:
         
         # Try to extract shares offered
         shares_match = _SHARES_OFFERED_RE.search(text)
+        if not shares_match:
+            shares_match = _OFFER_AND_SALE_SHARES_RE.search(text)
         if shares_match:
             try:
                 shares_offered = self._parse_number(shares_match.group(1))
@@ -208,6 +234,8 @@ class FinancingTermsExtractor:
             gross_match = _UP_TO_OFFERING_PRICE_WITH_CONTEXT_RE.search(text)
         if not gross_match:
             for gross_pattern in (
+                _TOTAL_PUBLIC_OFFERING_PRICE_RE,
+                _PROCEEDS_TO_ISSUER_BEFORE_EXPENSES_RE,
                 _AGGREGATE_OFFERING_VALUE_UP_TO_RE,
                 _AGGREGATE_RIGHTS_OFFERING_VALUE_UP_TO_RE,
                 _GROSS_PROCEEDS_APPROXIMATELY_RE,
@@ -275,7 +303,12 @@ class FinancingTermsExtractor:
                     pass
 
         if total_dollar_registered is None:
-            for dollar_pattern in (_AGGREGATE_OFFERING_VALUE_UP_TO_RE, _TOTAL_PRIMARY_OFFERING_RE):
+            for dollar_pattern in (
+                _FEE_TABLE_MAX_AGGREGATE_OFFERING_PRICE_RE,
+                _SHELF_TOTAL_VALUE_UP_TO_RE,
+                _AGGREGATE_OFFERING_VALUE_UP_TO_RE,
+                _TOTAL_PRIMARY_OFFERING_RE,
+            ):
                 dollar_match = dollar_pattern.search(text)
                 if not dollar_match:
                     continue
@@ -366,6 +399,7 @@ class FinancingTermsExtractor:
                 _SHARES_ISSUABLE_UPON_EXERCISE_RE,
                 _SHARES_OF_COMMON_STOCK_ISSUABLE_UPON_EXERCISE_RE,
                 _SHARES_ISSUABLE_UPON_IMMEDIATE_EXERCISE_RE,
+                _SHARES_UNDERLYING_WARRANTS_RE,
             ),
         )
 
