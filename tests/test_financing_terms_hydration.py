@@ -169,6 +169,52 @@ class TestFinancingTermsExtractor:
 
         assert result.gross_proceeds == 496_330_000.0
 
+    def test_extract_principal_amount_issue_price_pricing_supplement(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "PRICING SUPPLEMENT NO. 4 McDONALD'S CORPORATION Medium-Term Notes "
+            "Principal Amount : USD 750,000,000 Issue Price : 99.527% "
+            "of the principal amount of the Notes Original Issue Date : August 27, 2025"
+        )
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.gross_proceeds == 746_452_500.0
+
+    def test_extract_public_offering_price_multi_series_note_totals(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "Public Offering Price (1) Underwriting Discount Offering Proceeds "
+            "to Pfizer, Before Expenses Per Floating Rate Note 100.000 % "
+            "0.200 % 99.800 % Floating Rate Notes Total $ 500,000,000 "
+            "$ 1,000,000 $ 499,000,000 Per 2027 Note 99.989 % "
+            "0.200 % 99.789 % 2027 Notes Total $ 999,890,000 "
+            "$ 2,000,000 $ 997,890,000 Per 2030 Note 99.921 % "
+            "0.350 % 99.571 % 2030 Notes Total $ 999,210,000 "
+            "$ 3,500,000 $ 995,710,000"
+        )
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.gross_proceeds == 2_499_100_000.0
+
+    def test_extract_fee_table_total_aggregate_offering_price_for_offering_terms(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "CALCULATION OF REGISTRATION FEE Title of Each Class of Securities "
+            "to be Registered Amount to be Registered Proposed Maximum Offering "
+            "Price per Unit Proposed Maximum Aggregate Offering Price Amount "
+            "of Registration Fee(1) 1.500% Notes due 2028 $600,000,000 "
+            "99.836% $599,016,000 $65,352.65 2.000% Notes due 2031 "
+            "$600,000,000 99.267% $595,602,000 $64,980.18 3.125% "
+            "Notes due 2051 $300,000,000 99.982% $299,946,000 "
+            "$32,724.11 Total $1,500,000,000 — $1,494,564,000 $163,056.94"
+        )
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.gross_proceeds == 1_494_564_000.0
+
     def test_extract_offer_and_sale_from_time_to_time_shares(self) -> None:
         extractor = FinancingTermsExtractor()
         text = (
@@ -179,6 +225,17 @@ class TestFinancingTermsExtractor:
         result = extractor.extract_offering_terms(text)
 
         assert result.shares_offered == 21_274_829.0
+
+    def test_extract_common_stock_offered_by_selling_shareholders_title(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "PROSPECTUS SUPPLEMENT NO. 2 NATIONAL RESEARCH CORPORATION "
+            "14,524,566 Shares of Common Stock Offered by Selling Shareholders"
+        )
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.shares_offered == 14_524_566.0
 
     def test_tax_gross_proceeds_without_offering_context_is_not_extracted(self) -> None:
         extractor = FinancingTermsExtractor()
@@ -353,6 +410,19 @@ class TestFinancingTermsExtractor:
         result = extractor.extract_registration_capacity(text)
 
         assert result.total_shares_registered == 5_000_000.0
+
+    def test_extract_cover_common_stock_shares_as_registration_capacity(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "Document Filed Pursuant to Rule 424(b)(2) Registration No. 333-248139 "
+            "PROSPECTUS SUPPLEMENT (To Prospectus dated August 31, 2020) "
+            "1,428,600 Shares Common Stock We are offering 1,428,600 shares "
+            "of our common stock, par value $0.05 per share."
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_shares_registered == 1_428_600.0
     
     def test_empty_text_returns_zero_confidence(self) -> None:
         """Test that empty text returns zero confidence."""

@@ -26,6 +26,10 @@ _OFFER_AND_SALE_SHARES_RE = re.compile(
     r"offer\s+and\s+sale(?:\s+from\s+time\s+to\s+time)?\s+of\s+(?:up\s+to\s+)?([\d,]+)\s+shares?\s+of\s+(?:class\s+[a-z]\s+)?common\s+stock",
     re.IGNORECASE,
 )
+_COMMON_STOCK_OFFERED_BY_SELLING_SHAREHOLDERS_RE = re.compile(
+    r"([\d,]+)\s+shares?\s+of\s+common\s+stock\s+offered\s+by\s+selling\s+shareholders",
+    re.IGNORECASE,
+)
 _AGGREGATE_OFFERING_PRICE_RE = re.compile(
     r"aggregate\s+offering\s+price\s+(?:is|of|at)?\s*:?\s*\$?([\d,]+(?:\.\d+)?)\s*(million|billion)?",
     re.IGNORECASE
@@ -71,6 +75,18 @@ _GROSS_PROCEEDS_APPROXIMATELY_RE = re.compile(
     r"(?:expect\s+to\s+receive\s+|receive\s+)?gross\s+proceeds\s+(?:of|equal\s+to|of\s+approximately|approximately)?\s*\$?([\d,]+(?:\.\d+)?)\s*(million|billion)?\s+(?:before\s+expenses|in\s+connection\s+with\s+the\s+offering|from\s+the\s+offering|from\s+this\s+offering)",
     re.IGNORECASE,
 )
+_PRINCIPAL_AMOUNT_ISSUE_PRICE_RE = re.compile(
+    r"principal\s+amount\s*:\s*(?:USD|US\$|\$)?\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?[^.\n]{0,180}?issue\s+price\s*:\s*([\d,]+(?:\.\d+)?)\s*%",
+    re.IGNORECASE,
+)
+_PUBLIC_OFFERING_PRICE_NOTE_TOTAL_RE = re.compile(
+    r"\b(?:[A-Za-z0-9.%-]+\s+){0,8}notes?\s+total\s+\$\s*([\d,]+(?:\.\d+)?)\s+\$\s*[\d,]+(?:\.\d+)?\s+\$\s*[\d,]+(?:\.\d+)?",
+    re.IGNORECASE,
+)
+_FEE_TABLE_TOTAL_AGGREGATE_OFFERING_PRICE_RE = re.compile(
+    r"calculation\s+of\s+(?:registration|filing)\s+fee(?:\s+tables?)?[\s\S]{0,900}?maximum\s+aggregate\s+offering\s+price[\s\S]{0,1600}?\btotal\b\s+\$\s*[\d,]+(?:\.\d+)?\s+[—-]\s+\$\s*([\d,]+(?:\.\d+)?)\s+\$\s*[\d,]+(?:\.\d+)?",
+    re.IGNORECASE,
+)
 _TOTAL_PRIMARY_OFFERING_RE = re.compile(
     r"total\s+primary\s+offering\s+\$?\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?",
     re.IGNORECASE,
@@ -101,6 +117,10 @@ _RESALE_BASIS_AGGREGATE_SHARES_RE = re.compile(
 )
 _REGISTRATION_STATEMENT_SHARES_RE = re.compile(
     r"(?:up\s+to\s+)?([\d,]+(?:\.\d+)?)\s+shares?\s+of\s+(?:the\s+registrant[’']s\s+)?(?:common\s+stock|common\s+shares)[^.\n]{0,180}?(?:registered\s+hereunder|registered\s+hereby|pursuant\s+to\s+this\s+registration\s+statement|may\s+be\s+sold\s+pursuant\s+to\s+this\s+registration\s+statement)",
+    re.IGNORECASE,
+)
+_COVER_COMMON_STOCK_SHARES_RE = re.compile(
+    r"(?:prospectus\s+supplement[^.\n]{0,240}?|registration\s+no\.[^.\n]{0,240}?)([\d,]+)\s+shares?\s+(?:of\s+)?common\s+stock",
     re.IGNORECASE,
 )
 _WARRANTS_TO_PURCHASE_RE = re.compile(
@@ -213,6 +233,8 @@ class FinancingTermsExtractor:
         shares_match = _SHARES_OFFERED_RE.search(text)
         if not shares_match:
             shares_match = _OFFER_AND_SALE_SHARES_RE.search(text)
+        if not shares_match:
+            shares_match = _COMMON_STOCK_OFFERED_BY_SELLING_SHAREHOLDERS_RE.search(text)
         if shares_match:
             try:
                 shares_offered = self._parse_number(shares_match.group(1))
@@ -249,6 +271,7 @@ class FinancingTermsExtractor:
                 _AGGREGATE_OFFERING_VALUE_UP_TO_RE,
                 _AGGREGATE_RIGHTS_OFFERING_VALUE_UP_TO_RE,
                 _GROSS_PROCEEDS_APPROXIMATELY_RE,
+                _FEE_TABLE_TOTAL_AGGREGATE_OFFERING_PRICE_RE,
             ):
                 gross_match = gross_pattern.search(text)
                 if gross_match:
@@ -263,6 +286,30 @@ class FinancingTermsExtractor:
                 snippets.append(gross_match.group(0)[:100])
             except (ValueError, TypeError):
                 pass
+
+        if gross_proceeds is None:
+            principal_match = _PRINCIPAL_AMOUNT_ISSUE_PRICE_RE.search(text)
+            if principal_match:
+                try:
+                    principal_amount = self._parse_number_with_multiplier(
+                        principal_match.group(1),
+                        principal_match.group(2),
+                    )
+                    issue_price_pct = float(principal_match.group(3))
+                    gross_proceeds = principal_amount * issue_price_pct / 100.0
+                    snippets.append(principal_match.group(0)[:160])
+                except (ValueError, TypeError):
+                    pass
+
+        if gross_proceeds is None:
+            note_total_matches = list(_PUBLIC_OFFERING_PRICE_NOTE_TOTAL_RE.finditer(text))
+            lower_text = text.lower()
+            if note_total_matches and "public offering price" in lower_text and "offering proceeds" in lower_text:
+                try:
+                    gross_proceeds = sum(self._parse_number(match.group(1)) for match in note_total_matches)
+                    snippets.extend(match.group(0)[:160] for match in note_total_matches[:3])
+                except (ValueError, TypeError):
+                    gross_proceeds = None
         
         # Compute confidence based on completeness
         confidence = 0.0
@@ -362,7 +409,11 @@ class FinancingTermsExtractor:
                     pass
 
         if total_shares_registered is None:
-            for shares_pattern in (_RESALE_BASIS_AGGREGATE_SHARES_RE, _REGISTRATION_STATEMENT_SHARES_RE):
+            for shares_pattern in (
+                _RESALE_BASIS_AGGREGATE_SHARES_RE,
+                _REGISTRATION_STATEMENT_SHARES_RE,
+                _COVER_COMMON_STOCK_SHARES_RE,
+            ):
                 contextual_shares_match = shares_pattern.search(text)
                 if not contextual_shares_match:
                     continue
