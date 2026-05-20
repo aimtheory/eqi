@@ -130,6 +130,34 @@ class TestFinancingTermsExtractor:
 
         assert result.gross_proceeds == 750_000_000.0
 
+    def test_extract_offering_total_public_offering_prices_multi_note_row(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "Per 2031 Note Per 2033 Note Per 2036 Note Per 2046 Note "
+            "Total Public offering prices 100.000% 99.783% 100.000% "
+            "100.000% $3,798,372,500 Underwriting discounts 0.600% "
+            "0.625% 0.650% 0.875% $25,700,000 Proceeds, before "
+            "expenses, to Thermo Fisher 99.400% 99.158% 99.350% "
+            "99.125% $3,772,672,500"
+        )
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.gross_proceeds == 3_798_372_500.0
+
+    def test_extract_offering_table_row_with_zero_width_separators(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "Per note \u200b \u200b \u200b \u200b Total Public offering price (1) \u200b "
+            "99.978 % $ 299,934,000 Underwriting discount \u200b 0.650 % "
+            "$ 1,950,000 Proceeds, before expenses, to RLI (1) \u200b "
+            "99.328 % $ 297,984,000"
+        )
+
+        result = extractor.extract_offering_terms(text)
+
+        assert result.gross_proceeds == 299_934_000.0
+
     def test_extract_offering_proceeds_to_issuer_before_expenses_table_row(self) -> None:
         extractor = FinancingTermsExtractor()
         text = (
@@ -227,6 +255,37 @@ class TestFinancingTermsExtractor:
         result = extractor.extract_registration_capacity(text)
 
         assert result.total_dollar_registered == 300_000_000.0
+        assert result.total_shares_registered is None
+
+    def test_extract_maximum_aggregate_offering_amount_from_fee_table_row(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "CALCULATION OF FILING FEE TABLES Newly Registered Securities "
+            "Security Type Security Class Title Fee Calculation Rule Amount "
+            "Registered Proposed Maximum Offering Price Per Unit Maximum "
+            "Aggregate Offering Amount Amount of Registration Fee Common Stock "
+            "Rule 457(o) $100,000,000 $10,910"
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_dollar_registered == 100_000_000.0
+        assert result.total_shares_registered is None
+
+    def test_extract_total_capacity_from_fee_table_total_row(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "CALCULATION OF REGISTRATION FEE Title of Each Class of Securities "
+            "to Be Registered Amount to Be Registered Proposed Maximum Offering "
+            "Price Per Security Proposed Maximum Aggregate Offering Price "
+            "Amount of Registration Fee Common Stock Preferred Stock Debt "
+            "Securities Warrants Purchase Contracts Rights Units Total \u200b "
+            "\u200b \u200b \u200b \u200b \u200b $50,000,000 \u200b \u200b $4,635"
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_dollar_registered == 50_000_000.0
         assert result.total_shares_registered is None
 
     def test_extract_shelf_registration_total_value(self) -> None:

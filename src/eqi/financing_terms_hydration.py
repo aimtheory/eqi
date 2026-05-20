@@ -31,11 +31,11 @@ _AGGREGATE_OFFERING_PRICE_RE = re.compile(
     re.IGNORECASE
 )
 _TOTAL_PUBLIC_OFFERING_PRICE_RE = re.compile(
-    r"total\s+public\s+offering\s+price(?:\s*\([^)]*\))?\s+(?:\d{1,3}(?:\.\d+)?\s*%\s*)?\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    r"total\s+public\s+offering\s+prices?(?:\s*\([^)]*\))?\s+(?:(?:\d{1,3}(?:\.\d+)?\s*%\s*)+)?\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?",
     re.IGNORECASE,
 )
 _PROCEEDS_TO_ISSUER_BEFORE_EXPENSES_RE = re.compile(
-    r"proceeds(?:\s*,\s*before\s+expenses\s*,)?\s+to\s+(?:us|the\s+company|[A-Z][A-Za-z0-9&.,'\-\s]{0,80})(?:\s*\([^)]*before\s+expenses[^)]*\))?(?:\s*\(\d+\))?\s+(?:\d{1,3}(?:\.\d+)?\s*%\s*)?\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    r"proceeds(?:\s*,\s*before\s+expenses\s*,)?\s+to\s+(?:us|the\s+company|[A-Z][A-Za-z0-9&.,'\-\s]{0,80})(?:\s*\([^)]*before\s+expenses[^)]*\))?(?:\s*\(\d+\))?\s+(?:(?:\d{1,3}(?:\.\d+)?\s*%\s*)+)?\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?",
     re.IGNORECASE,
 )
 _UP_TO_OFFERING_PRICE_WITH_CONTEXT_RE = re.compile(
@@ -76,7 +76,11 @@ _TOTAL_PRIMARY_OFFERING_RE = re.compile(
     re.IGNORECASE,
 )
 _FEE_TABLE_MAX_AGGREGATE_OFFERING_PRICE_RE = re.compile(
-    r"calculation\s+of\s+(?:registration|filing)\s+fee(?:\s+tables?)?[^$]{0,500}?maximum\s+aggregate\s+offering\s+price[^$]{0,250}?\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    r"calculation\s+of\s+(?:registration|filing)\s+fee(?:\s+tables?)?[^$]{0,500}?maximum\s+aggregate\s+offering\s+(?:price|amount)[^$]{0,250}?\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?",
+    re.IGNORECASE,
+)
+_FEE_TABLE_TOTAL_CAPACITY_RE = re.compile(
+    r"calculation\s+of\s+(?:registration|filing)\s+fee(?:\s+tables?)?[^$]{0,900}?\btotal\b[^$]{0,120}?\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?\s+\$\s*[\d,]+(?:\.\d+)?",
     re.IGNORECASE,
 )
 _SHELF_TOTAL_VALUE_UP_TO_RE = re.compile(
@@ -138,6 +142,11 @@ _SHARES_UNDERLYING_WARRANTS_RE = re.compile(
     r"([\d,]+)\s+shares?\s+of\s+(?:our\s+)?common\s+stock\s+underlying\s+(?:the\s+)?(?:common\s+)?warrants?",
     re.IGNORECASE,
 )
+_INVISIBLE_TEXT_CHARS_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
+
+
+def _normalize_extraction_text(text: str) -> str:
+    return _INVISIBLE_TEXT_CHARS_RE.sub(" ", text)
 
 
 class TextProvider(Protocol):
@@ -193,6 +202,7 @@ class FinancingTermsExtractor:
         """Extract offering shares, price per share, and gross proceeds."""
         if not text:
             return ParsedOfferingTerms()
+        text = _normalize_extraction_text(text)
         
         snippets: list[str] = []
         shares_offered = None
@@ -272,6 +282,7 @@ class FinancingTermsExtractor:
         """Extract total shares registered or registration capacity."""
         if not text:
             return ParsedRegistrationCapacity()
+        text = _normalize_extraction_text(text)
         
         snippets: list[str] = []
         total_shares_registered = None
@@ -305,6 +316,7 @@ class FinancingTermsExtractor:
         if total_dollar_registered is None:
             for dollar_pattern in (
                 _FEE_TABLE_MAX_AGGREGATE_OFFERING_PRICE_RE,
+                _FEE_TABLE_TOTAL_CAPACITY_RE,
                 _SHELF_TOTAL_VALUE_UP_TO_RE,
                 _AGGREGATE_OFFERING_VALUE_UP_TO_RE,
                 _TOTAL_PRIMARY_OFFERING_RE,
@@ -380,6 +392,7 @@ class FinancingTermsExtractor:
         """Extract warrant-underlying shares using deterministic priority buckets."""
         if not text:
             return ParsedWarrantUnderlying()
+        text = _normalize_extraction_text(text)
 
         buckets: tuple[tuple[re.Pattern[str], ...], ...] = (
             # 1) Strong title/cover phrases
