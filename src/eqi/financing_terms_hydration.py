@@ -119,10 +119,6 @@ _REGISTRATION_STATEMENT_SHARES_RE = re.compile(
     r"(?:up\s+to\s+)?([\d,]+(?:\.\d+)?)\s+shares?\s+of\s+(?:the\s+registrant[’']s\s+)?(?:common\s+stock|common\s+shares)[^.\n]{0,180}?(?:registered\s+hereunder|registered\s+hereby|pursuant\s+to\s+this\s+registration\s+statement|may\s+be\s+sold\s+pursuant\s+to\s+this\s+registration\s+statement)",
     re.IGNORECASE,
 )
-_COVER_COMMON_STOCK_SHARES_RE = re.compile(
-    r"(?:prospectus\s+supplement[^.\n]{0,240}?|registration\s+no\.[^.\n]{0,240}?)([\d,]+)\s+shares?\s+(?:of\s+)?common\s+stock",
-    re.IGNORECASE,
-)
 _WARRANTS_TO_PURCHASE_RE = re.compile(
     r"warrants?\s+to\s+purchase\s+(?:up\s+to\s+)?([\d,]+)\s+(?:common\s+)?shares?",
     re.IGNORECASE,
@@ -566,7 +562,6 @@ class FinancingTermsExtractor:
             for shares_pattern in (
                 _RESALE_BASIS_AGGREGATE_SHARES_RE,
                 _REGISTRATION_STATEMENT_SHARES_RE,
-                _COVER_COMMON_STOCK_SHARES_RE,
             ):
                 contextual_shares_match = shares_pattern.search(text)
                 if not contextual_shares_match:

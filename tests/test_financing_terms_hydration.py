@@ -494,18 +494,25 @@ class TestFinancingTermsExtractor:
 
         assert result.total_shares_registered == 5_000_000.0
 
-    def test_extract_cover_common_stock_shares_as_registration_capacity(self) -> None:
+    def test_reject_prospectus_supplement_offering_shares_as_registration_capacity(self) -> None:
         extractor = FinancingTermsExtractor()
-        text = (
-            "Document Filed Pursuant to Rule 424(b)(2) Registration No. 333-248139 "
-            "PROSPECTUS SUPPLEMENT (To Prospectus dated August 31, 2020) "
-            "1,428,600 Shares Common Stock We are offering 1,428,600 shares "
-            "of our common stock, par value $0.05 per share."
+        texts = (
+            (
+                "Document Filed Pursuant to Rule 424(b)(2) Registration No. 333-248139 "
+                "PROSPECTUS SUPPLEMENT (To Prospectus dated August 31, 2020) "
+                "1,428,600 Shares Common Stock We are offering 1,428,600 shares "
+                "of our common stock, par value $0.05 per share."
+            ),
+            (
+                "Filed pursuant to Rule 424(b)(5) Registration No. 333-251652 "
+                "We are offering 1,100,000 shares of common stock of Sanara MedTech Inc. "
+                "Our common stock is currently listed on The Nasdaq Capital Market."
+            ),
         )
 
-        result = extractor.extract_registration_capacity(text)
+        results = [extractor.extract_registration_capacity(text) for text in texts]
 
-        assert result.total_shares_registered == 1_428_600.0
+        assert [result.total_shares_registered for result in results] == [None, None]
     
     def test_empty_text_returns_zero_confidence(self) -> None:
         """Test that empty text returns zero confidence."""

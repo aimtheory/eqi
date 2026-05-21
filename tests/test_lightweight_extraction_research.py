@@ -224,6 +224,8 @@ def test_table_section_extractor_rejects_excluded_shares_as_registration_capacit
 
     result = TableSectionSpanExtractor(window_radius=80).extract(text)
 
+    assert "registration.total_shares_registered" not in result.accepted_fields()
+    assert result.accepted_fields().get("registration.total_shares_registered") != 1_428_600.0
     assert result.accepted_fields().get("registration.total_shares_registered") != 709_845.0
 
 
