@@ -352,6 +352,16 @@ def _hybrid_decision(payload: dict[str, object]) -> dict[str, object]:
             decisions[bucket] = {"status": "unavailable", "reason": "variant metrics missing"}
             continue
 
+        benchmarked_cases = _int_field(span, "benchmarked_cases")
+        if benchmarked_cases <= 0:
+            decisions[bucket] = {
+                "status": "unavailable",
+                "preferred_variant": None,
+                "reason": "no benchmarked cases for bucket",
+                "benchmarked_cases": 0,
+            }
+            continue
+
         span_accepted = _int_field(span, "accepted_cases")
         table_accepted = _int_field(table, "accepted_cases")
         full_text_accepted = _int_field(full_text, "accepted_cases")
