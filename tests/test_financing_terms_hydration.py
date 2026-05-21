@@ -396,6 +396,22 @@ class TestFinancingTermsExtractor:
         assert result.total_dollar_registered == 25_000_000.0
         assert result.total_shares_registered is None
 
+    def test_extract_fee_table_aggregate_capacity_uses_total_row_with_markdown_pipes(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "CALCULATION OF FILING FEE TABLES Newly Registered Securities\n"
+            "| Security Type | Security Class Title | Fee Calculation Rule | "
+            "Maximum Aggregate Offering Price | Amount of Registration Fee |\n"
+            "| Fees to Be Paid | Common Stock | Rule 457(o) | $10,000,000 | $1,531 |\n"
+            "| Total | | | $10,000,000 | $1,531 |"
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_dollar_registered == 10_000_000.0
+        assert result.total_dollar_registered != 20_000_000.0
+        assert result.total_shares_registered is None
+
     def test_extract_total_capacity_from_fee_table_total_row(self) -> None:
         extractor = FinancingTermsExtractor()
         text = (

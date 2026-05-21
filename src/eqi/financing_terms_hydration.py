@@ -224,10 +224,19 @@ def _money_values(text: str) -> list[float]:
     return values
 
 
+def _pipe_cells(row_text: str) -> list[str]:
+    cells = [cell.strip() for cell in row_text.split("|")]
+    while cells and not cells[0]:
+        cells.pop(0)
+    while cells and not cells[-1]:
+        cells.pop()
+    return cells
+
+
 def _extract_pipe_fee_table_aggregate_capacity(text: str) -> tuple[float, str] | None:
     lines = [line.strip() for line in text.splitlines() if "|" in line]
     for header_index, line in enumerate(lines):
-        header_cells = [cell.strip() for cell in line.split("|")]
+        header_cells = _pipe_cells(line)
         aggregate_index = next(
             (
                 index
@@ -243,7 +252,7 @@ def _extract_pipe_fee_table_aggregate_capacity(text: str) -> tuple[float, str] |
         for row in lines[header_index + 1 :]:
             if _is_skip_fee_table_row(row):
                 continue
-            cells = [cell.strip() for cell in row.split("|")]
+            cells = _pipe_cells(row)
             if aggregate_index >= len(cells):
                 continue
             values = _money_values(cells[aggregate_index])
@@ -252,7 +261,7 @@ def _extract_pipe_fee_table_aggregate_capacity(text: str) -> tuple[float, str] |
             value = values[0]
             if value < 1_000.0:
                 continue
-            row_values.append((value, row[:160], cells[0].strip().lower() == "total"))
+            row_values.append((value, row[:160], cells[0].lower() == "total"))
 
         total_rows = [entry for entry in row_values if entry[2]]
         if total_rows:
