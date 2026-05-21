@@ -152,6 +152,7 @@ def test_table_section_extractor_rejects_per_unit_as_registration_capacity() -> 
 
     result = TableSectionSpanExtractor(window_radius=80).extract(text)
 
+    assert result.accepted_fields()["registration.total_dollar_registered"] == 1_080_540_000.0
     assert result.accepted_fields().get("registration.total_dollar_registered") != 27.0
 
 
@@ -172,7 +173,29 @@ def test_table_section_extractor_rejects_par_value_as_registration_capacity() ->
 
     result = TableSectionSpanExtractor(window_radius=80).extract(text)
 
+    assert result.accepted_fields()["registration.total_dollar_registered"] == 61_007_112.51
     assert result.accepted_fields().get("registration.total_dollar_registered") != 0.75
+
+
+def test_table_section_extractor_rejects_merger_proxy_capacity_context() -> None:
+    text = (
+        "<html><body>SCHEDULE 14A proxy statement for a merger transaction."
+        "<table>"
+        "<tr><th>Security Type</th><th>Security Class Title</th>"
+        "<th>Fee Calculation Rule</th><th>Amount Registered</th>"
+        "<th>Proposed Maximum Offering Price Per Unit</th>"
+        "<th>Maximum Aggregate Offering Price</th>"
+        "<th>Fee Rate</th><th>Amount of Registration Fee</th></tr>"
+        "<tr><td>Fees to Be Paid</td><td>Equity</td>"
+        "<td>Common Stock, par value $0.75 per share</td><td>410,187</td>"
+        "<td>$148.73</td><td>$61,007,112.51</td>"
+        "<td>0.00015310</td><td>$9,340.19</td></tr>"
+        "</table></body></html>"
+    )
+
+    result = TableSectionSpanExtractor(window_radius=80).extract(text)
+
+    assert "registration.total_dollar_registered" not in result.accepted_fields()
 
 
 def test_table_section_extractor_rejects_excluded_shares_as_registration_capacity() -> None:

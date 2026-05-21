@@ -163,10 +163,145 @@ _SHARES_UNDERLYING_WARRANTS_RE = re.compile(
     re.IGNORECASE,
 )
 _INVISIBLE_TEXT_CHARS_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
+_MONEY_VALUE_RE = re.compile(r"\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion)?", re.IGNORECASE)
+_AGGREGATE_FEE_TABLE_LABEL_RE = re.compile(
+    r"\b(?:proposed\s+)?maximum\s+aggregate\s+offering\s+(?:price|amount)\b",
+    re.IGNORECASE,
+)
+_PER_UNIT_FEE_TABLE_LABEL_RE = re.compile(
+    r"\bproposed\s+maximum\s+offering\s+price\s+per\s+(?:unit|share|security)\b",
+    re.IGNORECASE,
+)
+_FEE_TABLE_TITLE_RE = re.compile(
+    r"\bcalculation\s+of\s+(?:registration|filing)\s+fee(?:\s+tables?)?\b",
+    re.IGNORECASE,
+)
+_MERGER_PROXY_CONTEXT_RE = re.compile(
+    r"\b(?:schedule\s+14a|proxy\s+statement|merger|transaction\s+valuation|"
+    r"aggregate\s+value\s+of\s+transaction|merger\s+consideration|"
+    r"exchange\s+ratio|assumed\s+(?:awards|equity\s+awards))\b",
+    re.IGNORECASE,
+)
 
 
 def _normalize_extraction_text(text: str) -> str:
     return _INVISIBLE_TEXT_CHARS_RE.sub(" ", text)
+
+
+def _has_merger_proxy_capacity_context(text: str) -> bool:
+    return _MERGER_PROXY_CONTEXT_RE.search(text) is not None
+
+
+def _has_per_unit_fee_table_header(text: str) -> bool:
+    return (
+        _FEE_TABLE_TITLE_RE.search(text) is not None
+        and _PER_UNIT_FEE_TABLE_LABEL_RE.search(text) is not None
+        and _AGGREGATE_FEE_TABLE_LABEL_RE.search(text) is not None
+    )
+
+
+def _is_skip_fee_table_row(row_text: str) -> bool:
+    lower_row = row_text.lower()
+    return any(
+        token in lower_row
+        for token in (
+            "fees previously paid",
+            "fee offset",
+            "no separate fee",
+            "included as part of",
+            "included in the units",
+        )
+    )
+
+
+def _money_values(text: str) -> list[float]:
+    values: list[float] = []
+    for match in _MONEY_VALUE_RE.finditer(text):
+        try:
+            values.append(FinancingTermsExtractor._parse_number_with_multiplier(match.group(1), match.group(2)))
+        except (ValueError, TypeError):
+            continue
+    return values
+
+
+def _extract_pipe_fee_table_aggregate_capacity(text: str) -> tuple[float, str] | None:
+    lines = [line.strip() for line in text.splitlines() if "|" in line]
+    for header_index, line in enumerate(lines):
+        header_cells = [cell.strip() for cell in line.split("|")]
+        aggregate_index = next(
+            (
+                index
+                for index, cell in enumerate(header_cells)
+                if _AGGREGATE_FEE_TABLE_LABEL_RE.search(cell)
+            ),
+            None,
+        )
+        if aggregate_index is None:
+            continue
+
+        row_values: list[tuple[float, str, bool]] = []
+        for row in lines[header_index + 1 :]:
+            if _is_skip_fee_table_row(row):
+                continue
+            cells = [cell.strip() for cell in row.split("|")]
+            if aggregate_index >= len(cells):
+                continue
+            values = _money_values(cells[aggregate_index])
+            if not values:
+                continue
+            value = values[0]
+            if value < 1_000.0:
+                continue
+            row_values.append((value, row[:160], cells[0].strip().lower() == "total"))
+
+        total_rows = [entry for entry in row_values if entry[2]]
+        if total_rows:
+            return total_rows[-1][0], total_rows[-1][1]
+        if len(row_values) == 1:
+            return row_values[0][0], row_values[0][1]
+        if row_values:
+            return sum(value for value, _, _ in row_values), "; ".join(snippet for _, snippet, _ in row_values)[:160]
+    return None
+
+
+def _extract_flat_fee_table_aggregate_capacity(text: str) -> tuple[float, str] | None:
+    if _AGGREGATE_FEE_TABLE_LABEL_RE.search(text) is None:
+        return None
+    if not (_FEE_TABLE_TITLE_RE.search(text) or _PER_UNIT_FEE_TABLE_LABEL_RE.search(text)):
+        return None
+
+    total_match = _FEE_TABLE_TOTAL_AGGREGATE_OFFERING_PRICE_RE.search(text)
+    if total_match:
+        try:
+            return (
+                FinancingTermsExtractor._parse_number_with_multiplier(total_match.group(1), None),
+                total_match.group(0)[:160],
+            )
+        except (ValueError, TypeError):
+            return None
+
+    label_match = _AGGREGATE_FEE_TABLE_LABEL_RE.search(text)
+    if label_match is None:
+        return None
+    tail = text[label_match.end() : label_match.end() + 1200]
+    if _is_skip_fee_table_row(tail):
+        return None
+    values = [value for value in _money_values(tail) if value >= 1_000.0]
+    if not values:
+        return None
+    value = max(values)
+    snippet_start = max(0, label_match.start() - 80)
+    snippet_end = min(len(text), label_match.end() + 240)
+    return value, text[snippet_start:snippet_end]
+
+
+def _extract_fee_table_aggregate_capacity(text: str) -> tuple[float, str] | None:
+    if _has_merger_proxy_capacity_context(text):
+        return None
+    pipe_result = _extract_pipe_fee_table_aggregate_capacity(text)
+    if pipe_result is not None:
+        return pipe_result
+    return _extract_flat_fee_table_aggregate_capacity(text)
 
 
 class TextProvider(Protocol):
@@ -281,7 +416,7 @@ class FinancingTermsExtractor:
             try:
                 gross_proceeds = self._parse_number_with_multiplier(
                     gross_match.group(1),
-                    gross_match.group(2) if gross_match.lastindex >= 2 else None
+                    gross_match.group(2) if gross_match.lastindex and gross_match.lastindex >= 2 else None,
                 )
                 snippets.append(gross_match.group(0)[:100])
             except (ValueError, TypeError):
@@ -335,9 +470,10 @@ class FinancingTermsExtractor:
         total_shares_registered = None
         total_dollar_registered = None
         dollar_remaining = None
+        blocks_fee_table_capacity = _has_merger_proxy_capacity_context(text)
         
         # Try maximum aggregate offering price first (shelf capacity)
-        max_match = _MAXIMUM_AGGREGATE_OFFERING_RE.search(text)
+        max_match = None if blocks_fee_table_capacity else _MAXIMUM_AGGREGATE_OFFERING_RE.search(text)
         if max_match:
             try:
                 total_dollar_registered = self._parse_number_with_multiplier(
@@ -361,9 +497,18 @@ class FinancingTermsExtractor:
                     pass
 
         if total_dollar_registered is None:
+            fee_table_match = _extract_fee_table_aggregate_capacity(text)
+            if fee_table_match:
+                total_dollar_registered = fee_table_match[0]
+                snippets.append(fee_table_match[1][:160])
+
+        if total_dollar_registered is None and not blocks_fee_table_capacity:
+            skip_legacy_fee_table_patterns = _has_per_unit_fee_table_header(text)
             for dollar_pattern in (
-                _FEE_TABLE_MAX_AGGREGATE_OFFERING_PRICE_RE,
-                _FEE_TABLE_TOTAL_CAPACITY_RE,
+                *((
+                    _FEE_TABLE_MAX_AGGREGATE_OFFERING_PRICE_RE,
+                    _FEE_TABLE_TOTAL_CAPACITY_RE,
+                ) if not skip_legacy_fee_table_patterns else ()),
                 _SHELF_TOTAL_VALUE_UP_TO_RE,
                 _AGGREGATE_OFFERING_VALUE_UP_TO_RE,
                 _TOTAL_PRIMARY_OFFERING_RE,

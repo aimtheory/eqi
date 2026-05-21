@@ -329,6 +329,73 @@ class TestFinancingTermsExtractor:
         assert result.total_dollar_registered == 100_000_000.0
         assert result.total_shares_registered is None
 
+    def test_extract_fee_table_aggregate_capacity_ignores_per_unit_price(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "CALCULATION OF FILING FEE TABLES Newly Registered Securities "
+            "Security Type Security Class Title Fee Calculation Rule Amount "
+            "Registered Proposed Maximum Offering Price Per Unit Maximum "
+            "Aggregate Offering Price Fee Rate Amount of Registration Fee "
+            "Fees to Be Paid Equity Common Stock Rule 457(o) 40,020,000 "
+            "$27.00 $1,080,540,000 0.00015310 $165,430.67"
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_dollar_registered == 1_080_540_000.0
+        assert result.total_dollar_registered != 27.0
+        assert result.total_shares_registered is None
+
+    def test_extract_fee_table_aggregate_capacity_ignores_par_value_title(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "CALCULATION OF FILING FEE TABLES Newly Registered Securities "
+            "Security Type | Security Class Title | Fee Calculation Rule | Amount Registered | "
+            "Proposed Maximum Offering Price Per Unit | Maximum Aggregate Offering Price | "
+            "Fee Rate | Amount of Registration Fee\n"
+            "Fees to Be Paid | Common Stock, par value $0.001 per share | Rule 457(c) | "
+            "3,066,670 | $1.50 | $4,600,005.00 | 0.00015310 | $704.26"
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_dollar_registered == 4_600_005.0
+        assert result.total_dollar_registered != 0.001
+        assert result.total_shares_registered is None
+
+    def test_extract_fee_table_aggregate_capacity_rejects_merger_proxy_context(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "SCHEDULE 14A proxy statement for a merger transaction. "
+            "CALCULATION OF FILING FEE TABLES Newly Registered Securities "
+            "Security Type | Security Class Title | Fee Calculation Rule | Amount Registered | "
+            "Proposed Maximum Offering Price Per Unit | Maximum Aggregate Offering Price | "
+            "Fee Rate | Amount of Registration Fee\n"
+            "Fees to Be Paid | Common Stock, par value $0.75 per share | Rule 457(f) | "
+            "410,187 | $148.73 | $61,007,112.51 | 0.00015310 | $9,340.19"
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_dollar_registered is None
+        assert result.total_shares_registered is None
+
+    def test_extract_fee_table_aggregate_capacity_drops_component_rows_with_no_separate_fee(self) -> None:
+        extractor = FinancingTermsExtractor()
+        text = (
+            "CALCULATION OF FILING FEE TABLES Newly Registered Securities "
+            "Security Type | Security Class Title | Fee Calculation Rule | Maximum Aggregate Offering Amount | "
+            "Amount of Registration Fee\n"
+            "Fees to Be Paid | Units | Rule 457(o) | $25,000,000 | $3,827.50\n"
+            "Fees to Be Paid | Common Stock included as part of the units | Rule 457(g) | — | "
+            "No separate fee is required pursuant to Rule 457(g)"
+        )
+
+        result = extractor.extract_registration_capacity(text)
+
+        assert result.total_dollar_registered == 25_000_000.0
+        assert result.total_shares_registered is None
+
     def test_extract_total_capacity_from_fee_table_total_row(self) -> None:
         extractor = FinancingTermsExtractor()
         text = (

@@ -270,8 +270,9 @@ class TableSectionSpanExtractor(LightweightSpanExtractor):
             if not table.validates_against(text):
                 continue
             table_text = table.flattened_text()
+            surrounding_text = _surrounding_text(text, table)
             for label in ("offering_terms", "registration_capacity"):
-                candidate = self._extract_from_table(table, table_text, label)
+                candidate = self._extract_from_table(table, table_text, label, surrounding_text)
                 if candidate is not None:
                     candidates.append(candidate)
         return LightweightExtractionResult(candidates=tuple(candidates))
@@ -281,6 +282,7 @@ class TableSectionSpanExtractor(LightweightSpanExtractor):
         table: ReconstructedTable,
         table_text: str,
         label: ExtractionLabel,
+        surrounding_text: str,
     ) -> LightweightCandidate | None:
         span = EvidenceSpan(
             label=label,
@@ -300,7 +302,7 @@ class TableSectionSpanExtractor(LightweightSpanExtractor):
             snippets = parsed.matched_snippets
         elif label == "registration_capacity":
             parsed = self._parser.extract_registration_capacity(
-                f"Calculation of filing fee table {table_text}"
+                f"{surrounding_text} Calculation of filing fee table {table_text}"
             )
             fields = {
                 "registration.total_shares_registered": parsed.total_shares_registered,
@@ -463,6 +465,13 @@ def _overlaps_any(candidate: tuple[int, int], ranges: Sequence[tuple[int, int]])
 
 def _cell_text(cell_html: str) -> str:
     without_tags = re.sub(r"(?is)<[^>]+>", " ", cell_html)
+    return re.sub(r"\s+", " ", unescape(without_tags)).strip()
+
+
+def _surrounding_text(text: str, table: ReconstructedTable, *, radius: int = 240) -> str:
+    start = max(0, table.start - radius)
+    end = min(len(text), table.end + radius)
+    without_tags = re.sub(r"(?is)<[^>]+>", " ", text[start:end])
     return re.sub(r"\s+", " ", unescape(without_tags)).strip()
 
 
