@@ -6,7 +6,7 @@ import re
 from time import perf_counter
 from typing import Literal, Sequence
 
-from eqi.financing_terms_hydration import FinancingTermsExtractor
+from eqi.financing_terms_hydration import FinancingTermsExtractor, _has_merger_proxy_capacity_context
 
 
 ExtractionLabel = Literal["offering_terms", "registration_capacity", "warrant_underlying"]
@@ -181,8 +181,11 @@ class LightweightSpanExtractor:
 
     def extract(self, text: str) -> LightweightExtractionResult:
         candidates: list[LightweightCandidate] = []
+        suppress_registration_capacity = _has_merger_proxy_capacity_context(text[:30_000])
         for label in _TRIGGERS:
             for span in self._find_spans(text, label):
+                if label == "registration_capacity" and suppress_registration_capacity:
+                    continue
                 if not span.validates_against(text):
                     continue
                 candidate = self._extract_from_span(span)

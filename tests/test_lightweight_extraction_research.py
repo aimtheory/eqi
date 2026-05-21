@@ -199,6 +199,20 @@ def test_table_section_extractor_rejects_merger_proxy_capacity_context() -> None
     assert "registration.total_dollar_registered" not in result.accepted_fields()
 
 
+def test_span_extractor_rejects_merger_proxy_capacity_context_outside_window() -> None:
+    text = (
+        "This Registration Statement registers shares offered in connection with "
+        "equity awards assumed pursuant to an Agreement and Plan of Merger. "
+        + ("Filler between explanatory note and fee table. " * 80)
+        + "Calculation of filing fee table Maximum Aggregate Offering Price "
+        "$61,007,112.51 Amount of Registration Fee $9,340.19"
+    )
+
+    result = LightweightSpanExtractor(window_radius=120).extract(text)
+
+    assert "registration.total_dollar_registered" not in result.accepted_fields()
+
+
 def test_table_section_extractor_rejects_excluded_shares_as_registration_capacity() -> None:
     text = (
         "<html><body><table>"
