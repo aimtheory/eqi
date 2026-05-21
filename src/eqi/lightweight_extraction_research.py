@@ -243,6 +243,8 @@ class LightweightSpanExtractor:
             snippets = parsed.matched_snippets
 
         emitted_fields = {name: value for name, value in fields.items() if value is not None}
+        if span.label == "registration_capacity" and _looks_like_registration_table(span.quote):
+            emitted_fields = _safe_registration_table_fields(emitted_fields, snippets or ())
         if confidence <= 0.0 or not emitted_fields:
             return None
         return LightweightCandidate(
@@ -311,6 +313,8 @@ class TableSectionSpanExtractor(LightweightSpanExtractor):
             return None
 
         emitted_fields = {name: value for name, value in fields.items() if value is not None}
+        if label == "registration_capacity":
+            emitted_fields = _safe_registration_table_fields(emitted_fields, snippets or ())
         if confidence <= 0.0 or not emitted_fields:
             return None
         return LightweightCandidate(
@@ -474,6 +478,44 @@ def _extract_full_text_fields(parser: FinancingTermsExtractor, text: str) -> dic
         "registration.dollar_remaining": registration.dollar_remaining,
     }
     return {name: value for name, value in fields.items() if value is not None}
+
+
+def _safe_registration_table_fields(fields: dict[str, float], snippets: Sequence[str]) -> dict[str, float]:
+    """Return registration table fields that are safe enough for benchmark review.
+
+    The table-section benchmark is not a production hydrator. These guardrails
+    prevent it from overstating review candidates when generic text rules capture
+    par values, proposed per-unit prices, or exclusion footnotes as registration
+    capacity.
+    """
+
+    joined_snippets = " ".join(snippets).lower()
+    if "excludes" in joined_snippets:
+        return {
+            name: value
+            for name, value in fields.items()
+            if name != "registration.total_shares_registered"
+        }
+
+    dollar_registered = fields.get("registration.total_dollar_registered")
+    if dollar_registered is not None and dollar_registered < 1_000.0:
+        return {
+            name: value
+            for name, value in fields.items()
+            if name != "registration.total_dollar_registered"
+        }
+    return fields
+
+
+def _looks_like_registration_table(text: str) -> bool:
+    lower_text = text.lower()
+    return (
+        "calculation of filing fee" in lower_text
+        or "calculation of registration fee" in lower_text
+        or "maximum aggregate offering price" in lower_text
+        or "maximum aggregate offering amount" in lower_text
+        or "common stock offered by us" in lower_text
+    )
 
 
 def _percentile_95(values: Sequence[float]) -> float:

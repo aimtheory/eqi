@@ -135,6 +135,60 @@ def test_table_section_extractor_recovers_fee_table_from_structured_cells() -> N
     assert all(candidate.span.validates_against(text) for candidate in table_candidates)
 
 
+def test_table_section_extractor_rejects_per_unit_as_registration_capacity() -> None:
+    text = (
+        "<html><body><table>"
+        "<tr><th>Security Type</th><th>Security Class Title</th>"
+        "<th>Fee Calculation Rule</th><th>Amount Registered</th>"
+        "<th>Proposed Maximum Offering Price Per Unit</th>"
+        "<th>Maximum Aggregate Offering Price</th>"
+        "<th>Fee Rate</th><th>Amount of Registration Fee</th></tr>"
+        "<tr><td>Fees to Be Paid</td><td>Equity</td>"
+        "<td>Common Stock, no par value</td><td>40,020,000</td>"
+        "<td>$27.00</td><td>$1,080,540,000</td>"
+        "<td>0.00015310</td><td>$165,430.67</td></tr>"
+        "</table></body></html>"
+    )
+
+    result = TableSectionSpanExtractor(window_radius=80).extract(text)
+
+    assert result.accepted_fields().get("registration.total_dollar_registered") != 27.0
+
+
+def test_table_section_extractor_rejects_par_value_as_registration_capacity() -> None:
+    text = (
+        "<html><body><table>"
+        "<tr><th>Security Type</th><th>Security Class Title</th>"
+        "<th>Fee Calculation Rule</th><th>Amount Registered</th>"
+        "<th>Proposed Maximum Offering Price Per Unit</th>"
+        "<th>Maximum Aggregate Offering Price</th>"
+        "<th>Fee Rate</th><th>Amount of Registration Fee</th></tr>"
+        "<tr><td>Fees to Be Paid</td><td>Equity</td>"
+        "<td>Common Stock, par value $0.75 per share</td><td>410,187</td>"
+        "<td>$148.73</td><td>$61,007,112.51</td>"
+        "<td>0.00015310</td><td>$9,340.19</td></tr>"
+        "</table></body></html>"
+    )
+
+    result = TableSectionSpanExtractor(window_radius=80).extract(text)
+
+    assert result.accepted_fields().get("registration.total_dollar_registered") != 0.75
+
+
+def test_table_section_extractor_rejects_excluded_shares_as_registration_capacity() -> None:
+    text = (
+        "<html><body><table>"
+        "<tr><td>Common stock offered by us</td><td>1,428,600 shares.</td></tr>"
+        "<tr><td>(1)</td><td>The number of shares described in this prospectus supplement, "
+        "unless otherwise indicated, excludes 709,845 shares of common stock.</td></tr>"
+        "</table></body></html>"
+    )
+
+    result = TableSectionSpanExtractor(window_radius=80).extract(text)
+
+    assert result.accepted_fields().get("registration.total_shares_registered") != 709_845.0
+
+
 def test_extraction_benchmark_reports_variants_and_abstention_metrics() -> None:
     cases = [
         ExtractionEvaluationCase(
