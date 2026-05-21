@@ -140,8 +140,10 @@ def run_real_cohort_benchmark(
         },
         "counts": _counts(case_results),
         "variant_metrics": _variant_metrics(case_results),
+        "variant_metrics_by_bucket": _variant_metrics_by_bucket(case_results),
         "cases": case_results,
     }
+    payload["hybrid_decision"] = _hybrid_decision(payload)
     payload["recommendation"] = _recommendation(payload)
     payload["payload_sha256"] = _canonical_sha256(payload)
 
@@ -273,19 +275,33 @@ def _variant_to_json(result: VariantResult, expected_fields: Sequence[str]) -> d
 def _variant_metrics(case_results: Sequence[dict[str, object]]) -> dict[str, object]:
     metrics: dict[str, object] = {}
     for variant in ("full_text", "span_window", "table_section"):
-        rows = list(_variant_rows(case_results, variant))
-        runtimes = [_float_field(row, "runtime_ms") for row in rows]
-        accepted_cases = sum(1 for row in rows if _int_field(row, "accepted_expected_count") > 0)
-        metrics[variant] = {
-            "benchmarked_cases": len(rows),
-            "accepted_cases": accepted_cases,
-            "abstained_cases": len(rows) - accepted_cases,
-            "accepted_expected_fields": sum(_int_field(row, "accepted_expected_count") for row in rows),
-            "candidate_count": sum(_int_field(row, "candidate_count") for row in rows),
-            "provenance_validated_cases": sum(1 for row in rows if bool(row["provenance_validated"])),
-            "p95_runtime_ms": _percentile_95(runtimes),
+        metrics[variant] = _metrics_for_rows(list(_variant_rows(case_results, variant)))
+    return metrics
+
+
+def _variant_metrics_by_bucket(case_results: Sequence[dict[str, object]]) -> dict[str, object]:
+    metrics: dict[str, object] = {}
+    for bucket in _DEFAULT_BUCKETS:
+        bucket_cases = [case for case in case_results if case.get("bucket") == bucket]
+        metrics[bucket] = {
+            variant: _metrics_for_rows(list(_variant_rows(bucket_cases, variant)))
+            for variant in ("full_text", "span_window", "table_section")
         }
     return metrics
+
+
+def _metrics_for_rows(rows: Sequence[dict[str, object]]) -> dict[str, object]:
+    runtimes = [_float_field(row, "runtime_ms") for row in rows]
+    accepted_cases = sum(1 for row in rows if _int_field(row, "accepted_expected_count") > 0)
+    return {
+        "benchmarked_cases": len(rows),
+        "accepted_cases": accepted_cases,
+        "abstained_cases": len(rows) - accepted_cases,
+        "accepted_expected_fields": sum(_int_field(row, "accepted_expected_count") for row in rows),
+        "candidate_count": sum(_int_field(row, "candidate_count") for row in rows),
+        "provenance_validated_cases": sum(1 for row in rows if bool(row["provenance_validated"])),
+        "p95_runtime_ms": _percentile_95(runtimes),
+    }
 
 
 def _variant_rows(case_results: Sequence[dict[str, object]], variant: str) -> Iterable[dict[str, object]]:
@@ -317,7 +333,79 @@ def _counts(case_results: Sequence[dict[str, object]]) -> dict[str, object]:
     }
 
 
+def _hybrid_decision(payload: dict[str, object]) -> dict[str, object]:
+    metrics_by_bucket = payload.get("variant_metrics_by_bucket")
+    if not isinstance(metrics_by_bucket, dict):
+        return {"status": "unavailable", "reason": "bucket metrics unavailable"}
+
+    decisions: dict[str, object] = {}
+    for bucket in _DEFAULT_BUCKETS:
+        bucket_metrics = metrics_by_bucket.get(bucket)
+        if not isinstance(bucket_metrics, dict):
+            decisions[bucket] = {"status": "unavailable", "reason": "bucket metrics missing"}
+            continue
+
+        span = bucket_metrics.get("span_window")
+        table = bucket_metrics.get("table_section")
+        full_text = bucket_metrics.get("full_text")
+        if not isinstance(span, dict) or not isinstance(table, dict) or not isinstance(full_text, dict):
+            decisions[bucket] = {"status": "unavailable", "reason": "variant metrics missing"}
+            continue
+
+        span_accepted = _int_field(span, "accepted_cases")
+        table_accepted = _int_field(table, "accepted_cases")
+        full_text_accepted = _int_field(full_text, "accepted_cases")
+        if bucket == "registration_capacity_missing" and table_accepted > span_accepted:
+            decisions[bucket] = {
+                "status": "review_candidate",
+                "preferred_variant": "table_section",
+                "reason": "table_section accepted more registration-capacity cases than span_window while preserving source-table provenance",
+                "accepted_cases": table_accepted,
+                "span_window_accepted_cases": span_accepted,
+                "full_text_review_only_cases": full_text_accepted,
+                "provenance_validated_cases": _int_field(table, "provenance_validated_cases"),
+            }
+        elif bucket == "offering_terms_missing" and span_accepted >= table_accepted:
+            decisions[bucket] = {
+                "status": "keep_span_window",
+                "preferred_variant": "span_window",
+                "reason": "span_window matched or exceeded table_section accepted offering-term cases on this cohort",
+                "accepted_cases": span_accepted,
+                "table_section_accepted_cases": table_accepted,
+                "full_text_review_only_cases": full_text_accepted,
+                "provenance_validated_cases": _int_field(span, "provenance_validated_cases"),
+            }
+        else:
+            decisions[bucket] = {
+                "status": "review_required",
+                "preferred_variant": None,
+                "reason": "bucket metrics do not support a deterministic default variant",
+                "span_window_accepted_cases": span_accepted,
+                "table_section_accepted_cases": table_accepted,
+                "full_text_review_only_cases": full_text_accepted,
+            }
+
+    return {
+        "status": "computed",
+        "decisions": decisions,
+        "guardrail": "full_text accepted cases are review-only because they do not carry benchmark span provenance",
+    }
+
+
 def _recommendation(payload: dict[str, object]) -> str:
+    hybrid = payload.get("hybrid_decision")
+    if isinstance(hybrid, dict):
+        decisions = hybrid.get("decisions")
+        if isinstance(decisions, dict):
+            registration = decisions.get("registration_capacity_missing")
+            offering = decisions.get("offering_terms_missing")
+            if isinstance(registration, dict) and isinstance(offering, dict):
+                if (
+                    registration.get("preferred_variant") == "table_section"
+                    and offering.get("preferred_variant") == "span_window"
+                ):
+                    return "Use a hybrid review path: table-section is the deterministic review candidate for registration capacity, while span-window remains preferred for offering terms; do not promote benchmark outputs to canonical data without parser tests and readiness/shadow evidence."
+
     metrics = payload.get("variant_metrics")
     if not isinstance(metrics, dict):
         return "No recommendation: metrics unavailable."

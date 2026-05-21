@@ -104,6 +104,22 @@ def test_real_cohort_benchmark_writes_artifact_and_reports_table_lift(tmp_path: 
     assert span_window_metrics["accepted_cases"] == 0
     assert table_section_metrics["accepted_cases"] == 1
     assert table_section_metrics["provenance_validated_cases"] == 1
+    metrics_by_bucket = result["variant_metrics_by_bucket"]
+    assert isinstance(metrics_by_bucket, dict)
+    registration_metrics = metrics_by_bucket["registration_capacity_missing"]
+    assert isinstance(registration_metrics, dict)
+    assert registration_metrics["table_section"]["accepted_cases"] == 1
+    hybrid_decision = result["hybrid_decision"]
+    assert isinstance(hybrid_decision, dict)
+    decisions = hybrid_decision["decisions"]
+    assert isinstance(decisions, dict)
+    registration_decision = decisions["registration_capacity_missing"]
+    assert isinstance(registration_decision, dict)
+    assert registration_decision["status"] == "review_candidate"
+    assert registration_decision["preferred_variant"] == "table_section"
+    recommendation = result["recommendation"]
+    assert isinstance(recommendation, str)
+    assert recommendation.startswith("Use a hybrid review path")
     artifact_path_value = result["artifact_path"]
     assert isinstance(artifact_path_value, str)
     artifact_path = Path(artifact_path_value)
@@ -137,6 +153,59 @@ def test_real_cohort_benchmark_reports_missing_text_without_writes(tmp_path: Pat
     assert "artifact_path" not in result
 
 
+def test_real_cohort_benchmark_keeps_span_window_for_offering_terms(tmp_path: Path) -> None:
+    data_root = tmp_path / ".eqi-data"
+    filings = data_root / "filings" / "000456"
+    filings.mkdir(parents=True)
+    primary = filings / "primary.txt"
+    raw = filings / "submission.txt"
+    offering_text = (
+        "Public Offering Price (1) Underwriting Discount Offering Proceeds "
+        "to Issuer, Before Expenses Per Note 100.000 % 0.200 % 99.800 % "
+        "Notes Total $ 500,000,000 $ 1,000,000 $ 499,000,000"
+    )
+    primary.write_text(offering_text)
+    raw.write_text("<DOCUMENT><TYPE>424B5</TYPE><TEXT>No structured offering table.</TEXT></DOCUMENT>")
+    db = data_root / "eqi.sqlite"
+    _create_document_db(
+        db,
+        [
+            (
+                "000456",
+                "ready",
+                ".eqi-data/filings/000456/primary.txt",
+                ".eqi-data/filings/000456/submission.txt",
+                "def456",
+            )
+        ],
+    )
+    taxonomy = _write_offering_taxonomy(tmp_path, ["000456"])
+
+    result = run_real_cohort_benchmark(
+        taxonomy_path=taxonomy,
+        db_path=db,
+        data_root=data_root,
+        run_id="offering-run",
+    )
+
+    metrics_by_bucket = result["variant_metrics_by_bucket"]
+    assert isinstance(metrics_by_bucket, dict)
+    offering_metrics = metrics_by_bucket["offering_terms_missing"]
+    assert isinstance(offering_metrics, dict)
+    assert offering_metrics["span_window"]["accepted_cases"] == 1
+    assert offering_metrics["table_section"]["accepted_cases"] == 0
+    assert offering_metrics["full_text"]["accepted_cases"] == 1
+    hybrid_decision = result["hybrid_decision"]
+    assert isinstance(hybrid_decision, dict)
+    decisions = hybrid_decision["decisions"]
+    assert isinstance(decisions, dict)
+    offering_decision = decisions["offering_terms_missing"]
+    assert isinstance(offering_decision, dict)
+    assert offering_decision["status"] == "keep_span_window"
+    assert offering_decision["preferred_variant"] == "span_window"
+    assert offering_decision["full_text_review_only_cases"] == 1
+
+
 def _write_taxonomy(tmp_path: Path, accessions: list[str]) -> Path:
     taxonomy = tmp_path / "taxonomy.json"
     taxonomy.write_text(
@@ -150,6 +219,31 @@ def _write_taxonomy(tmp_path: Path, accessions: list[str]) -> Path:
                                 "cik": "0000000001",
                                 "filed_date": "2024-01-01",
                                 "form_type": "S-3",
+                                "snippets": [],
+                            }
+                            for accession in accessions
+                        ]
+                    }
+                }
+            }
+        )
+    )
+    return taxonomy
+
+
+def _write_offering_taxonomy(tmp_path: Path, accessions: list[str]) -> Path:
+    taxonomy = tmp_path / "offering-taxonomy.json"
+    taxonomy.write_text(
+        json.dumps(
+            {
+                "samples": {
+                    "offering_terms_missing": {
+                        "offering_note_terms": [
+                            {
+                                "accession": accession,
+                                "cik": "0000000002",
+                                "filed_date": "2024-01-02",
+                                "form_type": "424B5",
                                 "snippets": [],
                             }
                             for accession in accessions

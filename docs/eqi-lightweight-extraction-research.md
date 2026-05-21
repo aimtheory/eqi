@@ -195,3 +195,43 @@ validation counts, p95 runtime, and a recommendation. It is benchmark evidence
 only: it does not hydrate canonical tables, does not rescore, does not call
 `FilingsWatcher.recompute_dilution_score`, and does not mutate
 `dilution_scores`.
+
+## Issue #114 real-cohort hybrid decision
+
+The deployed #112 runner was executed in Berlin against the #106 taxonomy with
+the live EQI cache opened read-only:
+
+- artifact: `/app/.eqi-data/scoring-readiness/20260521-111600/real-cohort-extraction-benchmark-issue112-real-cohort-20260521-111600.json`
+- artifact SHA256: `2d4ca33717a312d07eee5256e946dd3011afcfa6a54ac7a160e33e48b953367b`
+- payload SHA256: `50bbbb92adaa2f47db3fd3c1479d8e1b1f9ecdaaf1e2cf6d42aaddf7266066c4`
+- cases: 51 benchmarked (`registration_capacity_missing=26`,
+  `offering_terms_missing=25`)
+
+Aggregate accepted-case counts were:
+
+| Variant | Accepted cases | Notes |
+| --- | ---: | --- |
+| `full_text` | 12 | review-only because it does not carry benchmark span provenance |
+| `span_window` | 9 | best focused variant for `offering_terms_missing` |
+| `table_section` | 9 | best focused variant for `registration_capacity_missing` |
+
+Bucket-level results are the important finding:
+
+- `registration_capacity_missing`: `table_section=6`, `span_window=0`,
+  `full_text=3` accepted cases.
+- `offering_terms_missing`: `span_window=9`, `table_section=3`, `full_text=9`
+  accepted cases.
+
+Issue #114 therefore adds bucket-level metrics and a `hybrid_decision` block to
+the read-only benchmark artifact. The decision is deliberately not a canonical
+hydration step:
+
+1. `table_section` is a deterministic review candidate for registration-capacity
+   rules because it recovered additional provenance-backed table cases.
+2. `span_window` remains preferred for offering terms because table
+   reconstruction reduced accepted cases on the real cohort.
+3. `full_text` matches more cases overall but remains review-only until accepted
+   values can be tied to exact spans and existing fail-closed validators.
+4. No benchmark output should be written into canonical input tables without a
+   separate parser-promotion issue, focused regression fixtures, readiness/shadow
+   evidence, and the same no-mutation guardrails used in #106/#112.
