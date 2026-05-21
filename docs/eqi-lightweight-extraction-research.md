@@ -169,3 +169,29 @@ uv run --with pytest --with build python -m pytest tests/test_lightweight_extrac
 This remains a benchmark scaffold, not a production extractor. It does not write
 canonical tables, does not touch `dilution_scores`, does not enable
 `EQI_ENABLE_EXTRACTION`, and does not add model dependencies.
+
+## Issue #112 real-cohort benchmark runner
+
+The next step adds `src/eqi/real_cohort_extraction_benchmark.py`, a read-only
+`python -m` runner for the #106 blocker taxonomy. It opens the EQI SQLite cache
+in read-only mode, loads cached filing paths from `filing_documents`, evaluates
+`full_text`, `span_window`, and `table_section` variants, and writes only a JSON
+evidence artifact when `--output-dir` is supplied.
+
+Example Berlin command:
+
+```bash
+python -m eqi.real_cohort_extraction_benchmark \
+  --taxonomy /app/.eqi-data/scoring-readiness/20260520-230200/issue106-remaining-blocker-taxonomy.json \
+  --db /app/.eqi-data/eqi.sqlite \
+  --data-root /app/.eqi-data \
+  --output-dir /app/.eqi-data/scoring-readiness/<run-id> \
+  --max-per-class 5
+```
+
+The output reports input artifact hashes, missing-document/text counts,
+per-variant accepted expected fields, abstentions, candidate counts, provenance
+validation counts, p95 runtime, and a recommendation. It is benchmark evidence
+only: it does not hydrate canonical tables, does not rescore, does not call
+`FilingsWatcher.recompute_dilution_score`, and does not mutate
+`dilution_scores`.
