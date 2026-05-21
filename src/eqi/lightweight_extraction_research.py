@@ -270,7 +270,7 @@ class TableSectionSpanExtractor(LightweightSpanExtractor):
             if not table.validates_against(text):
                 continue
             table_text = table.flattened_text()
-            surrounding_text = _surrounding_text(text, table)
+            surrounding_text = _document_context_text(text, table)
             for label in ("offering_terms", "registration_capacity"):
                 candidate = self._extract_from_table(table, table_text, label, surrounding_text)
                 if candidate is not None:
@@ -471,7 +471,16 @@ def _cell_text(cell_html: str) -> str:
 def _surrounding_text(text: str, table: ReconstructedTable, *, radius: int = 240) -> str:
     start = max(0, table.start - radius)
     end = min(len(text), table.end + radius)
-    without_tags = re.sub(r"(?is)<[^>]+>", " ", text[start:end])
+    return _plain_html_text(text[start:end])
+
+
+def _document_context_text(text: str, table: ReconstructedTable, *, preamble_chars: int = 30_000) -> str:
+    preamble = _plain_html_text(text[: min(len(text), preamble_chars)])
+    return f"{preamble} {_surrounding_text(text, table)}".strip()
+
+
+def _plain_html_text(text: str) -> str:
+    without_tags = re.sub(r"(?is)<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", unescape(without_tags)).strip()
 
 

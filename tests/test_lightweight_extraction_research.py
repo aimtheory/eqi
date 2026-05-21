@@ -180,7 +180,8 @@ def test_table_section_extractor_rejects_par_value_as_registration_capacity() ->
 def test_table_section_extractor_rejects_merger_proxy_capacity_context() -> None:
     text = (
         "<html><body>SCHEDULE 14A proxy statement for a merger transaction."
-        "<table>"
+        + ("<p>Filler between explanatory note and fee table.</p>" * 30)
+        + "<table>"
         "<tr><th>Security Type</th><th>Security Class Title</th>"
         "<th>Fee Calculation Rule</th><th>Amount Registered</th>"
         "<th>Proposed Maximum Offering Price Per Unit</th>"
