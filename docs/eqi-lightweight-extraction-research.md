@@ -141,3 +141,31 @@ remaining blocker taxonomy:
 
 Only after that benchmark should we decide whether to add a dev-only small model
 dependency such as GLiNER or SentenceTransformers.
+
+## Issue #110 table/section benchmark layer
+
+The first follow-up implementation step adds deterministic table reconstruction
+inside `src/eqi/lightweight_extraction_research.py` without changing production
+hydration behavior. The benchmark layer is intentionally read-only:
+
+- `reconstruct_tables(text)` locates SEC-style HTML tables, preserves original
+  table and cell offsets, and exposes a normalized row/cell text view for
+  extraction.
+- `TableSectionSpanExtractor` runs the existing deterministic financing parser
+  over reconstructed table text, but every emitted candidate still carries the
+  original table source span so provenance can be validated against unmodified
+  filing text.
+- `evaluate_extraction_benchmark(..., variant=...)` compares `full_text`,
+  `span_window`, and `table_section` variants and reports field-level precision,
+  recall, abstention, validator pass count, provenance validation count, and p95
+  runtime in milliseconds.
+
+Targeted local benchmark/test command:
+
+```bash
+uv run --with pytest --with build python -m pytest tests/test_lightweight_extraction_research.py
+```
+
+This remains a benchmark scaffold, not a production extractor. It does not write
+canonical tables, does not touch `dilution_scores`, does not enable
+`EQI_ENABLE_EXTRACTION`, and does not add model dependencies.

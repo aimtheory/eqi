@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from eqi.lightweight_extraction_research import (
     ExtractionEvaluationCase,
+    TableSectionSpanExtractor,
     LightweightSpanExtractor,
+    evaluate_extraction_benchmark,
     evaluate_lightweight_extractor,
+    reconstruct_tables,
 )
 
 
@@ -82,3 +85,85 @@ def test_lightweight_extraction_evaluation_reports_precision_recall_like_metrics
     assert summary.false_negative == 0
     assert summary.precision == 1.0
     assert summary.recall == 1.0
+
+
+def test_reconstruct_tables_preserves_exact_table_and_cell_source_spans() -> None:
+    text = (
+        "before "
+        "<table><tr><th>Security Type</th><th>Maximum Aggregate Offering Amount</th></tr>"
+        "<tr><td>Common Stock</td><td>$125,000,000</td></tr></table>"
+        " after"
+    )
+
+    tables = reconstruct_tables(text)
+
+    assert len(tables) == 1
+    table = tables[0]
+    assert table.validates_against(text)
+    assert table.quote == text[table.start : table.end]
+    assert table.flattened_text() == (
+        "Security Type | Maximum Aggregate Offering Amount\n"
+        "Common Stock | $125,000,000"
+    )
+    cells = [cell for row in table.rows for cell in row]
+    assert [cell.text for cell in cells] == [
+        "Security Type",
+        "Maximum Aggregate Offering Amount",
+        "Common Stock",
+        "$125,000,000",
+    ]
+    assert all(cell.validates_against(text) for cell in cells)
+
+
+def test_table_section_extractor_recovers_fee_table_from_structured_cells() -> None:
+    text = (
+        "<html><body><table>"
+        "<tr><th>Security Type</th><th>Security Class Title</th>"
+        "<th>Fee Calculation Rule</th><th>Maximum Aggregate Offering Amount</th></tr>"
+        "<tr><td>Equity</td><td>Common Stock</td><td>Rule 457(o)</td>"
+        "<td>$125,000,000</td></tr>"
+        "</table></body></html>"
+    )
+
+    result = TableSectionSpanExtractor(window_radius=40).extract(text)
+
+    assert result.accepted_fields()["registration.total_dollar_registered"] == 125_000_000.0
+    table_candidates = [
+        candidate for candidate in result.candidates if candidate.span.trigger == "reconstructed-table"
+    ]
+    assert table_candidates
+    assert all(candidate.span.validates_against(text) for candidate in table_candidates)
+
+
+def test_extraction_benchmark_reports_variants_and_abstention_metrics() -> None:
+    cases = [
+        ExtractionEvaluationCase(
+            case_id="structured-fee-table",
+            text=(
+                "<table>"
+                "<tr><th>Maximum Aggregate Offering Amount</th></tr>"
+                "<tr><td>$125,000,000</td></tr>"
+                "</table>"
+            ),
+            expected_fields={"registration.total_dollar_registered": 125_000_000.0},
+        ),
+        ExtractionEvaluationCase(
+            case_id="negative-control",
+            text="No offering or registration capacity is stated here.",
+            expected_fields={"registration.total_dollar_registered": None},
+        ),
+    ]
+
+    span_summary = evaluate_extraction_benchmark(cases, variant="span_window")
+    table_summary = evaluate_extraction_benchmark(cases, variant="table_section")
+
+    assert span_summary.variant == "span_window"
+    assert span_summary.true_positive == 0
+    assert span_summary.abstention == 1
+    assert table_summary.variant == "table_section"
+    assert table_summary.true_positive == 1
+    assert table_summary.true_negative == 1
+    assert table_summary.false_positive == 0
+    assert table_summary.provenance_validated == 1
+    assert table_summary.validator_pass == 1
+    assert table_summary.p95_runtime_ms >= 0.0

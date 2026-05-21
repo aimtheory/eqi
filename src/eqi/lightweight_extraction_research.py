@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from html import unescape
+import re
+from time import perf_counter
 from typing import Literal, Sequence
 
 from eqi.financing_terms_hydration import FinancingTermsExtractor
 
 
 ExtractionLabel = Literal["offering_terms", "registration_capacity", "warrant_underlying"]
+ExtractionBenchmarkVariant = Literal["full_text", "span_window", "table_section"]
 
 
 _TRIGGERS: dict[ExtractionLabel, tuple[str, ...]] = {
@@ -51,6 +55,31 @@ class EvidenceSpan:
 
     def validates_against(self, text: str) -> bool:
         return 0 <= self.start <= self.end <= len(text) and text[self.start : self.end] == self.quote
+
+
+@dataclass(frozen=True)
+class ReconstructedTableCell:
+    start: int
+    end: int
+    quote: str
+    text: str
+
+    def validates_against(self, source: str) -> bool:
+        return 0 <= self.start <= self.end <= len(source) and source[self.start : self.end] == self.quote
+
+
+@dataclass(frozen=True)
+class ReconstructedTable:
+    start: int
+    end: int
+    quote: str
+    rows: tuple[tuple[ReconstructedTableCell, ...], ...]
+
+    def validates_against(self, source: str) -> bool:
+        return 0 <= self.start <= self.end <= len(source) and source[self.start : self.end] == self.quote
+
+    def flattened_text(self) -> str:
+        return "\n".join(" | ".join(cell.text for cell in row if cell.text) for row in self.rows)
 
 
 @dataclass(frozen=True)
@@ -99,6 +128,30 @@ class ExtractionEvaluationSummary:
     true_negative: int
     false_positive: int
     false_negative: int
+
+    @property
+    def precision(self) -> float:
+        denominator = self.true_positive + self.false_positive
+        return 1.0 if denominator == 0 else self.true_positive / denominator
+
+    @property
+    def recall(self) -> float:
+        denominator = self.true_positive + self.false_negative
+        return 1.0 if denominator == 0 else self.true_positive / denominator
+
+
+@dataclass(frozen=True)
+class ExtractionBenchmarkSummary:
+    variant: ExtractionBenchmarkVariant
+    cases: int
+    true_positive: int
+    true_negative: int
+    false_positive: int
+    false_negative: int
+    abstention: int
+    provenance_validated: int
+    validator_pass: int
+    p95_runtime_ms: float
 
     @property
     def precision(self) -> float:
@@ -201,6 +254,74 @@ class LightweightSpanExtractor:
         )
 
 
+class TableSectionSpanExtractor(LightweightSpanExtractor):
+    """Span extractor variant that also evaluates reconstructed filing tables.
+
+    The reconstructed table text is only an extraction aid. Every candidate still
+    carries the original table source span so provenance can be validated against
+    the unmodified filing text.
+    """
+
+    def extract(self, text: str) -> LightweightExtractionResult:
+        candidates = list(super().extract(text).candidates)
+        for table in reconstruct_tables(text):
+            if not table.validates_against(text):
+                continue
+            table_text = table.flattened_text()
+            for label in ("offering_terms", "registration_capacity"):
+                candidate = self._extract_from_table(table, table_text, label)
+                if candidate is not None:
+                    candidates.append(candidate)
+        return LightweightExtractionResult(candidates=tuple(candidates))
+
+    def _extract_from_table(
+        self,
+        table: ReconstructedTable,
+        table_text: str,
+        label: ExtractionLabel,
+    ) -> LightweightCandidate | None:
+        span = EvidenceSpan(
+            label=label,
+            start=table.start,
+            end=table.end,
+            quote=table.quote,
+            trigger="reconstructed-table",
+        )
+        if label == "offering_terms":
+            parsed = self._parser.extract_offering_terms(table_text)
+            fields = {
+                "offering.shares_offered": parsed.shares_offered,
+                "offering.price_per_share": parsed.price_per_share,
+                "offering.gross_proceeds": parsed.gross_proceeds,
+            }
+            confidence = parsed.confidence
+            snippets = parsed.matched_snippets
+        elif label == "registration_capacity":
+            parsed = self._parser.extract_registration_capacity(
+                f"Calculation of filing fee table {table_text}"
+            )
+            fields = {
+                "registration.total_shares_registered": parsed.total_shares_registered,
+                "registration.total_dollar_registered": parsed.total_dollar_registered,
+                "registration.dollar_remaining": parsed.dollar_remaining,
+            }
+            confidence = parsed.confidence
+            snippets = parsed.matched_snippets
+        else:
+            return None
+
+        emitted_fields = {name: value for name, value in fields.items() if value is not None}
+        if confidence <= 0.0 or not emitted_fields:
+            return None
+        return LightweightCandidate(
+            label=label,
+            span=span,
+            fields=emitted_fields,
+            confidence=confidence,
+            matched_snippets=tuple(snippets or ()),
+        )
+
+
 def evaluate_lightweight_extractor(
     cases: Sequence[ExtractionEvaluationCase],
     *,
@@ -235,6 +356,129 @@ def evaluate_lightweight_extractor(
     )
 
 
+def reconstruct_tables(text: str) -> tuple[ReconstructedTable, ...]:
+    tables: list[ReconstructedTable] = []
+    for table_match in re.finditer(r"(?is)<table\b[^>]*>.*?</table>", text):
+        table_quote = table_match.group(0)
+        rows: list[tuple[ReconstructedTableCell, ...]] = []
+        for row_match in re.finditer(r"(?is)<tr\b[^>]*>.*?</tr>", table_quote):
+            row_quote = row_match.group(0)
+            cells: list[ReconstructedTableCell] = []
+            for cell_match in re.finditer(r"(?is)<t[dh]\b[^>]*>.*?</t[dh]>", row_quote):
+                relative_start = row_match.start() + cell_match.start()
+                relative_end = row_match.start() + cell_match.end()
+                absolute_start = table_match.start() + relative_start
+                absolute_end = table_match.start() + relative_end
+                cell_quote = text[absolute_start:absolute_end]
+                cells.append(
+                    ReconstructedTableCell(
+                        start=absolute_start,
+                        end=absolute_end,
+                        quote=cell_quote,
+                        text=_cell_text(cell_quote),
+                    )
+                )
+            if cells:
+                rows.append(tuple(cells))
+        if rows:
+            tables.append(
+                ReconstructedTable(
+                    start=table_match.start(),
+                    end=table_match.end(),
+                    quote=table_quote,
+                    rows=tuple(rows),
+                )
+            )
+    return tuple(tables)
+
+
+def evaluate_extraction_benchmark(
+    cases: Sequence[ExtractionEvaluationCase],
+    *,
+    variant: ExtractionBenchmarkVariant,
+) -> ExtractionBenchmarkSummary:
+    parser = FinancingTermsExtractor()
+    extractor: LightweightSpanExtractor | TableSectionSpanExtractor
+    extractor = TableSectionSpanExtractor() if variant == "table_section" else LightweightSpanExtractor()
+    true_positive = 0
+    true_negative = 0
+    false_positive = 0
+    false_negative = 0
+    abstention = 0
+    provenance_validated = 0
+    validator_pass = 0
+    runtimes_ms: list[float] = []
+
+    for case in cases:
+        started = perf_counter()
+        if variant == "full_text":
+            accepted_fields = _extract_full_text_fields(parser, case.text)
+            candidate_spans: tuple[EvidenceSpan, ...] = ()
+        else:
+            result = extractor.extract(case.text)
+            accepted_fields = result.accepted_fields()
+            candidate_spans = tuple(candidate.span for candidate in result.candidates)
+        runtimes_ms.append((perf_counter() - started) * 1000.0)
+
+        if candidate_spans and all(span.validates_against(case.text) for span in candidate_spans):
+            provenance_validated += 1
+
+        for field_name, expected_value in case.expected_fields.items():
+            actual_value = accepted_fields.get(field_name)
+            if expected_value is None:
+                if actual_value is None:
+                    true_negative += 1
+                else:
+                    false_positive += 1
+            elif actual_value == expected_value:
+                true_positive += 1
+                validator_pass += 1
+            else:
+                false_negative += 1
+                if actual_value is None:
+                    abstention += 1
+
+    return ExtractionBenchmarkSummary(
+        variant=variant,
+        cases=len(cases),
+        true_positive=true_positive,
+        true_negative=true_negative,
+        false_positive=false_positive,
+        false_negative=false_negative,
+        abstention=abstention,
+        provenance_validated=provenance_validated,
+        validator_pass=validator_pass,
+        p95_runtime_ms=_percentile_95(runtimes_ms),
+    )
+
+
 def _overlaps_any(candidate: tuple[int, int], ranges: Sequence[tuple[int, int]]) -> bool:
     start, end = candidate
     return any(start < existing_end and end > existing_start for existing_start, existing_end in ranges)
+
+
+def _cell_text(cell_html: str) -> str:
+    without_tags = re.sub(r"(?is)<[^>]+>", " ", cell_html)
+    return re.sub(r"\s+", " ", unescape(without_tags)).strip()
+
+
+def _extract_full_text_fields(parser: FinancingTermsExtractor, text: str) -> dict[str, float]:
+    offering = parser.extract_offering_terms(text)
+    registration = parser.extract_registration_capacity(text)
+    fields = {
+        "offering.shares_offered": offering.shares_offered,
+        "offering.price_per_share": offering.price_per_share,
+        "offering.gross_proceeds": offering.gross_proceeds,
+        "registration.total_shares_registered": registration.total_shares_registered,
+        "registration.total_dollar_registered": registration.total_dollar_registered,
+        "registration.dollar_remaining": registration.dollar_remaining,
+    }
+    return {name: value for name, value in fields.items() if value is not None}
+
+
+def _percentile_95(values: Sequence[float]) -> float:
+    if not values:
+        return 0.0
+    sorted_values = sorted(values)
+    index = min(len(sorted_values) - 1, int(len(sorted_values) * 0.95))
+    return sorted_values[index]
