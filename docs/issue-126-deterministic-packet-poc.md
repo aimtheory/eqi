@@ -22,15 +22,16 @@ The generator does not accept facts, write database rows, mutate `dilution_score
 - Generator command:
 
 ```bash
+PACKET_SOURCE_DIR=/path/to/eqi-124-raw-full
 uv run python scripts/build_extraction_packets.py \
   --window-radius 900 \
   --max-packets 18 \
   --output docs/issue-126-extraction-packets.json \
-  /var/folders/1f/r5bjcbkj3yg2dp6m86wm0kf40000gn/T/opencode/eqi-124-raw-full/0001437749-21-017306-primary.txt \
-  /var/folders/1f/r5bjcbkj3yg2dp6m86wm0kf40000gn/T/opencode/eqi-124-raw-full/0001628280-25-001928-primary.txt \
-  /var/folders/1f/r5bjcbkj3yg2dp6m86wm0kf40000gn/T/opencode/eqi-124-raw-full/0001493152-21-004012-primary.txt \
-  /var/folders/1f/r5bjcbkj3yg2dp6m86wm0kf40000gn/T/opencode/eqi-124-raw-full/0001493152-26-018973-primary.txt \
-  /var/folders/1f/r5bjcbkj3yg2dp6m86wm0kf40000gn/T/opencode/eqi-124-raw-full/0001193125-21-318592-primary.txt
+  "$PACKET_SOURCE_DIR/0001437749-21-017306-primary.txt" \
+  "$PACKET_SOURCE_DIR/0001628280-25-001928-primary.txt" \
+  "$PACKET_SOURCE_DIR/0001493152-21-004012-primary.txt" \
+  "$PACKET_SOURCE_DIR/0001493152-26-018973-primary.txt" \
+  "$PACKET_SOURCE_DIR/0001193125-21-318592-primary.txt"
 ```
 
 ## Artifact summary
@@ -68,4 +69,5 @@ Proceed to a follow-up end-to-end extraction simulation where `openai/gpt-5.4-mi
 ```bash
 uv run --with pytest python -m pytest tests/test_build_extraction_packets.py -q
 # 5 passed
+# later Oracle-fix focused run: 6 passed
 ```

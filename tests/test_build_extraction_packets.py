@@ -62,6 +62,21 @@ def test_registration_fee_packet_is_tableish_and_keeps_aggregate_candidates(tmp_
     assert any(candidate.raw == "40,020,000" for candidate in packet.candidate_numbers)
 
 
+def test_uncommaed_integer_candidates_are_not_truncated(tmp_path: Path) -> None:
+    source = tmp_path / "0001628280-25-001928-primary.txt"
+    source.write_text(
+        "We are offering 1000000 shares of common stock. "
+        "Total public offering price is $1000 before expenses."
+    )
+
+    result = packet_module.build_packets_for_file(source, window_radius=80)
+    candidates = {candidate.raw for packet in result.packets for candidate in packet.candidate_numbers}
+
+    assert "1000000" in candidates
+    assert "$1000" in candidates
+    assert "$100" not in candidates
+
+
 def test_negative_control_context_emits_merger_trap_packet(tmp_path: Path) -> None:
     source = tmp_path / "0001193125-21-318592-primary.txt"
     source.write_text(
@@ -108,6 +123,8 @@ def test_build_packets_artifact_reports_reduction_metrics(tmp_path: Path) -> Non
     assert 0 < artifact["summary"]["reduction_ratio"] < 1
     filing = artifact["filings"][0]
     assert filing["accession"] == "0001493152-26-018973"
+    assert filing["source_path"] == source.name
+    assert str(tmp_path) not in json.dumps(filing)
     labels = {label for packet in filing["packets"] for label in packet["labels"]}
     assert "convertible_underlying" in labels
     assert "issuer_state" in labels

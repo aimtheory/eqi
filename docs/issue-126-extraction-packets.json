@@ -9,11 +9,109 @@
           "accession": "0001437749-21-017306",
           "candidate_numbers": [
             {
+              "end": 11,
+              "kind": "number",
+              "normalized": 210721.0,
+              "raw": "0210721",
+              "start": 4
+            },
+            {
+              "end": 15,
+              "kind": "number",
+              "normalized": 424.0,
+              "raw": "424",
+              "start": 12
+            },
+            {
+              "end": 48,
+              "kind": "number",
+              "normalized": 424.0,
+              "raw": "424",
+              "start": 45
+            },
+            {
+              "end": 53,
+              "kind": "number",
+              "normalized": 7.0,
+              "raw": "7",
+              "start": 52
+            },
+            {
+              "end": 75,
+              "kind": "number",
+              "normalized": 333.0,
+              "raw": "333",
+              "start": 72
+            },
+            {
+              "end": 82,
+              "kind": "number",
+              "normalized": 232534.0,
+              "raw": "232534",
+              "start": 76
+            },
+            {
+              "end": 110,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 109
+            },
+            {
+              "end": 138,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 137
+            },
+            {
+              "end": 144,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 140
+            },
+            {
               "end": 186,
               "kind": "number",
               "normalized": 14524566.0,
               "raw": "14,524,566",
               "start": 176
+            },
+            {
+              "end": 374,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 373
+            },
+            {
+              "end": 380,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 376
+            },
+            {
+              "end": 433,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 432
+            },
+            {
+              "end": 685,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 684
+            },
+            {
+              "end": 979,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 978
             }
           ],
           "char_count": 1141,
@@ -34,7 +132,7 @@
       ],
       "reduction_ratio": 0.3749589221163326,
       "source_chars": 3043,
-      "source_path": "/var/folders/1f/r5bjcbkj3yg2dp6m86wm0kf40000gn/T/opencode/eqi-124-raw-full/0001437749-21-017306-primary.txt",
+      "source_path": "0001437749-21-017306-primary.txt",
       "source_sha256": "06c13a1a1c30b23d9e1faea7719191ec57f8ff42a85d06526e70828c86ad3f14",
       "window_radius": 900
     },
@@ -80,6 +178,41 @@
               "normalized": 50.0,
               "raw": "50%",
               "start": 5653
+            },
+            {
+              "end": 3378,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 3377
+            },
+            {
+              "end": 3411,
+              "kind": "number",
+              "normalized": 1933.0,
+              "raw": "1933",
+              "start": 3407
+            },
+            {
+              "end": 3574,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 3573
+            },
+            {
+              "end": 4075,
+              "kind": "number",
+              "normalized": 21.0,
+              "raw": "21",
+              "start": 4073
+            },
+            {
+              "end": 4081,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 4077
             },
             {
               "end": 4093,
@@ -129,6 +262,20 @@
               "normalized": 89.9,
               "raw": "89.9",
               "start": 5165
+            },
+            {
+              "end": 5655,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 5653
+            },
+            {
+              "end": 5954,
+              "kind": "number",
+              "normalized": 32.0,
+              "raw": "32",
+              "start": 5952
             }
           ],
           "char_count": 2835,
@@ -167,11 +314,144 @@
               "start": 6646
             },
             {
+              "end": 5655,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 5653
+            },
+            {
+              "end": 5954,
+              "kind": "number",
+              "normalized": 32.0,
+              "raw": "32",
+              "start": 5952
+            },
+            {
+              "end": 6392,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 6391
+            },
+            {
+              "end": 6508,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 6507
+            },
+            {
+              "end": 6647,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 6646
+            },
+            {
+              "end": 6946,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 6944
+            },
+            {
               "end": 7018,
               "kind": "number",
               "normalized": 5220000.0,
               "raw": "5,220,000",
               "start": 7009
+            },
+            {
+              "end": 7300,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 7296
+            },
+            {
+              "end": 7514,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 7510
+            },
+            {
+              "end": 7729,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 7728
+            },
+            {
+              "end": 7745,
+              "kind": "number",
+              "normalized": 24.0,
+              "raw": "24",
+              "start": 7743
+            },
+            {
+              "end": 7812,
+              "kind": "number",
+              "normalized": 28.0,
+              "raw": "28",
+              "start": 7810
+            },
+            {
+              "end": 7828,
+              "kind": "number",
+              "normalized": 32.0,
+              "raw": "32",
+              "start": 7826
+            },
+            {
+              "end": 7858,
+              "kind": "number",
+              "normalized": 67.0,
+              "raw": "67",
+              "start": 7856
+            },
+            {
+              "end": 7877,
+              "kind": "number",
+              "normalized": 69.0,
+              "raw": "69",
+              "start": 7875
+            },
+            {
+              "end": 7896,
+              "kind": "number",
+              "normalized": 70.0,
+              "raw": "70",
+              "start": 7894
+            },
+            {
+              "end": 7914,
+              "kind": "number",
+              "normalized": 71.0,
+              "raw": "71",
+              "start": 7912
+            },
+            {
+              "end": 8003,
+              "kind": "number",
+              "normalized": 72.0,
+              "raw": "72",
+              "start": 8001
+            },
+            {
+              "end": 8016,
+              "kind": "number",
+              "normalized": 113.0,
+              "raw": "113",
+              "start": 8013
+            },
+            {
+              "end": 8031,
+              "kind": "number",
+              "normalized": 144.0,
+              "raw": "144",
+              "start": 8028
             }
           ],
           "char_count": 2620,
@@ -221,6 +501,48 @@
               "start": 92046
             },
             {
+              "end": 89065,
+              "kind": "number",
+              "normalized": 200.0,
+              "raw": "200",
+              "start": 89062
+            },
+            {
+              "end": 89109,
+              "kind": "number",
+              "normalized": 23430.0,
+              "raw": "23430",
+              "start": 89104
+            },
+            {
+              "end": 89138,
+              "kind": "number",
+              "normalized": 757.0,
+              "raw": "757",
+              "start": 89135
+            },
+            {
+              "end": 89142,
+              "kind": "number",
+              "normalized": 365.0,
+              "raw": "365",
+              "start": 89139
+            },
+            {
+              "end": 89147,
+              "kind": "number",
+              "normalized": 3000.0,
+              "raw": "3000",
+              "start": 89143
+            },
+            {
+              "end": 89779,
+              "kind": "number",
+              "normalized": 23.0,
+              "raw": "23",
+              "start": 89777
+            },
+            {
               "end": 89848,
               "kind": "number",
               "normalized": 17400000.0,
@@ -263,6 +585,13 @@
               "start": 90326
             },
             {
+              "end": 90456,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 90454
+            },
+            {
               "end": 90528,
               "kind": "number",
               "normalized": 5220000.0,
@@ -282,6 +611,13 @@
               "normalized": 25.0,
               "raw": "25.00",
               "start": 90912
+            },
+            {
+              "end": 91825,
+              "kind": "number",
+              "normalized": 24.0,
+              "raw": "24",
+              "start": 91823
             },
             {
               "end": 91946,
@@ -345,6 +681,27 @@
               "normalized": 25.0,
               "raw": "$25.00",
               "start": 99760
+            },
+            {
+              "end": 97290,
+              "kind": "number",
+              "normalized": 26.0,
+              "raw": "26",
+              "start": 97288
+            },
+            {
+              "end": 97355,
+              "kind": "number",
+              "normalized": 29.0,
+              "raw": "29",
+              "start": 97353
+            },
+            {
+              "end": 97361,
+              "kind": "number",
+              "normalized": 2024.0,
+              "raw": "2024",
+              "start": 97357
             },
             {
               "end": 97479,
@@ -424,11 +781,151 @@
               "start": 99340
             },
             {
+              "end": 99357,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 99356
+            },
+            {
+              "end": 99412,
+              "kind": "number",
+              "normalized": 17.0,
+              "raw": "17",
+              "start": 99410
+            },
+            {
+              "end": 99418,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 99414
+            },
+            {
               "end": 99766,
               "kind": "number",
               "normalized": 25.0,
               "raw": "25.00",
               "start": 99761
+            },
+            {
+              "end": 100192,
+              "kind": "number",
+              "normalized": 27.0,
+              "raw": "27",
+              "start": 100190
+            },
+            {
+              "end": 100407,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 100405
+            },
+            {
+              "end": 100413,
+              "kind": "number",
+              "normalized": 2023.0,
+              "raw": "2023",
+              "start": 100409
+            },
+            {
+              "end": 100424,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 100423
+            },
+            {
+              "end": 100430,
+              "kind": "number",
+              "normalized": 2023.0,
+              "raw": "2023",
+              "start": 100426
+            },
+            {
+              "end": 100444,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 100443
+            },
+            {
+              "end": 100450,
+              "kind": "number",
+              "normalized": 2022.0,
+              "raw": "2022",
+              "start": 100446
+            },
+            {
+              "end": 100537,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 100535
+            },
+            {
+              "end": 100543,
+              "kind": "number",
+              "normalized": 2023.0,
+              "raw": "2023",
+              "start": 100539
+            },
+            {
+              "end": 100554,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 100553
+            },
+            {
+              "end": 100560,
+              "kind": "number",
+              "normalized": 2023.0,
+              "raw": "2023",
+              "start": 100556
+            },
+            {
+              "end": 100574,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 100573
+            },
+            {
+              "end": 100580,
+              "kind": "number",
+              "normalized": 2022.0,
+              "raw": "2022",
+              "start": 100576
+            },
+            {
+              "end": 100603,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 100601
+            },
+            {
+              "end": 100609,
+              "kind": "number",
+              "normalized": 2023.0,
+              "raw": "2023",
+              "start": 100605
+            },
+            {
+              "end": 100623,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 100622
+            },
+            {
+              "end": 100629,
+              "kind": "number",
+              "normalized": 2023.0,
+              "raw": "2023",
+              "start": 100625
             }
           ],
           "char_count": 3575,
@@ -499,6 +996,13 @@
               "start": 277841
             },
             {
+              "end": 275832,
+              "kind": "number",
+              "normalized": 68.0,
+              "raw": "68",
+              "start": 275830
+            },
+            {
               "end": 275954,
               "kind": "number",
               "normalized": 400.4,
@@ -525,6 +1029,20 @@
               "normalized": 25.0,
               "raw": "25.00",
               "start": 277087
+            },
+            {
+              "end": 277313,
+              "kind": "number",
+              "normalized": 17.0,
+              "raw": "17",
+              "start": 277311
+            },
+            {
+              "end": 277785,
+              "kind": "number",
+              "normalized": 24.0,
+              "raw": "24",
+              "start": 277783
             },
             {
               "end": 277847,
@@ -631,6 +1149,13 @@
               "start": 282351
             },
             {
+              "end": 282408,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 282407
+            },
+            {
               "end": 282446,
               "kind": "number",
               "normalized": 2967.0,
@@ -666,6 +1191,20 @@
               "start": 282648
             },
             {
+              "end": 282695,
+              "kind": "number",
+              "normalized": 363.0,
+              "raw": "363",
+              "start": 282692
+            },
+            {
+              "end": 282701,
+              "kind": "number",
+              "normalized": 363.0,
+              "raw": "363",
+              "start": 282698
+            },
+            {
               "end": 282735,
               "kind": "number",
               "normalized": 5601.0,
@@ -694,6 +1233,34 @@
               "start": 282773
             },
             {
+              "end": 282798,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 282797
+            },
+            {
+              "end": 282900,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 282898
+            },
+            {
+              "end": 282920,
+              "kind": "number",
+              "normalized": 11.0,
+              "raw": "11",
+              "start": 282918
+            },
+            {
+              "end": 283075,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 283074
+            },
+            {
               "end": 283087,
               "kind": "number",
               "normalized": 1.0,
@@ -708,11 +1275,67 @@
               "start": 283157
             },
             {
+              "end": 283383,
+              "kind": "number",
+              "normalized": 17.0,
+              "raw": "17",
+              "start": 283381
+            },
+            {
+              "end": 283856,
+              "kind": "number",
+              "normalized": 24.0,
+              "raw": "24",
+              "start": 283854
+            },
+            {
               "end": 283918,
               "kind": "number",
               "normalized": 25.0,
               "raw": "25.00",
               "start": 283913
+            },
+            {
+              "end": 284402,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 284401
+            },
+            {
+              "end": 284417,
+              "kind": "number",
+              "normalized": 17.0,
+              "raw": "17",
+              "start": 284415
+            },
+            {
+              "end": 284423,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 284419
+            },
+            {
+              "end": 284471,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 284470
+            },
+            {
+              "end": 284510,
+              "kind": "number",
+              "normalized": 100.0,
+              "raw": "100",
+              "start": 284507
+            },
+            {
+              "end": 284548,
+              "kind": "number",
+              "normalized": 71.0,
+              "raw": "71",
+              "start": 284546
             }
           ],
           "char_count": 2979,
@@ -762,6 +1385,20 @@
               "start": 548224
             },
             {
+              "end": 546877,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 546875
+            },
+            {
+              "end": 547707,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 547705
+            },
+            {
               "end": 548124,
               "kind": "number",
               "normalized": 91.2,
@@ -774,6 +1411,13 @@
               "normalized": 89.9,
               "raw": "89.9",
               "start": 548224
+            },
+            {
+              "end": 549181,
+              "kind": "number",
+              "normalized": 1934.0,
+              "raw": "1934",
+              "start": 549177
             }
           ],
           "char_count": 2485,
@@ -852,6 +1496,41 @@
               "normalized": 1.423,
               "raw": "1.423",
               "start": 633530
+            },
+            {
+              "end": 633537,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 633536
+            },
+            {
+              "end": 633542,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 633541
+            },
+            {
+              "end": 633593,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 633589
+            },
+            {
+              "end": 634023,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 634021
+            },
+            {
+              "end": 634057,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 634055
             },
             {
               "end": 634272,
@@ -934,7 +1613,22 @@
         },
         {
           "accession": "0001628280-25-001928",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 655958,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 655957
+            },
+            {
+              "end": 656052,
+              "kind": "number",
+              "normalized": 12.0,
+              "raw": "12",
+              "start": 656050
+            }
+          ],
           "char_count": 1818,
           "end": 656836,
           "labels": [
@@ -959,6 +1653,69 @@
               "normalized": 5.0,
               "raw": "5%",
               "start": 664912
+            },
+            {
+              "end": 663479,
+              "kind": "number",
+              "normalized": 60.0,
+              "raw": "60",
+              "start": 663477
+            },
+            {
+              "end": 663511,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 663510
+            },
+            {
+              "end": 663554,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 663553
+            },
+            {
+              "end": 663588,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 663587
+            },
+            {
+              "end": 663669,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 663668
+            },
+            {
+              "end": 664432,
+              "kind": "number",
+              "normalized": 200.0,
+              "raw": "200",
+              "start": 664429
+            },
+            {
+              "end": 664476,
+              "kind": "number",
+              "normalized": 23430.0,
+              "raw": "23430",
+              "start": 664471
+            },
+            {
+              "end": 664913,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 664912
+            },
+            {
+              "end": 664966,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 664965
             },
             {
               "end": 664979,
@@ -1008,6 +1765,55 @@
               "normalized": 89.9,
               "raw": "89.9",
               "start": 665026
+            },
+            {
+              "end": 665284,
+              "kind": "number",
+              "normalized": 178.0,
+              "raw": "178",
+              "start": 665281
+            },
+            {
+              "end": 665409,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 665407
+            },
+            {
+              "end": 665547,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 665546
+            },
+            {
+              "end": 665559,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 665558
+            },
+            {
+              "end": 665605,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 665604
+            },
+            {
+              "end": 665661,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 665660
+            },
+            {
+              "end": 665668,
+              "kind": "number",
+              "normalized": 179.0,
+              "raw": "179",
+              "start": 665665
             }
           ],
           "char_count": 2889,
@@ -1043,6 +1849,20 @@
               "kind": "percent",
               "normalized": 10.0,
               "raw": "10%",
+              "start": 672992
+            },
+            {
+              "end": 672246,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 672244
+            },
+            {
+              "end": 672994,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
               "start": 672992
             }
           ],
@@ -1086,6 +1906,34 @@
               "normalized": 5.0,
               "raw": "5%",
               "start": 681910
+            },
+            {
+              "end": 681141,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 681139
+            },
+            {
+              "end": 681430,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 681429
+            },
+            {
+              "end": 681911,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 681910
+            },
+            {
+              "end": 682597,
+              "kind": "number",
+              "normalized": 183.0,
+              "raw": "183",
+              "start": 682594
             }
           ],
           "char_count": 3061,
@@ -1107,6 +1955,27 @@
           "accession": "0001628280-25-001928",
           "candidate_numbers": [
             {
+              "end": 694691,
+              "kind": "number",
+              "normalized": 150.0,
+              "raw": "150",
+              "start": 694688
+            },
+            {
+              "end": 694734,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "02021",
+              "start": 694729
+            },
+            {
+              "end": 694739,
+              "kind": "number",
+              "normalized": 186.0,
+              "raw": "186",
+              "start": 694736
+            },
+            {
               "end": 695582,
               "kind": "number",
               "normalized": 397469232.0,
@@ -1126,6 +1995,48 @@
               "normalized": 40020000.0,
               "raw": "40,020,000",
               "start": 695671
+            },
+            {
+              "end": 696012,
+              "kind": "number",
+              "normalized": 144.0,
+              "raw": "144",
+              "start": 696009
+            },
+            {
+              "end": 696045,
+              "kind": "number",
+              "normalized": 144.0,
+              "raw": "144",
+              "start": 696042
+            },
+            {
+              "end": 696296,
+              "kind": "number",
+              "normalized": 144.0,
+              "raw": "144",
+              "start": 696293
+            },
+            {
+              "end": 696501,
+              "kind": "number",
+              "normalized": 144.0,
+              "raw": "144",
+              "start": 696498
+            },
+            {
+              "end": 696513,
+              "kind": "number",
+              "normalized": 701.0,
+              "raw": "701",
+              "start": 696510
+            },
+            {
+              "end": 696650,
+              "kind": "number",
+              "normalized": 180.0,
+              "raw": "180",
+              "start": 696647
             }
           ],
           "char_count": 1985,
@@ -1148,7 +2059,15 @@
         },
         {
           "accession": "0001628280-25-001928",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 701227,
+              "kind": "number",
+              "normalized": 180.0,
+              "raw": "180",
+              "start": 701224
+            }
+          ],
           "char_count": 1819,
           "end": 702410,
           "labels": [
@@ -1182,11 +2101,25 @@
               "start": 721626
             },
             {
+              "end": 719871,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 719869
+            },
+            {
               "end": 719944,
               "kind": "number",
               "normalized": 5220000.0,
               "raw": "5,220,000",
               "start": 719935
+            },
+            {
+              "end": 720695,
+              "kind": "number",
+              "normalized": 193.0,
+              "raw": "193",
+              "start": 720692
             },
             {
               "end": 721028,
@@ -1208,6 +2141,13 @@
               "normalized": 75000.0,
               "raw": "75,000",
               "start": 721627
+            },
+            {
+              "end": 722016,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 722015
             }
           ],
           "char_count": 3282,
@@ -1270,6 +2210,62 @@
               "normalized": 75000.0,
               "raw": "75,000",
               "start": 721627
+            },
+            {
+              "end": 722016,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 722015
+            },
+            {
+              "end": 722522,
+              "kind": "number",
+              "normalized": 180.0,
+              "raw": "180",
+              "start": 722519
+            },
+            {
+              "end": 722590,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 722589
+            },
+            {
+              "end": 722957,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 722956
+            },
+            {
+              "end": 723167,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 723166
+            },
+            {
+              "end": 723174,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 723173
+            },
+            {
+              "end": 723280,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 723279
+            },
+            {
+              "end": 723497,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 723496
             }
           ],
           "char_count": 2804,
@@ -1298,6 +2294,20 @@
               "kind": "percent",
               "normalized": 2.0,
               "raw": "2%",
+              "start": 739189
+            },
+            {
+              "end": 738483,
+              "kind": "number",
+              "normalized": 197.0,
+              "raw": "197",
+              "start": 738480
+            },
+            {
+              "end": 739190,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
               "start": 739189
             }
           ],
@@ -1335,11 +2345,46 @@
               "start": 990395
             },
             {
+              "end": 989090,
+              "kind": "number",
+              "normalized": 84.0,
+              "raw": "84",
+              "start": 989088
+            },
+            {
               "end": 989119,
               "kind": "number",
               "normalized": 34800000.0,
               "raw": "34,800,000",
               "start": 989109
+            },
+            {
+              "end": 989292,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 989288
+            },
+            {
+              "end": 989321,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 989317
+            },
+            {
+              "end": 989325,
+              "kind": "number",
+              "normalized": 25.0,
+              "raw": "25",
+              "start": 989323
+            },
+            {
+              "end": 989746,
+              "kind": "number",
+              "normalized": 13.0,
+              "raw": "13",
+              "start": 989744
             },
             {
               "end": 990150,
@@ -1405,6 +2450,13 @@
               "start": 990397
             },
             {
+              "end": 990415,
+              "kind": "number",
+              "normalized": 14.0,
+              "raw": "14",
+              "start": 990413
+            },
+            {
               "end": 990853,
               "kind": "number",
               "normalized": 13.1,
@@ -1412,11 +2464,25 @@
               "start": 990849
             },
             {
+              "end": 990857,
+              "kind": "number",
+              "normalized": 696.0,
+              "raw": "696",
+              "start": 990854
+            },
+            {
               "end": 990870,
               "kind": "number",
               "normalized": 13.1,
               "raw": "13.1",
               "start": 990866
+            },
+            {
+              "end": 990874,
+              "kind": "number",
+              "normalized": 704.0,
+              "raw": "704",
+              "start": 990871
             }
           ],
           "char_count": 1817,
@@ -1437,7 +2503,7 @@
       ],
       "reduction_ratio": 0.04812438719695801,
       "source_chars": 1004605,
-      "source_path": "/var/folders/1f/r5bjcbkj3yg2dp6m86wm0kf40000gn/T/opencode/eqi-124-raw-full/0001628280-25-001928-primary.txt",
+      "source_path": "0001628280-25-001928-primary.txt",
       "source_sha256": "75eeca537f90945bfec9a00d8ea4cee743e8464f071c8a943124aaee892df958",
       "window_radius": 900
     },
@@ -1499,6 +2565,48 @@
               "start": 1314
             },
             {
+              "end": 26,
+              "kind": "number",
+              "normalized": 424.0,
+              "raw": "424",
+              "start": 23
+            },
+            {
+              "end": 31,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 30
+            },
+            {
+              "end": 53,
+              "kind": "number",
+              "normalized": 333.0,
+              "raw": "333",
+              "start": 50
+            },
+            {
+              "end": 60,
+              "kind": "number",
+              "normalized": 251652.0,
+              "raw": "251652",
+              "start": 54
+            },
+            {
+              "end": 113,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 112
+            },
+            {
+              "end": 119,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 115
+            },
+            {
               "end": 130,
               "kind": "number",
               "normalized": 1100000.0,
@@ -1513,11 +2621,39 @@
               "start": 190
             },
             {
+              "end": 351,
+              "kind": "number",
+              "normalized": 11.0,
+              "raw": "11",
+              "start": 349
+            },
+            {
+              "end": 357,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 353
+            },
+            {
               "end": 447,
               "kind": "number",
               "normalized": 41.0,
               "raw": "41.00",
               "start": 442
+            },
+            {
+              "end": 613,
+              "kind": "number",
+              "normalized": 14.0,
+              "raw": "14",
+              "start": 611
+            },
+            {
+              "end": 654,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 653
             },
             {
               "end": 1191,
@@ -1532,6 +2668,13 @@
               "normalized": 27500000.0,
               "raw": "27,500,000.00",
               "start": 1194
+            },
+            {
+              "end": 1249,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 1248
             },
             {
               "end": 1257,
@@ -1562,11 +2705,186 @@
               "start": 1316
             },
             {
+              "end": 1332,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 1331
+            },
+            {
+              "end": 1396,
+              "kind": "number",
+              "normalized": 84.0,
+              "raw": "84",
+              "start": 1394
+            },
+            {
+              "end": 1510,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 1508
+            },
+            {
+              "end": 1516,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 1512
+            },
+            {
+              "end": 1646,
+              "kind": "number",
+              "normalized": 100.0,
+              "raw": "100",
+              "start": 1643
+            },
+            {
               "end": 1848,
               "kind": "number",
               "normalized": 165000.0,
               "raw": "165,000",
               "start": 1841
+            },
+            {
+              "end": 1956,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 1954
+            },
+            {
+              "end": 2108,
+              "kind": "number",
+              "normalized": 17.0,
+              "raw": "17",
+              "start": 2106
+            },
+            {
+              "end": 2114,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 2110
+            },
+            {
+              "end": 2176,
+              "kind": "number",
+              "normalized": 12.0,
+              "raw": "12",
+              "start": 2174
+            },
+            {
+              "end": 2182,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 2178
+            },
+            {
+              "end": 2300,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 2299
+            },
+            {
+              "end": 2359,
+              "kind": "number",
+              "normalized": 12.0,
+              "raw": "12",
+              "start": 2357
+            },
+            {
+              "end": 2377,
+              "kind": "number",
+              "normalized": 14.0,
+              "raw": "14",
+              "start": 2375
+            },
+            {
+              "end": 2440,
+              "kind": "number",
+              "normalized": 40.0,
+              "raw": "40",
+              "start": 2438
+            },
+            {
+              "end": 2461,
+              "kind": "number",
+              "normalized": 42.0,
+              "raw": "42",
+              "start": 2459
+            },
+            {
+              "end": 2485,
+              "kind": "number",
+              "normalized": 43.0,
+              "raw": "43",
+              "start": 2483
+            },
+            {
+              "end": 2506,
+              "kind": "number",
+              "normalized": 43.0,
+              "raw": "43",
+              "start": 2504
+            },
+            {
+              "end": 2520,
+              "kind": "number",
+              "normalized": 44.0,
+              "raw": "44",
+              "start": 2518
+            },
+            {
+              "end": 2611,
+              "kind": "number",
+              "normalized": 45.0,
+              "raw": "45",
+              "start": 2609
+            },
+            {
+              "end": 2625,
+              "kind": "number",
+              "normalized": 54.0,
+              "raw": "54",
+              "start": 2623
+            },
+            {
+              "end": 2641,
+              "kind": "number",
+              "normalized": 76.0,
+              "raw": "76",
+              "start": 2639
+            },
+            {
+              "end": 2726,
+              "kind": "number",
+              "normalized": 81.0,
+              "raw": "81",
+              "start": 2724
+            },
+            {
+              "end": 2744,
+              "kind": "number",
+              "normalized": 84.0,
+              "raw": "84",
+              "start": 2742
+            },
+            {
+              "end": 2763,
+              "kind": "number",
+              "normalized": 93.0,
+              "raw": "93",
+              "start": 2761
+            },
+            {
+              "end": 2776,
+              "kind": "number",
+              "normalized": 93.0,
+              "raw": "93",
+              "start": 2774
             }
           ],
           "char_count": 2800,
@@ -1625,11 +2943,109 @@
               "start": 45760
             },
             {
+              "end": 45341,
+              "kind": "number",
+              "normalized": 14.0,
+              "raw": "14",
+              "start": 45339
+            },
+            {
+              "end": 45347,
+              "kind": "number",
+              "normalized": 2001.0,
+              "raw": "2001",
+              "start": 45343
+            },
+            {
+              "end": 45360,
+              "kind": "number",
+              "normalized": 15.0,
+              "raw": "15",
+              "start": 45358
+            },
+            {
+              "end": 45366,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 45362
+            },
+            {
+              "end": 45503,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 45501
+            },
+            {
               "end": 45578,
               "kind": "number",
               "normalized": 1136815.0,
               "raw": "1,136,815",
               "start": 45569
+            },
+            {
+              "end": 45762,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 45760
+            },
+            {
+              "end": 45926,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 45922
+            },
+            {
+              "end": 46022,
+              "kind": "number",
+              "normalized": 1200.0,
+              "raw": "1200",
+              "start": 46018
+            },
+            {
+              "end": 46044,
+              "kind": "number",
+              "normalized": 414.0,
+              "raw": "414",
+              "start": 46041
+            },
+            {
+              "end": 46069,
+              "kind": "number",
+              "normalized": 76102.0,
+              "raw": "76102",
+              "start": 46064
+            },
+            {
+              "end": 46092,
+              "kind": "number",
+              "normalized": 817.0,
+              "raw": "817",
+              "start": 46089
+            },
+            {
+              "end": 46097,
+              "kind": "number",
+              "normalized": 529.0,
+              "raw": "529",
+              "start": 46094
+            },
+            {
+              "end": 46102,
+              "kind": "number",
+              "normalized": 2300.0,
+              "raw": "2300",
+              "start": 46098
+            },
+            {
+              "end": 46297,
+              "kind": "number",
+              "normalized": 9.0,
+              "raw": "9",
+              "start": 46296
             },
             {
               "end": 46347,
@@ -1653,6 +3069,13 @@
               "start": 46627
             },
             {
+              "end": 46728,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 46726
+            },
+            {
               "end": 46779,
               "kind": "number",
               "normalized": 165000.0,
@@ -1667,11 +3090,53 @@
               "start": 47300
             },
             {
+              "end": 47384,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 47380
+            },
+            {
+              "end": 47524,
+              "kind": "number",
+              "normalized": 7.0,
+              "raw": "7",
+              "start": 47523
+            },
+            {
+              "end": 47530,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 47526
+            },
+            {
               "end": 47570,
               "kind": "number",
               "normalized": 750000.0,
               "raw": "750,000",
               "start": 47563
+            },
+            {
+              "end": 47818,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 47816
+            },
+            {
+              "end": 47853,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 47851
+            },
+            {
+              "end": 47859,
+              "kind": "number",
+              "normalized": 2022.0,
+              "raw": "2022",
+              "start": 47855
             }
           ],
           "char_count": 3014,
@@ -1733,6 +3198,27 @@
               "start": 47300
             },
             {
+              "end": 47384,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 47380
+            },
+            {
+              "end": 47524,
+              "kind": "number",
+              "normalized": 7.0,
+              "raw": "7",
+              "start": 47523
+            },
+            {
+              "end": 47530,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 47526
+            },
+            {
               "end": 47570,
               "kind": "number",
               "normalized": 750000.0,
@@ -1740,11 +3226,81 @@
               "start": 47563
             },
             {
+              "end": 47818,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 47816
+            },
+            {
+              "end": 47853,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 47851
+            },
+            {
+              "end": 47859,
+              "kind": "number",
+              "normalized": 2022.0,
+              "raw": "2022",
+              "start": 47855
+            },
+            {
+              "end": 48078,
+              "kind": "number",
+              "normalized": 42.0,
+              "raw": "42",
+              "start": 48076
+            },
+            {
+              "end": 48428,
+              "kind": "number",
+              "normalized": 43.0,
+              "raw": "43",
+              "start": 48426
+            },
+            {
+              "end": 48597,
+              "kind": "number",
+              "normalized": 14.0,
+              "raw": "14",
+              "start": 48595
+            },
+            {
+              "end": 48638,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 48637
+            },
+            {
+              "end": 48958,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 48956
+            },
+            {
               "end": 49067,
               "kind": "number",
               "normalized": 6279610.0,
               "raw": "6,279,610",
               "start": 49058
+            },
+            {
+              "end": 49121,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 49119
+            },
+            {
+              "end": 49127,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 49123
             },
             {
               "end": 49150,
@@ -1761,6 +3317,20 @@
               "start": 49271
             },
             {
+              "end": 49304,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 49302
+            },
+            {
+              "end": 49310,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 49306
+            },
+            {
               "end": 49323,
               "kind": "number",
               "normalized": 1769122.0,
@@ -1768,11 +3338,46 @@
               "start": 49314
             },
             {
+              "end": 49419,
+              "kind": "number",
+              "normalized": 2014.0,
+              "raw": "2014",
+              "start": 49415
+            },
+            {
+              "end": 49463,
+              "kind": "number",
+              "normalized": 2014.0,
+              "raw": "2014",
+              "start": 49459
+            },
+            {
+              "end": 49489,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 49487
+            },
+            {
+              "end": 49495,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 49491
+            },
+            {
               "end": 49505,
               "kind": "number",
               "normalized": 29536.0,
               "raw": "29,536",
               "start": 49499
+            },
+            {
+              "end": 49551,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 49547
             },
             {
               "end": 49689,
@@ -1787,6 +3392,13 @@
               "normalized": 165000.0,
               "raw": "165,000",
               "start": 49979
+            },
+            {
+              "end": 50031,
+              "kind": "number",
+              "normalized": 11.0,
+              "raw": "11",
+              "start": 50029
             }
           ],
           "char_count": 3226,
@@ -1831,11 +3443,46 @@
               "start": 54652
             },
             {
+              "end": 54612,
+              "kind": "number",
+              "normalized": 15.0,
+              "raw": "15",
+              "start": 54610
+            },
+            {
+              "end": 54618,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 54614
+            },
+            {
+              "end": 54654,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 54652
+            },
+            {
               "end": 54719,
               "kind": "number",
               "normalized": 1136815.0,
               "raw": "1,136,815",
               "start": 54710
+            },
+            {
+              "end": 55427,
+              "kind": "number",
+              "normalized": 15.0,
+              "raw": "15",
+              "start": 55425
+            },
+            {
+              "end": 55433,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 55429
             },
             {
               "end": 56293,
@@ -1850,6 +3497,69 @@
               "normalized": 508973.0,
               "raw": "508,973",
               "start": 56311
+            },
+            {
+              "end": 56923,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 56921
+            },
+            {
+              "end": 56929,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 56925
+            },
+            {
+              "end": 56975,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 56973
+            },
+            {
+              "end": 56981,
+              "kind": "number",
+              "normalized": 2018.0,
+              "raw": "2018",
+              "start": 56977
+            },
+            {
+              "end": 57014,
+              "kind": "number",
+              "normalized": 28.0,
+              "raw": "28",
+              "start": 57012
+            },
+            {
+              "end": 57020,
+              "kind": "number",
+              "normalized": 2018.0,
+              "raw": "2018",
+              "start": 57016
+            },
+            {
+              "end": 57186,
+              "kind": "number",
+              "normalized": 28.0,
+              "raw": "28",
+              "start": 57184
+            },
+            {
+              "end": 57192,
+              "kind": "number",
+              "normalized": 2018.0,
+              "raw": "2018",
+              "start": 57188
+            },
+            {
+              "end": 57199,
+              "kind": "number",
+              "normalized": 13.0,
+              "raw": "13",
+              "start": 57197
             }
           ],
           "char_count": 2819,
@@ -1899,6 +3609,20 @@
               "start": 164668
             },
             {
+              "end": 164149,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 164147
+            },
+            {
+              "end": 164155,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 164151
+            },
+            {
               "end": 164165,
               "kind": "number",
               "normalized": 2.4,
@@ -1920,11 +3644,39 @@
               "start": 164412
             },
             {
+              "end": 164533,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 164531
+            },
+            {
+              "end": 164539,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 164535
+            },
+            {
               "end": 164674,
               "kind": "number",
               "normalized": 21.29,
               "raw": "21.29",
               "start": 164669
+            },
+            {
+              "end": 164859,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 164857
+            },
+            {
+              "end": 164865,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 164861
             },
             {
               "end": 164894,
@@ -1964,11 +3716,32 @@
               "start": 172935
             },
             {
+              "end": 172865,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 172863
+            },
+            {
+              "end": 172871,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 172867
+            },
+            {
               "end": 172939,
               "kind": "number",
               "normalized": 70.5,
               "raw": "70.5",
               "start": 172935
+            },
+            {
+              "end": 174086,
+              "kind": "number",
+              "normalized": 38.0,
+              "raw": "38",
+              "start": 174084
             }
           ],
           "char_count": 1806,
@@ -2025,6 +3798,13 @@
               "start": 188010
             },
             {
+              "end": 186926,
+              "kind": "number",
+              "normalized": 41.0,
+              "raw": "41",
+              "start": 186924
+            },
+            {
               "end": 187068,
               "kind": "number",
               "normalized": 25.0,
@@ -2046,11 +3826,53 @@
               "start": 187501
             },
             {
+              "end": 187585,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 187581
+            },
+            {
+              "end": 187725,
+              "kind": "number",
+              "normalized": 7.0,
+              "raw": "7",
+              "start": 187724
+            },
+            {
+              "end": 187731,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 187727
+            },
+            {
               "end": 187773,
               "kind": "number",
               "normalized": 750000.0,
               "raw": "750,000",
               "start": 187766
+            },
+            {
+              "end": 188013,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 188011
+            },
+            {
+              "end": 188048,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 188046
+            },
+            {
+              "end": 188054,
+              "kind": "number",
+              "normalized": 2022.0,
+              "raw": "2022",
+              "start": 188050
             }
           ],
           "char_count": 2667,
@@ -2186,6 +4008,27 @@
               "start": 192634
             },
             {
+              "end": 189981,
+              "kind": "number",
+              "normalized": 43.0,
+              "raw": "43",
+              "start": 189979
+            },
+            {
+              "end": 190280,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 190278
+            },
+            {
+              "end": 190286,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 190282
+            },
+            {
               "end": 190335,
               "kind": "number",
               "normalized": 2.4,
@@ -2198,6 +4041,34 @@
               "normalized": 0.38,
               "raw": "0.38",
               "start": 190349
+            },
+            {
+              "end": 190654,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 190652
+            },
+            {
+              "end": 190660,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 190656
+            },
+            {
+              "end": 190720,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 190718
+            },
+            {
+              "end": 190726,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 190722
             },
             {
               "end": 190823,
@@ -2247,6 +4118,20 @@
               "normalized": 25.0,
               "raw": "25.00",
               "start": 191627
+            },
+            {
+              "end": 191696,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 191694
+            },
+            {
+              "end": 191702,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 191698
             },
             {
               "end": 191709,
@@ -2305,6 +4190,20 @@
               "start": 192413
             },
             {
+              "end": 192476,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 192474
+            },
+            {
+              "end": 192482,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 192478
+            },
+            {
               "end": 192514,
               "kind": "number",
               "normalized": 11500.0,
@@ -2319,6 +4218,20 @@
               "start": 192635
             },
             {
+              "end": 192668,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 192666
+            },
+            {
+              "end": 192674,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 192670
+            },
+            {
               "end": 192687,
               "kind": "number",
               "normalized": 1769122.0,
@@ -2326,11 +4239,39 @@
               "start": 192678
             },
             {
+              "end": 192754,
+              "kind": "number",
+              "normalized": 2014.0,
+              "raw": "2014",
+              "start": 192750
+            },
+            {
+              "end": 192778,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 192776
+            },
+            {
+              "end": 192784,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 192780
+            },
+            {
               "end": 192794,
               "kind": "number",
               "normalized": 29536.0,
               "raw": "29,536",
               "start": 192788
+            },
+            {
+              "end": 192840,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 192836
             }
           ],
           "char_count": 3245,
@@ -2390,11 +4331,46 @@
               "start": 200772
             },
             {
+              "end": 200799,
+              "kind": "number",
+              "normalized": 15.0,
+              "raw": "15",
+              "start": 200797
+            },
+            {
+              "end": 200805,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 200801
+            },
+            {
+              "end": 200832,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 200830
+            },
+            {
               "end": 200897,
               "kind": "number",
               "normalized": 1136815.0,
               "raw": "1,136,815",
               "start": 200888
+            },
+            {
+              "end": 201605,
+              "kind": "number",
+              "normalized": 15.0,
+              "raw": "15",
+              "start": 201603
+            },
+            {
+              "end": 201611,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 201607
             },
             {
               "end": 202471,
@@ -2409,6 +4385,90 @@
               "normalized": 508973.0,
               "raw": "508,973",
               "start": 202489
+            },
+            {
+              "end": 203129,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 203127
+            },
+            {
+              "end": 203135,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 203131
+            },
+            {
+              "end": 203181,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 203179
+            },
+            {
+              "end": 203187,
+              "kind": "number",
+              "normalized": 2018.0,
+              "raw": "2018",
+              "start": 203183
+            },
+            {
+              "end": 203220,
+              "kind": "number",
+              "normalized": 28.0,
+              "raw": "28",
+              "start": 203218
+            },
+            {
+              "end": 203226,
+              "kind": "number",
+              "normalized": 2018.0,
+              "raw": "2018",
+              "start": 203222
+            },
+            {
+              "end": 203392,
+              "kind": "number",
+              "normalized": 28.0,
+              "raw": "28",
+              "start": 203390
+            },
+            {
+              "end": 203398,
+              "kind": "number",
+              "normalized": 2018.0,
+              "raw": "2018",
+              "start": 203394
+            },
+            {
+              "end": 203543,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 203542
+            },
+            {
+              "end": 203549,
+              "kind": "number",
+              "normalized": 2018.0,
+              "raw": "2018",
+              "start": 203545
+            },
+            {
+              "end": 203567,
+              "kind": "number",
+              "normalized": 27.0,
+              "raw": "27",
+              "start": 203565
+            },
+            {
+              "end": 203573,
+              "kind": "number",
+              "normalized": 2018.0,
+              "raw": "2018",
+              "start": 203569
             }
           ],
           "char_count": 2819,
@@ -2563,11 +4623,25 @@
               "start": 223327
             },
             {
+              "end": 223415,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 223414
+            },
+            {
               "end": 223471,
               "kind": "number",
               "normalized": 12000000.0,
               "raw": "12,000,000",
               "start": 223461
+            },
+            {
+              "end": 223474,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 223473
             },
             {
               "end": 223536,
@@ -2584,6 +4658,13 @@
               "start": 223544
             },
             {
+              "end": 223561,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 223560
+            },
+            {
               "end": 223623,
               "kind": "number",
               "normalized": 20000000.0,
@@ -2596,6 +4677,41 @@
               "normalized": 400000.0,
               "raw": "400,000",
               "start": 223647
+            },
+            {
+              "end": 223760,
+              "kind": "number",
+              "normalized": 27.0,
+              "raw": "27",
+              "start": 223758
+            },
+            {
+              "end": 223766,
+              "kind": "number",
+              "normalized": 2018.0,
+              "raw": "2018",
+              "start": 223762
+            },
+            {
+              "end": 223813,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 223811
+            },
+            {
+              "end": 223819,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 223815
+            },
+            {
+              "end": 223828,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 223824
             },
             {
               "end": 223894,
@@ -2619,6 +4735,27 @@
               "start": 224120
             },
             {
+              "end": 224174,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 224172
+            },
+            {
+              "end": 224180,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 224176
+            },
+            {
+              "end": 224268,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 224266
+            },
+            {
               "end": 224352,
               "kind": "number",
               "normalized": 1500000.0,
@@ -2626,11 +4763,32 @@
               "start": 224343
             },
             {
+              "end": 224377,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 224376
+            },
+            {
               "end": 224697,
               "kind": "number",
               "normalized": 9.0,
               "raw": "9.00",
               "start": 224693
+            },
+            {
+              "end": 224722,
+              "kind": "number",
+              "normalized": 7.0,
+              "raw": "7",
+              "start": 224721
+            },
+            {
+              "end": 224728,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 224724
             },
             {
               "end": 224763,
@@ -2654,11 +4812,46 @@
               "start": 224826
             },
             {
+              "end": 224880,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 224878
+            },
+            {
+              "end": 224886,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 224882
+            },
+            {
+              "end": 224971,
+              "kind": "number",
+              "normalized": 51.0,
+              "raw": "51",
+              "start": 224969
+            },
+            {
               "end": 225062,
               "kind": "number",
               "normalized": 94807.0,
               "raw": "94,807",
               "start": 225056
+            },
+            {
+              "end": 225078,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 225076
+            },
+            {
+              "end": 225084,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 225080
             },
             {
               "end": 225097,
@@ -2722,11 +4915,109 @@
               "start": 321003
             },
             {
+              "end": 321378,
+              "kind": "number",
+              "normalized": 14.0,
+              "raw": "14",
+              "start": 321376
+            },
+            {
+              "end": 321384,
+              "kind": "number",
+              "normalized": 2001.0,
+              "raw": "2001",
+              "start": 321380
+            },
+            {
+              "end": 321397,
+              "kind": "number",
+              "normalized": 15.0,
+              "raw": "15",
+              "start": 321395
+            },
+            {
+              "end": 321403,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 321399
+            },
+            {
+              "end": 321540,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 321538
+            },
+            {
               "end": 321596,
               "kind": "number",
               "normalized": 1136815.0,
               "raw": "1,136,815",
               "start": 321587
+            },
+            {
+              "end": 321750,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 321748
+            },
+            {
+              "end": 321914,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 321910
+            },
+            {
+              "end": 322010,
+              "kind": "number",
+              "normalized": 1200.0,
+              "raw": "1200",
+              "start": 322006
+            },
+            {
+              "end": 322032,
+              "kind": "number",
+              "normalized": 414.0,
+              "raw": "414",
+              "start": 322029
+            },
+            {
+              "end": 322057,
+              "kind": "number",
+              "normalized": 76102.0,
+              "raw": "76102",
+              "start": 322052
+            },
+            {
+              "end": 322080,
+              "kind": "number",
+              "normalized": 817.0,
+              "raw": "817",
+              "start": 322077
+            },
+            {
+              "end": 322085,
+              "kind": "number",
+              "normalized": 529.0,
+              "raw": "529",
+              "start": 322082
+            },
+            {
+              "end": 322090,
+              "kind": "number",
+              "normalized": 2300.0,
+              "raw": "2300",
+              "start": 322086
+            },
+            {
+              "end": 322285,
+              "kind": "number",
+              "normalized": 75.0,
+              "raw": "75",
+              "start": 322283
             }
           ],
           "char_count": 1806,
@@ -2853,6 +5144,13 @@
               "start": 358941
             },
             {
+              "end": 357182,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 357180
+            },
+            {
               "end": 357315,
               "kind": "number",
               "normalized": 165000.0,
@@ -2865,6 +5163,13 @@
               "normalized": 1.05,
               "raw": "1.05",
               "start": 357791
+            },
+            {
+              "end": 358283,
+              "kind": "number",
+              "normalized": 84.0,
+              "raw": "84",
+              "start": 358281
             },
             {
               "end": 358503,
@@ -2983,7 +5288,36 @@
         },
         {
           "accession": "0001493152-21-004012",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 364864,
+              "kind": "number",
+              "normalized": 85.0,
+              "raw": "85",
+              "start": 364862
+            },
+            {
+              "end": 365090,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 365088
+            },
+            {
+              "end": 365094,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 365093
+            },
+            {
+              "end": 366462,
+              "kind": "number",
+              "normalized": 16.0,
+              "raw": "16",
+              "start": 366460
+            }
+          ],
           "char_count": 1994,
           "end": 366706,
           "labels": [
@@ -3001,7 +5335,15 @@
         },
         {
           "accession": "0001493152-21-004012",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 369238,
+              "kind": "number",
+              "normalized": 86.0,
+              "raw": "86",
+              "start": 369236
+            }
+          ],
           "char_count": 2456,
           "end": 369745,
           "labels": [
@@ -3042,11 +5384,109 @@
               "start": 414475
             },
             {
+              "end": 414022,
+              "kind": "number",
+              "normalized": 14.0,
+              "raw": "14",
+              "start": 414020
+            },
+            {
+              "end": 414028,
+              "kind": "number",
+              "normalized": 2001.0,
+              "raw": "2001",
+              "start": 414024
+            },
+            {
+              "end": 414041,
+              "kind": "number",
+              "normalized": 15.0,
+              "raw": "15",
+              "start": 414039
+            },
+            {
+              "end": 414047,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 414043
+            },
+            {
+              "end": 414218,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 414216
+            },
+            {
               "end": 414293,
               "kind": "number",
               "normalized": 1136815.0,
               "raw": "1,136,815",
               "start": 414284
+            },
+            {
+              "end": 414477,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 414475
+            },
+            {
+              "end": 414641,
+              "kind": "number",
+              "normalized": 2019.0,
+              "raw": "2019",
+              "start": 414637
+            },
+            {
+              "end": 414687,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 414686
+            },
+            {
+              "end": 414739,
+              "kind": "number",
+              "normalized": 1200.0,
+              "raw": "1200",
+              "start": 414735
+            },
+            {
+              "end": 414761,
+              "kind": "number",
+              "normalized": 414.0,
+              "raw": "414",
+              "start": 414758
+            },
+            {
+              "end": 414786,
+              "kind": "number",
+              "normalized": 76102.0,
+              "raw": "76102",
+              "start": 414781
+            },
+            {
+              "end": 414809,
+              "kind": "number",
+              "normalized": 817.0,
+              "raw": "817",
+              "start": 414806
+            },
+            {
+              "end": 414814,
+              "kind": "number",
+              "normalized": 529.0,
+              "raw": "529",
+              "start": 414811
+            },
+            {
+              "end": 414819,
+              "kind": "number",
+              "normalized": 2300.0,
+              "raw": "2300",
+              "start": 414815
             },
             {
               "end": 415050,
@@ -3073,7 +5513,22 @@
         },
         {
           "accession": "0001493152-21-004012",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 418622,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 418621
+            },
+            {
+              "end": 419995,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 419994
+            }
+          ],
           "char_count": 3319,
           "end": 420099,
           "labels": [
@@ -3091,7 +5546,29 @@
         },
         {
           "accession": "0001493152-21-004012",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 439096,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 439094
+            },
+            {
+              "end": 439822,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 439821
+            },
+            {
+              "end": 439825,
+              "kind": "number",
+              "normalized": 0.0,
+              "raw": "00",
+              "start": 439823
+            }
+          ],
           "char_count": 3583,
           "end": 440190,
           "labels": [
@@ -3131,7 +5608,7 @@
       ],
       "reduction_ratio": 0.1055076382906803,
       "source_chars": 458545,
-      "source_path": "/var/folders/1f/r5bjcbkj3yg2dp6m86wm0kf40000gn/T/opencode/eqi-124-raw-full/0001493152-21-004012-primary.txt",
+      "source_path": "0001493152-21-004012-primary.txt",
       "source_sha256": "8f518b05b1eb7c53ecf75d2c57abbf910ca1e4110a367bd2e642205ed6143240",
       "window_radius": 900
     },
@@ -3143,6 +5620,20 @@
         {
           "accession": "0001493152-26-018973",
           "candidate_numbers": [
+            {
+              "end": 4264,
+              "kind": "number",
+              "normalized": 24.0,
+              "raw": "24",
+              "start": 4262
+            },
+            {
+              "end": 4270,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 4266
+            },
             {
               "end": 4316,
               "kind": "number",
@@ -3163,6 +5654,69 @@
               "normalized": 61315970.0,
               "raw": "61,315,970",
               "start": 4728
+            },
+            {
+              "end": 4831,
+              "kind": "number",
+              "normalized": 2028.0,
+              "raw": "2028",
+              "start": 4827
+            },
+            {
+              "end": 4886,
+              "kind": "number",
+              "normalized": 23.0,
+              "raw": "23",
+              "start": 4884
+            },
+            {
+              "end": 4892,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 4888
+            },
+            {
+              "end": 4969,
+              "kind": "number",
+              "normalized": 23.0,
+              "raw": "23",
+              "start": 4967
+            },
+            {
+              "end": 4975,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 4971
+            },
+            {
+              "end": 5033,
+              "kind": "number",
+              "normalized": 23.0,
+              "raw": "23",
+              "start": 5031
+            },
+            {
+              "end": 5039,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 5035
+            },
+            {
+              "end": 6356,
+              "kind": "number",
+              "normalized": 144.0,
+              "raw": "144",
+              "start": 6353
+            },
+            {
+              "end": 6389,
+              "kind": "number",
+              "normalized": 1933.0,
+              "raw": "1933",
+              "start": 6385
             }
           ],
           "char_count": 2910,
@@ -3187,7 +5741,148 @@
         },
         {
           "accession": "0001493152-26-018973",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 7351,
+              "kind": "number",
+              "normalized": 18390.0,
+              "raw": "18390",
+              "start": 7346
+            },
+            {
+              "end": 7357,
+              "kind": "number",
+              "normalized": 68.0,
+              "raw": "68",
+              "start": 7355
+            },
+            {
+              "end": 7393,
+              "kind": "number",
+              "normalized": 98052.0,
+              "raw": "98052",
+              "start": 7388
+            },
+            {
+              "end": 7427,
+              "kind": "number",
+              "normalized": 425.0,
+              "raw": "425",
+              "start": 7424
+            },
+            {
+              "end": 7432,
+              "kind": "number",
+              "normalized": 936.0,
+              "raw": "936",
+              "start": 7429
+            },
+            {
+              "end": 7437,
+              "kind": "number",
+              "normalized": 6847.0,
+              "raw": "6847",
+              "start": 7433
+            },
+            {
+              "end": 7727,
+              "kind": "number",
+              "normalized": 24.0,
+              "raw": "24",
+              "start": 7725
+            },
+            {
+              "end": 7733,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 7729
+            },
+            {
+              "end": 7781,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 7780
+            },
+            {
+              "end": 7825,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 7824
+            },
+            {
+              "end": 7835,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 7834
+            },
+            {
+              "end": 7850,
+              "kind": "number",
+              "normalized": 7.0,
+              "raw": "7",
+              "start": 7849
+            },
+            {
+              "end": 7869,
+              "kind": "number",
+              "normalized": 11.0,
+              "raw": "11",
+              "start": 7867
+            },
+            {
+              "end": 7901,
+              "kind": "number",
+              "normalized": 12.0,
+              "raw": "12",
+              "start": 7899
+            },
+            {
+              "end": 7925,
+              "kind": "number",
+              "normalized": 13.0,
+              "raw": "13",
+              "start": 7923
+            },
+            {
+              "end": 7949,
+              "kind": "number",
+              "normalized": 14.0,
+              "raw": "14",
+              "start": 7947
+            },
+            {
+              "end": 7988,
+              "kind": "number",
+              "normalized": 16.0,
+              "raw": "16",
+              "start": 7986
+            },
+            {
+              "end": 8041,
+              "kind": "number",
+              "normalized": 16.0,
+              "raw": "16",
+              "start": 8039
+            },
+            {
+              "end": 8058,
+              "kind": "number",
+              "normalized": 17.0,
+              "raw": "17",
+              "start": 8056
+            },
+            {
+              "end": 8069,
+              "kind": "number",
+              "normalized": 17.0,
+              "raw": "17",
+              "start": 8067
+            }
+          ],
           "char_count": 2125,
           "end": 9348,
           "labels": [
@@ -3262,6 +5957,195 @@
               "start": 22033
             },
             {
+              "end": 19230,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 19228
+            },
+            {
+              "end": 19270,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 19268
+            },
+            {
+              "end": 19276,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 19272
+            },
+            {
+              "end": 19289,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 19285
+            },
+            {
+              "end": 19297,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 19295
+            },
+            {
+              "end": 19380,
+              "kind": "number",
+              "normalized": 1993.0,
+              "raw": "1993",
+              "start": 19376
+            },
+            {
+              "end": 19435,
+              "kind": "number",
+              "normalized": 2003.0,
+              "raw": "2003",
+              "start": 19431
+            },
+            {
+              "end": 19517,
+              "kind": "number",
+              "normalized": 18390.0,
+              "raw": "18390",
+              "start": 19512
+            },
+            {
+              "end": 19523,
+              "kind": "number",
+              "normalized": 68.0,
+              "raw": "68",
+              "start": 19521
+            },
+            {
+              "end": 19551,
+              "kind": "number",
+              "normalized": 98052.0,
+              "raw": "98052",
+              "start": 19546
+            },
+            {
+              "end": 19583,
+              "kind": "number",
+              "normalized": 425.0,
+              "raw": "425",
+              "start": 19580
+            },
+            {
+              "end": 19587,
+              "kind": "number",
+              "normalized": 936.0,
+              "raw": "936",
+              "start": 19584
+            },
+            {
+              "end": 19592,
+              "kind": "number",
+              "normalized": 6847.0,
+              "raw": "6847",
+              "start": 19588
+            },
+            {
+              "end": 19904,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 19903
+            },
+            {
+              "end": 19946,
+              "kind": "number",
+              "normalized": 2028.0,
+              "raw": "2028",
+              "start": 19942
+            },
+            {
+              "end": 19961,
+              "kind": "number",
+              "normalized": 23.0,
+              "raw": "23",
+              "start": 19959
+            },
+            {
+              "end": 19967,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 19963
+            },
+            {
+              "end": 20180,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 20176
+            },
+            {
+              "end": 20267,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 20266
+            },
+            {
+              "end": 20273,
+              "kind": "number",
+              "normalized": 2028.0,
+              "raw": "2028",
+              "start": 20269
+            },
+            {
+              "end": 20375,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 20374
+            },
+            {
+              "end": 20381,
+              "kind": "number",
+              "normalized": 2028.0,
+              "raw": "2028",
+              "start": 20377
+            },
+            {
+              "end": 20518,
+              "kind": "number",
+              "normalized": 43.0,
+              "raw": "43",
+              "start": 20516
+            },
+            {
+              "end": 20655,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 20654
+            },
+            {
+              "end": 20661,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 20657
+            },
+            {
+              "end": 20677,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 20676
+            },
+            {
+              "end": 20683,
+              "kind": "number",
+              "normalized": 2028.0,
+              "raw": "2028",
+              "start": 20679
+            },
+            {
               "end": 20772,
               "kind": "number",
               "normalized": 0.8819,
@@ -3269,11 +6153,32 @@
               "start": 20766
             },
             {
+              "end": 20971,
+              "kind": "number",
+              "normalized": 5635.0,
+              "raw": "5635",
+              "start": 20967
+            },
+            {
+              "end": 20976,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 20975
+            },
+            {
               "end": 21162,
               "kind": "number",
               "normalized": 61315970.0,
               "raw": "61,315,970",
               "start": 21152
+            },
+            {
+              "end": 21351,
+              "kind": "number",
+              "normalized": 20.0,
+              "raw": "20",
+              "start": 21349
             },
             {
               "end": 21421,
@@ -3290,6 +6195,34 @@
               "start": 21991
             },
             {
+              "end": 22036,
+              "kind": "number",
+              "normalized": 110.0,
+              "raw": "110",
+              "start": 22033
+            },
+            {
+              "end": 22194,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 22193
+            },
+            {
+              "end": 22214,
+              "kind": "number",
+              "normalized": 24.0,
+              "raw": "24",
+              "start": 22212
+            },
+            {
+              "end": 22220,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 22216
+            },
+            {
               "end": 22245,
               "kind": "number",
               "normalized": 10.1,
@@ -3302,6 +6235,13 @@
               "normalized": 10.2,
               "raw": "10.2",
               "start": 22250
+            },
+            {
+              "end": 22280,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 22279
             },
             {
               "end": 22379,
@@ -3358,11 +6298,32 @@
               "start": 22033
             },
             {
+              "end": 20971,
+              "kind": "number",
+              "normalized": 5635.0,
+              "raw": "5635",
+              "start": 20967
+            },
+            {
+              "end": 20976,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 20975
+            },
+            {
               "end": 21162,
               "kind": "number",
               "normalized": 61315970.0,
               "raw": "61,315,970",
               "start": 21152
+            },
+            {
+              "end": 21351,
+              "kind": "number",
+              "normalized": 20.0,
+              "raw": "20",
+              "start": 21349
             },
             {
               "end": 21421,
@@ -3379,6 +6340,34 @@
               "start": 21991
             },
             {
+              "end": 22036,
+              "kind": "number",
+              "normalized": 110.0,
+              "raw": "110",
+              "start": 22033
+            },
+            {
+              "end": 22194,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 22193
+            },
+            {
+              "end": 22214,
+              "kind": "number",
+              "normalized": 24.0,
+              "raw": "24",
+              "start": 22212
+            },
+            {
+              "end": 22220,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 22216
+            },
+            {
               "end": 22245,
               "kind": "number",
               "normalized": 10.1,
@@ -3391,6 +6380,13 @@
               "normalized": 10.2,
               "raw": "10.2",
               "start": 22250
+            },
+            {
+              "end": 22280,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 22279
             },
             {
               "end": 22379,
@@ -3421,6 +6417,20 @@
               "start": 23264
             },
             {
+              "end": 23309,
+              "kind": "number",
+              "normalized": 20.0,
+              "raw": "20",
+              "start": 23307
+            },
+            {
+              "end": 23315,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 23311
+            },
+            {
               "end": 23371,
               "kind": "number",
               "normalized": 602258.0,
@@ -3442,6 +6452,13 @@
               "start": 23521
             },
             {
+              "end": 23550,
+              "kind": "number",
+              "normalized": 2022.0,
+              "raw": "2022",
+              "start": 23546
+            },
+            {
               "end": 23642,
               "kind": "number",
               "normalized": 7082775.0,
@@ -3449,11 +6466,46 @@
               "start": 23633
             },
             {
+              "end": 23751,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 23747
+            },
+            {
               "end": 23785,
               "kind": "number",
               "normalized": 16864307.0,
               "raw": "16,864,307",
               "start": 23775
+            },
+            {
+              "end": 23877,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 23873
+            },
+            {
+              "end": 23896,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 23895
+            },
+            {
+              "end": 24045,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 24043
+            },
+            {
+              "end": 24079,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 24077
             }
           ],
           "char_count": 3508,
@@ -3488,6 +6540,27 @@
               "start": 30950
             },
             {
+              "end": 29610,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 29609
+            },
+            {
+              "end": 29726,
+              "kind": "number",
+              "normalized": 20.0,
+              "raw": "20",
+              "start": 29724
+            },
+            {
+              "end": 29732,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 29728
+            },
+            {
               "end": 29752,
               "kind": "number",
               "normalized": 326982727.0,
@@ -3495,11 +6568,32 @@
               "start": 29741
             },
             {
+              "end": 30935,
+              "kind": "number",
+              "normalized": 20.0,
+              "raw": "20",
+              "start": 30933
+            },
+            {
+              "end": 30941,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 30937
+            },
+            {
               "end": 30961,
               "kind": "number",
               "normalized": 33900000.0,
               "raw": "33,900,000",
               "start": 30951
+            },
+            {
+              "end": 31619,
+              "kind": "number",
+              "normalized": 2028.0,
+              "raw": "2028",
+              "start": 31615
             }
           ],
           "char_count": 3363,
@@ -3530,11 +6624,39 @@
               "start": 30950
             },
             {
+              "end": 30935,
+              "kind": "number",
+              "normalized": 20.0,
+              "raw": "20",
+              "start": 30933
+            },
+            {
+              "end": 30941,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 30937
+            },
+            {
               "end": 30961,
               "kind": "number",
               "normalized": 33900000.0,
               "raw": "33,900,000",
               "start": 30951
+            },
+            {
+              "end": 31619,
+              "kind": "number",
+              "normalized": 2028.0,
+              "raw": "2028",
+              "start": 31615
+            },
+            {
+              "end": 32786,
+              "kind": "number",
+              "normalized": 9.0,
+              "raw": "9",
+              "start": 32785
             }
           ],
           "char_count": 3428,
@@ -3554,7 +6676,22 @@
         },
         {
           "accession": "0001493152-26-018973",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 32786,
+              "kind": "number",
+              "normalized": 9.0,
+              "raw": "9",
+              "start": 32785
+            },
+            {
+              "end": 34464,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 34462
+            }
+          ],
           "char_count": 2339,
           "end": 35013,
           "labels": [
@@ -3588,6 +6725,34 @@
               "start": 38445
             },
             {
+              "end": 37142,
+              "kind": "number",
+              "normalized": 12.0,
+              "raw": "12",
+              "start": 37140
+            },
+            {
+              "end": 37539,
+              "kind": "number",
+              "normalized": 2028.0,
+              "raw": "2028",
+              "start": 37535
+            },
+            {
+              "end": 38063,
+              "kind": "number",
+              "normalized": 14.0,
+              "raw": "14",
+              "start": 38061
+            },
+            {
+              "end": 38069,
+              "kind": "number",
+              "normalized": 2024.0,
+              "raw": "2024",
+              "start": 38065
+            },
+            {
               "end": 38287,
               "kind": "number",
               "normalized": 4.99,
@@ -3600,6 +6765,20 @@
               "normalized": 9.99,
               "raw": "9.99",
               "start": 38445
+            },
+            {
+              "end": 38458,
+              "kind": "number",
+              "normalized": 61.0,
+              "raw": "61",
+              "start": 38456
+            },
+            {
+              "end": 38849,
+              "kind": "number",
+              "normalized": 13.0,
+              "raw": "13",
+              "start": 38847
             }
           ],
           "char_count": 2550,
@@ -3628,6 +6807,27 @@
               "start": 40191
             },
             {
+              "end": 38849,
+              "kind": "number",
+              "normalized": 13.0,
+              "raw": "13",
+              "start": 38847
+            },
+            {
+              "end": 39087,
+              "kind": "number",
+              "normalized": 20.0,
+              "raw": "20",
+              "start": 39085
+            },
+            {
+              "end": 39093,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 39089
+            },
+            {
               "end": 39248,
               "kind": "number",
               "normalized": 326982727.0,
@@ -3635,11 +6835,39 @@
               "start": 39237
             },
             {
+              "end": 39302,
+              "kind": "number",
+              "normalized": 20.0,
+              "raw": "20",
+              "start": 39300
+            },
+            {
+              "end": 39308,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 39304
+            },
+            {
               "end": 40140,
               "kind": "number",
               "normalized": 17173390.0,
               "raw": "17,173,390",
               "start": 40130
+            },
+            {
+              "end": 40143,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 40142
+            },
+            {
+              "end": 40146,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 40145
             },
             {
               "end": 40152,
@@ -3668,6 +6896,83 @@
               "normalized": 1.73,
               "raw": "1.73",
               "start": 40174
+            },
+            {
+              "end": 40192,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 40191
+            },
+            {
+              "end": 40196,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 40195
+            },
+            {
+              "end": 41020,
+              "kind": "number",
+              "normalized": 290.0,
+              "raw": "290",
+              "start": 41017
+            },
+            {
+              "end": 41036,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 41035
+            },
+            {
+              "end": 41064,
+              "kind": "number",
+              "normalized": 6902.0,
+              "raw": "06902",
+              "start": 41059
+            },
+            {
+              "end": 41068,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 41067
+            },
+            {
+              "end": 41147,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 41146
+            },
+            {
+              "end": 41609,
+              "kind": "number",
+              "normalized": 290.0,
+              "raw": "290",
+              "start": 41606
+            },
+            {
+              "end": 41625,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 41624
+            },
+            {
+              "end": 41653,
+              "kind": "number",
+              "normalized": 6902.0,
+              "raw": "06902",
+              "start": 41648
+            },
+            {
+              "end": 41657,
+              "kind": "number",
+              "normalized": 13.0,
+              "raw": "13",
+              "start": 41655
             }
           ],
           "char_count": 3365,
@@ -3705,6 +7010,69 @@
               "normalized": 50000.0,
               "raw": "$ 50,000.00",
               "start": 52087
+            },
+            {
+              "end": 50952,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 50950
+            },
+            {
+              "end": 50958,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 50954
+            },
+            {
+              "end": 50967,
+              "kind": "number",
+              "normalized": 2024.0,
+              "raw": "2024",
+              "start": 50963
+            },
+            {
+              "end": 51056,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 51055
+            },
+            {
+              "end": 51076,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 51075
+            },
+            {
+              "end": 51147,
+              "kind": "number",
+              "normalized": 21.0,
+              "raw": "21",
+              "start": 51145
+            },
+            {
+              "end": 51153,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 51149
+            },
+            {
+              "end": 51607,
+              "kind": "number",
+              "normalized": 17.0,
+              "raw": "17",
+              "start": 51605
+            },
+            {
+              "end": 51662,
+              "kind": "number",
+              "normalized": 14.0,
+              "raw": "14",
+              "start": 51660
             },
             {
               "end": 51948,
@@ -3747,6 +7115,20 @@
               "normalized": 50000.0,
               "raw": "50,000.00",
               "start": 52089
+            },
+            {
+              "end": 52106,
+              "kind": "number",
+              "normalized": 15.0,
+              "raw": "15",
+              "start": 52104
+            },
+            {
+              "end": 52161,
+              "kind": "number",
+              "normalized": 145.0,
+              "raw": "145",
+              "start": 52158
             }
           ],
           "char_count": 1817,
@@ -3768,11 +7150,60 @@
           "accession": "0001493152-26-018973",
           "candidate_numbers": [
             {
+              "end": 56765,
+              "kind": "number",
+              "normalized": 333.0,
+              "raw": "333",
+              "start": 56762
+            },
+            {
+              "end": 56772,
+              "kind": "number",
+              "normalized": 222857.0,
+              "raw": "222857",
+              "start": 56766
+            },
+            {
               "end": 56778,
               "kind": "number",
               "normalized": 3.4,
               "raw": "3.4",
               "start": 56775
+            },
+            {
+              "end": 56897,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 56896
+            },
+            {
+              "end": 56903,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 56899
+            },
+            {
+              "end": 56955,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 56953
+            },
+            {
+              "end": 57001,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 56999
+            },
+            {
+              "end": 57007,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 57003
             },
             {
               "end": 57013,
@@ -3782,6 +7213,41 @@
               "start": 57010
             },
             {
+              "end": 57129,
+              "kind": "number",
+              "normalized": 18.0,
+              "raw": "18",
+              "start": 57127
+            },
+            {
+              "end": 57135,
+              "kind": "number",
+              "normalized": 2023.0,
+              "raw": "2023",
+              "start": 57131
+            },
+            {
+              "end": 57204,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 57203
+            },
+            {
+              "end": 57222,
+              "kind": "number",
+              "normalized": 19.0,
+              "raw": "19",
+              "start": 57220
+            },
+            {
+              "end": 57228,
+              "kind": "number",
+              "normalized": 2023.0,
+              "raw": "2023",
+              "start": 57224
+            },
+            {
               "end": 57234,
               "kind": "number",
               "normalized": 3.6,
@@ -3789,11 +7255,67 @@
               "start": 57231
             },
             {
+              "end": 57350,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 57349
+            },
+            {
+              "end": 57356,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 57352
+            },
+            {
+              "end": 57425,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 57424
+            },
+            {
+              "end": 57443,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 57442
+            },
+            {
+              "end": 57449,
+              "kind": "number",
+              "normalized": 2025.0,
+              "raw": "2025",
+              "start": 57445
+            },
+            {
               "end": 57455,
               "kind": "number",
               "normalized": 3.6,
               "raw": "3.6",
               "start": 57452
+            },
+            {
+              "end": 57573,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 57572
+            },
+            {
+              "end": 57592,
+              "kind": "number",
+              "normalized": 14.0,
+              "raw": "14",
+              "start": 57590
+            },
+            {
+              "end": 57598,
+              "kind": "number",
+              "normalized": 2023.0,
+              "raw": "2023",
+              "start": 57594
             },
             {
               "end": 57604,
@@ -3808,6 +7330,27 @@
               "normalized": 10.2,
               "raw": "10.2",
               "start": 57683
+            },
+            {
+              "end": 57729,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 57728
+            },
+            {
+              "end": 57752,
+              "kind": "number",
+              "normalized": 24.0,
+              "raw": "24",
+              "start": 57750
+            },
+            {
+              "end": 57758,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 57754
             },
             {
               "end": 57764,
@@ -3829,6 +7372,27 @@
               "normalized": 10.1,
               "raw": "10.1",
               "start": 57881
+            },
+            {
+              "end": 57927,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 57926
+            },
+            {
+              "end": 57950,
+              "kind": "number",
+              "normalized": 24.0,
+              "raw": "24",
+              "start": 57948
+            },
+            {
+              "end": 57956,
+              "kind": "number",
+              "normalized": 2026.0,
+              "raw": "2026",
+              "start": 57952
             },
             {
               "end": 57963,
@@ -3864,6 +7428,41 @@
               "normalized": 24.1,
               "raw": "24.1",
               "start": 58114
+            },
+            {
+              "end": 58199,
+              "kind": "number",
+              "normalized": 107.0,
+              "raw": "107",
+              "start": 58196
+            },
+            {
+              "end": 58294,
+              "kind": "number",
+              "normalized": 601.0,
+              "raw": "601",
+              "start": 58291
+            },
+            {
+              "end": 58299,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 58298
+            },
+            {
+              "end": 58474,
+              "kind": "number",
+              "normalized": 601.0,
+              "raw": "601",
+              "start": 58471
+            },
+            {
+              "end": 58479,
+              "kind": "number",
+              "normalized": 5.0,
+              "raw": "5",
+              "start": 58478
             }
           ],
           "char_count": 1816,
@@ -3883,7 +7482,64 @@
         },
         {
           "accession": "0001493152-26-018973",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 58866,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 58864
+            },
+            {
+              "end": 58871,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 58870
+            },
+            {
+              "end": 59552,
+              "kind": "number",
+              "normalized": 424.0,
+              "raw": "424",
+              "start": 59549
+            },
+            {
+              "end": 59635,
+              "kind": "number",
+              "normalized": 20.0,
+              "raw": "20",
+              "start": 59633
+            },
+            {
+              "end": 60273,
+              "kind": "number",
+              "normalized": 13.0,
+              "raw": "13",
+              "start": 60271
+            },
+            {
+              "end": 60279,
+              "kind": "number",
+              "normalized": 15.0,
+              "raw": "15",
+              "start": 60277
+            },
+            {
+              "end": 60435,
+              "kind": "number",
+              "normalized": 424.0,
+              "raw": "424",
+              "start": 60432
+            },
+            {
+              "end": 60485,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 60484
+            }
+          ],
           "char_count": 1877,
           "end": 60635,
           "labels": [
@@ -3892,7 +7548,7 @@
           "packet_id": "0001493152-26-018973-p013",
           "priority_score": 185,
           "start": 58758,
-          "tableish": false,
+          "tableish": true,
           "text": "ost-effective amendment to this registration statement: (i) To include any prospectus required by Section 10(a)(3) of the Securities Act; (ii) To reflect in the prospectus any facts or events arising after the effective date of the registration statement (or the most recent post-effective amendment thereof) which, individually or in the aggregate, represent a fundamental change in the information set forth in the registration statement. Notwithstanding the foregoing, any increase or decrease in volume of securities offered (if the total dollar value of securities offered would not exceed that which was registered) and any deviation from the low or high end of the estimated maximum offering range may be reflected in the form of prospectus filed with the Commission pursuant to Rule 424(b) if, in the aggregate, the changes in volume and price represent no more than 20 percent change in the maximum aggregate offering amount set forth in the \u201cCalculation of Filing Fee Tables\u201d in the effective registration statement. (iii) To include any material information with respect to the plan of distribution not previously disclosed in the registration statement or any material change to such information in the registration statement; Provided, however, that paragraphs (l)(i), (l)(ii) and (l)(iii) do not apply if the information required to be included in a post-effective amendment by those paragraphs is contained in reports filed with or furnished to the Commission by the registrant pursuant to Section 13 or 15(d) of the Exchange Act that are incorporated by reference in the registration statement, or is contained in a form of prospectus filed pursuant to Rule 424(b) that is part of the registration statement. (2) That, for the purpose of determining any liability under the Securities Act, each such post-effective amendment shall be deemed to be a new registra",
           "text_sha256": "c4c7431fc25852a82a81fedeb00c735d0efdbae7435808ce32ff65607ad2d4c9",
           "triggers": [
@@ -3903,7 +7559,7 @@
       ],
       "reduction_ratio": 0.4904563248278424,
       "source_chars": 69994,
-      "source_path": "/var/folders/1f/r5bjcbkj3yg2dp6m86wm0kf40000gn/T/opencode/eqi-124-raw-full/0001493152-26-018973-primary.txt",
+      "source_path": "0001493152-26-018973-primary.txt",
       "source_sha256": "13e5e77dbf5aea7cd7c5f42de3ff7772b2444135085a9f2f34044227014ea3bd",
       "window_radius": 900
     },
@@ -3965,6 +7621,83 @@
               "start": 3395
             },
             {
+              "end": 3,
+              "kind": "number",
+              "normalized": 424.0,
+              "raw": "424",
+              "start": 0
+            },
+            {
+              "end": 50,
+              "kind": "number",
+              "normalized": 424.0,
+              "raw": "424",
+              "start": 47
+            },
+            {
+              "end": 55,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 54
+            },
+            {
+              "end": 77,
+              "kind": "number",
+              "normalized": 333.0,
+              "raw": "333",
+              "start": 74
+            },
+            {
+              "end": 84,
+              "kind": "number",
+              "normalized": 259991.0,
+              "raw": "259991",
+              "start": 78
+            },
+            {
+              "end": 274,
+              "kind": "number",
+              "normalized": 15.0,
+              "raw": "15",
+              "start": 272
+            },
+            {
+              "end": 280,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 276
+            },
+            {
+              "end": 416,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 415
+            },
+            {
+              "end": 540,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 539
+            },
+            {
+              "end": 975,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 974
+            },
+            {
+              "end": 1161,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 1160
+            },
+            {
               "end": 1583,
               "kind": "number",
               "normalized": 0.01,
@@ -3986,6 +7719,13 @@
               "start": 1975
             },
             {
+              "end": 2092,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 2091
+            },
+            {
               "end": 2148,
               "kind": "number",
               "normalized": 25.0,
@@ -3998,6 +7738,34 @@
               "normalized": 37.5,
               "raw": "37.50",
               "start": 2459
+            },
+            {
+              "end": 3026,
+              "kind": "number",
+              "normalized": 29.0,
+              "raw": "29",
+              "start": 3024
+            },
+            {
+              "end": 3032,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 3028
+            },
+            {
+              "end": 3223,
+              "kind": "number",
+              "normalized": 28.0,
+              "raw": "28",
+              "start": 3221
+            },
+            {
+              "end": 3397,
+              "kind": "number",
+              "normalized": 72.0,
+              "raw": "72",
+              "start": 3395
             }
           ],
           "char_count": 3480,
@@ -4050,11 +7818,88 @@
               "start": 48453
             },
             {
+              "end": 47270,
+              "kind": "number",
+              "normalized": 15.0,
+              "raw": "15",
+              "start": 47268
+            },
+            {
+              "end": 47276,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 47272
+            },
+            {
               "end": 47979,
               "kind": "number",
               "normalized": 37.5,
               "raw": "37.50",
               "start": 47974
+            },
+            {
+              "end": 48135,
+              "kind": "number",
+              "normalized": 21.0,
+              "raw": "21",
+              "start": 48133
+            },
+            {
+              "end": 48141,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 48137
+            },
+            {
+              "end": 48241,
+              "kind": "number",
+              "normalized": 21.0,
+              "raw": "21",
+              "start": 48239
+            },
+            {
+              "end": 48247,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 48243
+            },
+            {
+              "end": 48431,
+              "kind": "number",
+              "normalized": 50.0,
+              "raw": "50",
+              "start": 48429
+            },
+            {
+              "end": 48441,
+              "kind": "number",
+              "normalized": 25.0,
+              "raw": "25",
+              "start": 48439
+            },
+            {
+              "end": 48455,
+              "kind": "number",
+              "normalized": 75.0,
+              "raw": "75",
+              "start": 48453
+            },
+            {
+              "end": 48830,
+              "kind": "number",
+              "normalized": 14.0,
+              "raw": "14",
+              "start": 48828
+            },
+            {
+              "end": 48836,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 48832
             }
           ],
           "char_count": 3190,
@@ -4075,7 +7920,344 @@
         },
         {
           "accession": "0001193125-21-318592",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 108072,
+              "kind": "number",
+              "normalized": 22.0,
+              "raw": "22",
+              "start": 108070
+            },
+            {
+              "end": 108078,
+              "kind": "number",
+              "normalized": 2001.0,
+              "raw": "2001",
+              "start": 108074
+            },
+            {
+              "end": 108240,
+              "kind": "number",
+              "normalized": 1881.0,
+              "raw": "1881",
+              "start": 108236
+            },
+            {
+              "end": 108408,
+              "kind": "number",
+              "normalized": 7550.0,
+              "raw": "7550",
+              "start": 108404
+            },
+            {
+              "end": 108453,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 108452
+            },
+            {
+              "end": 108883,
+              "kind": "number",
+              "normalized": 230.0,
+              "raw": "230",
+              "start": 108880
+            },
+            {
+              "end": 108904,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 108903
+            },
+            {
+              "end": 108920,
+              "kind": "number",
+              "normalized": 120.0,
+              "raw": "120",
+              "start": 108917
+            },
+            {
+              "end": 108928,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 108927
+            },
+            {
+              "end": 108947,
+              "kind": "number",
+              "normalized": 800.0,
+              "raw": "800",
+              "start": 108944
+            },
+            {
+              "end": 108969,
+              "kind": "number",
+              "normalized": 55402.0,
+              "raw": "55402",
+              "start": 108964
+            },
+            {
+              "end": 108971,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 108970
+            },
+            {
+              "end": 108975,
+              "kind": "number",
+              "normalized": 888.0,
+              "raw": "888",
+              "start": 108972
+            },
+            {
+              "end": 108979,
+              "kind": "number",
+              "normalized": 333.0,
+              "raw": "333",
+              "start": 108976
+            },
+            {
+              "end": 108984,
+              "kind": "number",
+              "normalized": 6370.0,
+              "raw": "6370",
+              "start": 108980
+            },
+            {
+              "end": 109624,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 109623
+            },
+            {
+              "end": 110031,
+              "kind": "number",
+              "normalized": 120.0,
+              "raw": "120",
+              "start": 110028
+            },
+            {
+              "end": 110039,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 110038
+            },
+            {
+              "end": 110059,
+              "kind": "number",
+              "normalized": 800.0,
+              "raw": "800",
+              "start": 110056
+            },
+            {
+              "end": 110082,
+              "kind": "number",
+              "normalized": 55402.0,
+              "raw": "55402",
+              "start": 110077
+            },
+            {
+              "end": 110113,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 110112
+            },
+            {
+              "end": 110117,
+              "kind": "number",
+              "normalized": 888.0,
+              "raw": "888",
+              "start": 110114
+            },
+            {
+              "end": 110121,
+              "kind": "number",
+              "normalized": 333.0,
+              "raw": "333",
+              "start": 110118
+            },
+            {
+              "end": 110126,
+              "kind": "number",
+              "normalized": 6370.0,
+              "raw": "6370",
+              "start": 110122
+            },
+            {
+              "end": 110147,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 110146
+            },
+            {
+              "end": 110163,
+              "kind": "number",
+              "normalized": 120.0,
+              "raw": "120",
+              "start": 110160
+            },
+            {
+              "end": 110171,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 110170
+            },
+            {
+              "end": 110190,
+              "kind": "number",
+              "normalized": 800.0,
+              "raw": "800",
+              "start": 110187
+            },
+            {
+              "end": 110212,
+              "kind": "number",
+              "normalized": 55402.0,
+              "raw": "55402",
+              "start": 110207
+            },
+            {
+              "end": 110214,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 110213
+            },
+            {
+              "end": 110218,
+              "kind": "number",
+              "normalized": 888.0,
+              "raw": "888",
+              "start": 110215
+            },
+            {
+              "end": 110222,
+              "kind": "number",
+              "normalized": 333.0,
+              "raw": "333",
+              "start": 110219
+            },
+            {
+              "end": 110227,
+              "kind": "number",
+              "normalized": 6370.0,
+              "raw": "6370",
+              "start": 110223
+            },
+            {
+              "end": 111013,
+              "kind": "number",
+              "normalized": 120.0,
+              "raw": "120",
+              "start": 111010
+            },
+            {
+              "end": 111021,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 111020
+            },
+            {
+              "end": 111041,
+              "kind": "number",
+              "normalized": 800.0,
+              "raw": "800",
+              "start": 111038
+            },
+            {
+              "end": 111064,
+              "kind": "number",
+              "normalized": 55402.0,
+              "raw": "55402",
+              "start": 111059
+            },
+            {
+              "end": 111095,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 111094
+            },
+            {
+              "end": 111099,
+              "kind": "number",
+              "normalized": 888.0,
+              "raw": "888",
+              "start": 111096
+            },
+            {
+              "end": 111103,
+              "kind": "number",
+              "normalized": 333.0,
+              "raw": "333",
+              "start": 111100
+            },
+            {
+              "end": 111108,
+              "kind": "number",
+              "normalized": 6370.0,
+              "raw": "6370",
+              "start": 111104
+            },
+            {
+              "end": 111134,
+              "kind": "number",
+              "normalized": 427.0,
+              "raw": "427",
+              "start": 111131
+            },
+            {
+              "end": 111142,
+              "kind": "number",
+              "normalized": 12.0,
+              "raw": "12",
+              "start": 111140
+            },
+            {
+              "end": 111173,
+              "kind": "number",
+              "normalized": 64105.0,
+              "raw": "64105",
+              "start": 111168
+            },
+            {
+              "end": 111175,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 111174
+            },
+            {
+              "end": 111179,
+              "kind": "number",
+              "normalized": 816.0,
+              "raw": "816",
+              "start": 111176
+            },
+            {
+              "end": 111183,
+              "kind": "number",
+              "normalized": 983.0,
+              "raw": "983",
+              "start": 111180
+            },
+            {
+              "end": 111188,
+              "kind": "number",
+              "normalized": 1303.0,
+              "raw": "1303",
+              "start": 111184
+            }
+          ],
           "char_count": 3514,
           "end": 111348,
           "labels": [
@@ -4110,6 +8292,27 @@
               "start": 119822
             },
             {
+              "end": 118311,
+              "kind": "number",
+              "normalized": 48.0,
+              "raw": "48",
+              "start": 118309
+            },
+            {
+              "end": 119015,
+              "kind": "number",
+              "normalized": 137.0,
+              "raw": "137",
+              "start": 119012
+            },
+            {
+              "end": 119046,
+              "kind": "number",
+              "normalized": 49.0,
+              "raw": "49",
+              "start": 119044
+            },
+            {
               "end": 119438,
               "kind": "number",
               "normalized": 2.884,
@@ -4129,6 +8332,27 @@
               "normalized": 37.5,
               "raw": "37.50",
               "start": 119823
+            },
+            {
+              "end": 120483,
+              "kind": "number",
+              "normalized": 141.0,
+              "raw": "141",
+              "start": 120480
+            },
+            {
+              "end": 120491,
+              "kind": "number",
+              "normalized": 139.0,
+              "raw": "139",
+              "start": 120488
+            },
+            {
+              "end": 120554,
+              "kind": "number",
+              "normalized": 65.0,
+              "raw": "65",
+              "start": 120552
             }
           ],
           "char_count": 3462,
@@ -4164,6 +8388,13 @@
               "normalized": 37.5,
               "raw": "$37.50",
               "start": 294043
+            },
+            {
+              "end": 292990,
+              "kind": "number",
+              "normalized": 48.0,
+              "raw": "48",
+              "start": 292988
             },
             {
               "end": 293651,
@@ -4271,11 +8502,60 @@
               "start": 294044
             },
             {
+              "end": 295057,
+              "kind": "number",
+              "normalized": 29.0,
+              "raw": "29",
+              "start": 295055
+            },
+            {
+              "end": 295063,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 295059
+            },
+            {
               "end": 295199,
               "kind": "number",
               "normalized": 262637917.0,
               "raw": "262,637,917",
               "start": 295188
+            },
+            {
+              "end": 295750,
+              "kind": "number",
+              "normalized": 29.0,
+              "raw": "29",
+              "start": 295748
+            },
+            {
+              "end": 295756,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 295752
+            },
+            {
+              "end": 295823,
+              "kind": "number",
+              "normalized": 29.0,
+              "raw": "29",
+              "start": 295821
+            },
+            {
+              "end": 295829,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 295825
+            },
+            {
+              "end": 295934,
+              "kind": "number",
+              "normalized": 28.0,
+              "raw": "28",
+              "start": 295932
             },
             {
               "end": 296044,
@@ -4285,11 +8565,60 @@
               "start": 296039
             },
             {
+              "end": 296068,
+              "kind": "number",
+              "normalized": 9.0,
+              "raw": "9",
+              "start": 296067
+            },
+            {
+              "end": 296074,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 296070
+            },
+            {
               "end": 296274,
               "kind": "number",
               "normalized": 299.7,
               "raw": "299.70",
               "start": 296268
+            },
+            {
+              "end": 296389,
+              "kind": "number",
+              "normalized": 34.0,
+              "raw": "34",
+              "start": 296387
+            },
+            {
+              "end": 296454,
+              "kind": "number",
+              "normalized": 9.0,
+              "raw": "9",
+              "start": 296453
+            },
+            {
+              "end": 296460,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 296456
+            },
+            {
+              "end": 296526,
+              "kind": "number",
+              "normalized": 19.0,
+              "raw": "19",
+              "start": 296524
+            },
+            {
+              "end": 296532,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 296528
             }
           ],
           "char_count": 3594,
@@ -4344,11 +8673,60 @@
               "start": 296387
             },
             {
+              "end": 295057,
+              "kind": "number",
+              "normalized": 29.0,
+              "raw": "29",
+              "start": 295055
+            },
+            {
+              "end": 295063,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 295059
+            },
+            {
               "end": 295199,
               "kind": "number",
               "normalized": 262637917.0,
               "raw": "262,637,917",
               "start": 295188
+            },
+            {
+              "end": 295750,
+              "kind": "number",
+              "normalized": 29.0,
+              "raw": "29",
+              "start": 295748
+            },
+            {
+              "end": 295756,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 295752
+            },
+            {
+              "end": 295823,
+              "kind": "number",
+              "normalized": 29.0,
+              "raw": "29",
+              "start": 295821
+            },
+            {
+              "end": 295829,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 295825
+            },
+            {
+              "end": 295934,
+              "kind": "number",
+              "normalized": 28.0,
+              "raw": "28",
+              "start": 295932
             },
             {
               "end": 296044,
@@ -4358,11 +8736,67 @@
               "start": 296039
             },
             {
+              "end": 296068,
+              "kind": "number",
+              "normalized": 9.0,
+              "raw": "9",
+              "start": 296067
+            },
+            {
+              "end": 296074,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 296070
+            },
+            {
               "end": 296274,
               "kind": "number",
               "normalized": 299.7,
               "raw": "299.70",
               "start": 296268
+            },
+            {
+              "end": 296389,
+              "kind": "number",
+              "normalized": 34.0,
+              "raw": "34",
+              "start": 296387
+            },
+            {
+              "end": 296454,
+              "kind": "number",
+              "normalized": 9.0,
+              "raw": "9",
+              "start": 296453
+            },
+            {
+              "end": 296460,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 296456
+            },
+            {
+              "end": 296526,
+              "kind": "number",
+              "normalized": 19.0,
+              "raw": "19",
+              "start": 296524
+            },
+            {
+              "end": 296532,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 296528
+            },
+            {
+              "end": 297669,
+              "kind": "number",
+              "normalized": 49.0,
+              "raw": "49",
+              "start": 297667
             }
           ],
           "char_count": 3377,
@@ -4437,6 +8871,188 @@
               "start": 351698
             },
             {
+              "end": 351758,
+              "kind": "number",
+              "normalized": 26.0,
+              "raw": "26",
+              "start": 351756
+            },
+            {
+              "end": 351764,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 351760
+            },
+            {
+              "end": 351972,
+              "kind": "number",
+              "normalized": 70.0,
+              "raw": "70",
+              "start": 351970
+            },
+            {
+              "end": 352096,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 352095
+            },
+            {
+              "end": 352102,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 352098
+            },
+            {
+              "end": 352313,
+              "kind": "number",
+              "normalized": 14.0,
+              "raw": "14",
+              "start": 352311
+            },
+            {
+              "end": 352319,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 352315
+            },
+            {
+              "end": 352390,
+              "kind": "number",
+              "normalized": 28.0,
+              "raw": "28",
+              "start": 352388
+            },
+            {
+              "end": 352396,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 352392
+            },
+            {
+              "end": 352433,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 352432
+            },
+            {
+              "end": 352439,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 352435
+            },
+            {
+              "end": 352451,
+              "kind": "number",
+              "normalized": 22.0,
+              "raw": "22",
+              "start": 352449
+            },
+            {
+              "end": 352457,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 352453
+            },
+            {
+              "end": 352503,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 352502
+            },
+            {
+              "end": 352829,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 352828
+            },
+            {
+              "end": 352835,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 352831
+            },
+            {
+              "end": 352870,
+              "kind": "number",
+              "normalized": 19.0,
+              "raw": "19",
+              "start": 352868
+            },
+            {
+              "end": 352876,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 352872
+            },
+            {
+              "end": 352950,
+              "kind": "number",
+              "normalized": 7.0,
+              "raw": "7",
+              "start": 352949
+            },
+            {
+              "end": 352956,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 352952
+            },
+            {
+              "end": 353190,
+              "kind": "number",
+              "normalized": 29.0,
+              "raw": "29",
+              "start": 353188
+            },
+            {
+              "end": 353196,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 353192
+            },
+            {
+              "end": 353381,
+              "kind": "number",
+              "normalized": 9.0,
+              "raw": "9",
+              "start": 353380
+            },
+            {
+              "end": 353387,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 353383
+            },
+            {
+              "end": 353587,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 353585
+            },
+            {
+              "end": 353593,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 353589
+            },
+            {
               "end": 353704,
               "kind": "number",
               "normalized": 2.884,
@@ -4465,6 +9081,13 @@
               "start": 354237
             },
             {
+              "end": 354294,
+              "kind": "number",
+              "normalized": 61.0,
+              "raw": "61",
+              "start": 354292
+            },
+            {
               "end": 354323,
               "kind": "number",
               "normalized": 700.0,
@@ -4477,6 +9100,34 @@
               "normalized": 700.0,
               "raw": "700.0",
               "start": 354385
+            },
+            {
+              "end": 354787,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 354785
+            },
+            {
+              "end": 354793,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 354789
+            },
+            {
+              "end": 354903,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 354901
+            },
+            {
+              "end": 354909,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 354905
             }
           ],
           "char_count": 3289,
@@ -4504,6 +9155,34 @@
               "normalized": 63.0,
               "raw": "$63",
               "start": 447532
+            },
+            {
+              "end": 446698,
+              "kind": "number",
+              "normalized": 84.0,
+              "raw": "84",
+              "start": 446696
+            },
+            {
+              "end": 447535,
+              "kind": "number",
+              "normalized": 63.0,
+              "raw": "63",
+              "start": 447533
+            },
+            {
+              "end": 447655,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 447651
+            },
+            {
+              "end": 447801,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 447797
             }
           ],
           "char_count": 3457,
@@ -4524,7 +9203,64 @@
         },
         {
           "accession": "0001193125-21-318592",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 589555,
+              "kind": "number",
+              "normalized": 262.0,
+              "raw": "262",
+              "start": 589552
+            },
+            {
+              "end": 590052,
+              "kind": "number",
+              "normalized": 262.0,
+              "raw": "262",
+              "start": 590049
+            },
+            {
+              "end": 590491,
+              "kind": "number",
+              "normalized": 262.0,
+              "raw": "262",
+              "start": 590488
+            },
+            {
+              "end": 590581,
+              "kind": "number",
+              "normalized": 262.0,
+              "raw": "262",
+              "start": 590578
+            },
+            {
+              "end": 591007,
+              "kind": "number",
+              "normalized": 262.0,
+              "raw": "262",
+              "start": 591004
+            },
+            {
+              "end": 591097,
+              "kind": "number",
+              "normalized": 262.0,
+              "raw": "262",
+              "start": 591094
+            },
+            {
+              "end": 591437,
+              "kind": "number",
+              "normalized": 120.0,
+              "raw": "120",
+              "start": 591434
+            },
+            {
+              "end": 592726,
+              "kind": "number",
+              "normalized": 262.0,
+              "raw": "262",
+              "start": 592723
+            }
+          ],
           "char_count": 3446,
           "end": 592753,
           "labels": [
@@ -4543,7 +9279,344 @@
         },
         {
           "accession": "0001193125-21-318592",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 656104,
+              "kind": "number",
+              "normalized": 22.0,
+              "raw": "22",
+              "start": 656102
+            },
+            {
+              "end": 656110,
+              "kind": "number",
+              "normalized": 2001.0,
+              "raw": "2001",
+              "start": 656106
+            },
+            {
+              "end": 656213,
+              "kind": "number",
+              "normalized": 1881.0,
+              "raw": "1881",
+              "start": 656209
+            },
+            {
+              "end": 656381,
+              "kind": "number",
+              "normalized": 7550.0,
+              "raw": "7550",
+              "start": 656377
+            },
+            {
+              "end": 656426,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 656425
+            },
+            {
+              "end": 656856,
+              "kind": "number",
+              "normalized": 230.0,
+              "raw": "230",
+              "start": 656853
+            },
+            {
+              "end": 656877,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 656876
+            },
+            {
+              "end": 656893,
+              "kind": "number",
+              "normalized": 120.0,
+              "raw": "120",
+              "start": 656890
+            },
+            {
+              "end": 656901,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 656900
+            },
+            {
+              "end": 656920,
+              "kind": "number",
+              "normalized": 800.0,
+              "raw": "800",
+              "start": 656917
+            },
+            {
+              "end": 656942,
+              "kind": "number",
+              "normalized": 55402.0,
+              "raw": "55402",
+              "start": 656937
+            },
+            {
+              "end": 656944,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 656943
+            },
+            {
+              "end": 656948,
+              "kind": "number",
+              "normalized": 888.0,
+              "raw": "888",
+              "start": 656945
+            },
+            {
+              "end": 656952,
+              "kind": "number",
+              "normalized": 333.0,
+              "raw": "333",
+              "start": 656949
+            },
+            {
+              "end": 656957,
+              "kind": "number",
+              "normalized": 6370.0,
+              "raw": "6370",
+              "start": 656953
+            },
+            {
+              "end": 657964,
+              "kind": "number",
+              "normalized": 120.0,
+              "raw": "120",
+              "start": 657961
+            },
+            {
+              "end": 657972,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 657971
+            },
+            {
+              "end": 657992,
+              "kind": "number",
+              "normalized": 800.0,
+              "raw": "800",
+              "start": 657989
+            },
+            {
+              "end": 658015,
+              "kind": "number",
+              "normalized": 55402.0,
+              "raw": "55402",
+              "start": 658010
+            },
+            {
+              "end": 658046,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 658045
+            },
+            {
+              "end": 658050,
+              "kind": "number",
+              "normalized": 888.0,
+              "raw": "888",
+              "start": 658047
+            },
+            {
+              "end": 658054,
+              "kind": "number",
+              "normalized": 333.0,
+              "raw": "333",
+              "start": 658051
+            },
+            {
+              "end": 658059,
+              "kind": "number",
+              "normalized": 6370.0,
+              "raw": "6370",
+              "start": 658055
+            },
+            {
+              "end": 658080,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 658079
+            },
+            {
+              "end": 658096,
+              "kind": "number",
+              "normalized": 120.0,
+              "raw": "120",
+              "start": 658093
+            },
+            {
+              "end": 658104,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 658103
+            },
+            {
+              "end": 658123,
+              "kind": "number",
+              "normalized": 800.0,
+              "raw": "800",
+              "start": 658120
+            },
+            {
+              "end": 658145,
+              "kind": "number",
+              "normalized": 55402.0,
+              "raw": "55402",
+              "start": 658140
+            },
+            {
+              "end": 658147,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 658146
+            },
+            {
+              "end": 658151,
+              "kind": "number",
+              "normalized": 888.0,
+              "raw": "888",
+              "start": 658148
+            },
+            {
+              "end": 658155,
+              "kind": "number",
+              "normalized": 333.0,
+              "raw": "333",
+              "start": 658152
+            },
+            {
+              "end": 658160,
+              "kind": "number",
+              "normalized": 6370.0,
+              "raw": "6370",
+              "start": 658156
+            },
+            {
+              "end": 658385,
+              "kind": "number",
+              "normalized": 134.0,
+              "raw": "134",
+              "start": 658382
+            },
+            {
+              "end": 659006,
+              "kind": "number",
+              "normalized": 120.0,
+              "raw": "120",
+              "start": 659003
+            },
+            {
+              "end": 659014,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 659013
+            },
+            {
+              "end": 659034,
+              "kind": "number",
+              "normalized": 800.0,
+              "raw": "800",
+              "start": 659031
+            },
+            {
+              "end": 659057,
+              "kind": "number",
+              "normalized": 55402.0,
+              "raw": "55402",
+              "start": 659052
+            },
+            {
+              "end": 659088,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 659087
+            },
+            {
+              "end": 659092,
+              "kind": "number",
+              "normalized": 888.0,
+              "raw": "888",
+              "start": 659089
+            },
+            {
+              "end": 659096,
+              "kind": "number",
+              "normalized": 333.0,
+              "raw": "333",
+              "start": 659093
+            },
+            {
+              "end": 659101,
+              "kind": "number",
+              "normalized": 6370.0,
+              "raw": "6370",
+              "start": 659097
+            },
+            {
+              "end": 659127,
+              "kind": "number",
+              "normalized": 427.0,
+              "raw": "427",
+              "start": 659124
+            },
+            {
+              "end": 659135,
+              "kind": "number",
+              "normalized": 12.0,
+              "raw": "12",
+              "start": 659133
+            },
+            {
+              "end": 659166,
+              "kind": "number",
+              "normalized": 64105.0,
+              "raw": "64105",
+              "start": 659161
+            },
+            {
+              "end": 659168,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 659167
+            },
+            {
+              "end": 659172,
+              "kind": "number",
+              "normalized": 816.0,
+              "raw": "816",
+              "start": 659169
+            },
+            {
+              "end": 659176,
+              "kind": "number",
+              "normalized": 983.0,
+              "raw": "983",
+              "start": 659173
+            },
+            {
+              "end": 659181,
+              "kind": "number",
+              "normalized": 1303.0,
+              "raw": "1303",
+              "start": 659177
+            }
+          ],
           "char_count": 3474,
           "end": 659281,
           "labels": [
@@ -4562,7 +9635,15 @@
         },
         {
           "accession": "0001193125-21-318592",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 665126,
+              "kind": "number",
+              "normalized": 136.0,
+              "raw": "136",
+              "start": 665123
+            }
+          ],
           "char_count": 3226,
           "end": 668199,
           "labels": [
@@ -4581,7 +9662,22 @@
         },
         {
           "accession": "0001193125-21-318592",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 677767,
+              "kind": "number",
+              "normalized": 114.0,
+              "raw": "114",
+              "start": 677764
+            },
+            {
+              "end": 678025,
+              "kind": "number",
+              "normalized": 139.0,
+              "raw": "139",
+              "start": 678022
+            }
+          ],
           "char_count": 3243,
           "end": 679898,
           "labels": [
@@ -4638,11 +9734,109 @@
               "start": 869960
             },
             {
+              "end": 869996,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 869995
+            },
+            {
+              "end": 870071,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 870069
+            },
+            {
+              "end": 870141,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 870139
+            },
+            {
+              "end": 870183,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 870181
+            },
+            {
+              "end": 870189,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 870185
+            },
+            {
+              "end": 870311,
+              "kind": "number",
+              "normalized": 7550.0,
+              "raw": "7550",
+              "start": 870307
+            },
+            {
+              "end": 870357,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 870356
+            },
+            {
+              "end": 870432,
+              "kind": "number",
+              "normalized": 11.0,
+              "raw": "11",
+              "start": 870430
+            },
+            {
+              "end": 870469,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 870467
+            },
+            {
+              "end": 870511,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 870509
+            },
+            {
+              "end": 870517,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 870513
+            },
+            {
+              "end": 870663,
+              "kind": "number",
+              "normalized": 7550.0,
+              "raw": "7550",
+              "start": 870659
+            },
+            {
+              "end": 870709,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 870708
+            },
+            {
               "end": 870776,
               "kind": "number",
               "normalized": 1220720.0,
               "raw": "1,220,720",
               "start": 870767
+            },
+            {
+              "end": 870876,
+              "kind": "number",
+              "normalized": 60.0,
+              "raw": "60",
+              "start": 870874
             },
             {
               "end": 870897,
@@ -4659,6 +9853,13 @@
               "start": 870988
             },
             {
+              "end": 871095,
+              "kind": "number",
+              "normalized": 60.0,
+              "raw": "60",
+              "start": 871093
+            },
+            {
               "end": 871115,
               "kind": "number",
               "normalized": 3509.0,
@@ -4671,6 +9872,13 @@
               "normalized": 105435.0,
               "raw": "105,435",
               "start": 871207
+            },
+            {
+              "end": 871314,
+              "kind": "number",
+              "normalized": 60.0,
+              "raw": "60",
+              "start": 871312
             },
             {
               "end": 871335,
@@ -4687,11 +9895,25 @@
               "start": 871425
             },
             {
+              "end": 871531,
+              "kind": "number",
+              "normalized": 60.0,
+              "raw": "60",
+              "start": 871529
+            },
+            {
               "end": 871551,
               "kind": "number",
               "normalized": 5763.0,
               "raw": "5,763",
               "start": 871546
+            },
+            {
+              "end": 871589,
+              "kind": "number",
+              "normalized": 193.0,
+              "raw": "193",
+              "start": 871586
             },
             {
               "end": 871668,
@@ -4701,11 +9923,39 @@
               "start": 871662
             },
             {
+              "end": 871768,
+              "kind": "number",
+              "normalized": 60.0,
+              "raw": "60",
+              "start": 871766
+            },
+            {
               "end": 871788,
               "kind": "number",
               "normalized": 5508.0,
               "raw": "5,508",
               "start": 871783
+            },
+            {
+              "end": 871868,
+              "kind": "number",
+              "normalized": 13.0,
+              "raw": "13",
+              "start": 871866
+            },
+            {
+              "end": 871951,
+              "kind": "number",
+              "normalized": 16.0,
+              "raw": "16",
+              "start": 871949
+            },
+            {
+              "end": 871957,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 871953
             },
             {
               "end": 872025,
@@ -4720,6 +9970,27 @@
               "normalized": 55860385.0,
               "raw": "55,860,385",
               "start": 872078
+            },
+            {
+              "end": 872383,
+              "kind": "number",
+              "normalized": 7.0,
+              "raw": "7",
+              "start": 872382
+            },
+            {
+              "end": 872413,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 872412
+            },
+            {
+              "end": 872436,
+              "kind": "number",
+              "normalized": 194.0,
+              "raw": "194",
+              "start": 872433
             }
           ],
           "char_count": 2718,
@@ -4739,7 +10010,78 @@
         },
         {
           "accession": "0001193125-21-318592",
-          "candidate_numbers": [],
+          "candidate_numbers": [
+            {
+              "end": 954637,
+              "kind": "number",
+              "normalized": 223.0,
+              "raw": "223",
+              "start": 954634
+            },
+            {
+              "end": 954817,
+              "kind": "number",
+              "normalized": 224.0,
+              "raw": "224",
+              "start": 954814
+            },
+            {
+              "end": 955015,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 955013
+            },
+            {
+              "end": 955048,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 955046
+            },
+            {
+              "end": 955054,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 955050
+            },
+            {
+              "end": 955785,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 955783
+            },
+            {
+              "end": 955818,
+              "kind": "number",
+              "normalized": 31.0,
+              "raw": "31",
+              "start": 955816
+            },
+            {
+              "end": 955824,
+              "kind": "number",
+              "normalized": 2020.0,
+              "raw": "2020",
+              "start": 955820
+            },
+            {
+              "end": 956037,
+              "kind": "number",
+              "normalized": 225.0,
+              "raw": "225",
+              "start": 956034
+            },
+            {
+              "end": 956889,
+              "kind": "number",
+              "normalized": 226.0,
+              "raw": "226",
+              "start": 956886
+            }
+          ],
           "char_count": 3337,
           "end": 957200,
           "labels": [
@@ -4768,11 +10110,60 @@
               "start": 984278
             },
             {
+              "end": 984410,
+              "kind": "number",
+              "normalized": 51.0,
+              "raw": "51",
+              "start": 984408
+            },
+            {
+              "end": 984418,
+              "kind": "number",
+              "normalized": 52.0,
+              "raw": "52",
+              "start": 984416
+            },
+            {
+              "end": 984453,
+              "kind": "number",
+              "normalized": 10019.0,
+              "raw": "10019",
+              "start": 984448
+            },
+            {
+              "end": 984459,
+              "kind": "number",
+              "normalized": 8.0,
+              "raw": "8",
+              "start": 984458
+            },
+            {
+              "end": 984462,
+              "kind": "number",
+              "normalized": 30.0,
+              "raw": "30",
+              "start": 984460
+            },
+            {
+              "end": 984633,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 984632
+            },
+            {
               "end": 984969,
               "kind": "number",
               "normalized": 1.3,
               "raw": "1.3",
               "start": 984966
+            },
+            {
+              "end": 985828,
+              "kind": "number",
+              "normalized": 6.0,
+              "raw": "6",
+              "start": 985827
             },
             {
               "end": 986671,
@@ -4829,11 +10220,81 @@
               "start": 1429393
             },
             {
+              "end": 1427004,
+              "kind": "number",
+              "normalized": 108.0,
+              "raw": "108",
+              "start": 1427001
+            },
+            {
+              "end": 1427550,
+              "kind": "number",
+              "normalized": 109.0,
+              "raw": "109",
+              "start": 1427547
+            },
+            {
+              "end": 1427604,
+              "kind": "number",
+              "normalized": 15.0,
+              "raw": "15",
+              "start": 1427602
+            },
+            {
+              "end": 1427610,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 1427606
+            },
+            {
+              "end": 1427654,
+              "kind": "number",
+              "normalized": 427.0,
+              "raw": "427",
+              "start": 1427651
+            },
+            {
+              "end": 1427662,
+              "kind": "number",
+              "normalized": 12.0,
+              "raw": "12",
+              "start": 1427660
+            },
+            {
+              "end": 1427947,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 1427946
+            },
+            {
+              "end": 1428199,
+              "kind": "number",
+              "normalized": 10.0,
+              "raw": "10",
+              "start": 1428197
+            },
+            {
+              "end": 1428205,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 1428201
+            },
+            {
               "end": 1428785,
               "kind": "number",
               "normalized": 0.01,
               "raw": "0.01",
               "start": 1428781
+            },
+            {
+              "end": 1429269,
+              "kind": "number",
+              "normalized": 262.0,
+              "raw": "262",
+              "start": 1429266
             },
             {
               "end": 1429399,
@@ -4848,6 +10309,34 @@
               "normalized": 2.884,
               "raw": "2.884",
               "start": 1429427
+            },
+            {
+              "end": 1430023,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 1430022
+            },
+            {
+              "end": 1430172,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 1430171
+            },
+            {
+              "end": 1430313,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 1430312
+            },
+            {
+              "end": 1430440,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 1430439
             }
           ],
           "char_count": 3505,
@@ -4883,11 +10372,74 @@
               "start": 1442506
             },
             {
+              "end": 1440278,
+              "kind": "number",
+              "normalized": 3.0,
+              "raw": "3",
+              "start": 1440277
+            },
+            {
+              "end": 1440735,
+              "kind": "number",
+              "normalized": 4.0,
+              "raw": "4",
+              "start": 1440734
+            },
+            {
+              "end": 1440834,
+              "kind": "number",
+              "normalized": 15.0,
+              "raw": "15",
+              "start": 1440832
+            },
+            {
+              "end": 1440840,
+              "kind": "number",
+              "normalized": 2021.0,
+              "raw": "2021",
+              "start": 1440836
+            },
+            {
+              "end": 1440888,
+              "kind": "number",
+              "normalized": 427.0,
+              "raw": "427",
+              "start": 1440885
+            },
+            {
+              "end": 1440896,
+              "kind": "number",
+              "normalized": 12.0,
+              "raw": "12",
+              "start": 1440894
+            },
+            {
+              "end": 1441163,
+              "kind": "number",
+              "normalized": 1.0,
+              "raw": "1",
+              "start": 1441162
+            },
+            {
+              "end": 1441257,
+              "kind": "number",
+              "normalized": 2.0,
+              "raw": "2",
+              "start": 1441256
+            },
+            {
               "end": 1441925,
               "kind": "number",
               "normalized": 0.01,
               "raw": "0.01",
               "start": 1441921
+            },
+            {
+              "end": 1442382,
+              "kind": "number",
+              "normalized": 262.0,
+              "raw": "262",
+              "start": 1442379
             },
             {
               "end": 1442512,
@@ -4922,7 +10474,7 @@
       ],
       "reduction_ratio": 0.04090914017977394,
       "source_chars": 1476076,
-      "source_path": "/var/folders/1f/r5bjcbkj3yg2dp6m86wm0kf40000gn/T/opencode/eqi-124-raw-full/0001193125-21-318592-primary.txt",
+      "source_path": "0001193125-21-318592-primary.txt",
       "source_sha256": "74409c1dee5f41b62591a222e8c1ca282346c1d91ff1cdfcc1c20e2f86863af5",
       "window_radius": 900
     }

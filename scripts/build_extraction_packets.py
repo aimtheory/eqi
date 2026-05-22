@@ -104,8 +104,8 @@ _ANCHORS: tuple[AnchorPattern, ...] = (
     AnchorPattern("merger_trap", "merger consideration", re.compile(r"\bmerger\s+consideration\b", re.I), 100),
 )
 
-_MONEY_RE = re.compile(r"\$\s*\d{1,3}(?:,\d{3})*(?:\.\d+)?|\$\s*\d+(?:\.\d+)?", re.I)
-_NUMBER_RE = re.compile(r"(?<![A-Za-z])\d{1,3}(?:,\d{3})+(?:\.\d+)?|(?<![A-Za-z])\d+\.\d+")
+_MONEY_RE = re.compile(r"\$\s*\d+(?:,\d{3})*(?:\.\d+)?", re.I)
+_NUMBER_RE = re.compile(r"(?<![A-Za-z])\d+(?:,\d{3})*(?:\.\d+)?")
 _PERCENT_RE = re.compile(r"\d+(?:\.\d+)?\s*%")
 _TABLEISH_RE = re.compile(
     r"\b(?:calculation\s+of\s+(?:registration|filing)\s+fee|amount\s+registered|"
@@ -134,7 +134,7 @@ def build_packets_for_file(
     packet_chars = sum(packet.char_count for packet in packets)
     return FilingPacketResult(
         accession=resolved_accession,
-        source_path=str(source_path),
+        source_path=source_path.name,
         source_chars=len(text),
         source_sha256=_sha256(text),
         window_radius=window_radius,
