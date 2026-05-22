@@ -242,6 +242,24 @@ def test_invalid_citation_does_not_count_as_accepted_control() -> None:
     assert "unsupported_citation" in evaluation["candidate_results"][0]["findings"]
 
 
+def test_missing_source_document_keeps_candidate_unsupported() -> None:
+    text = "Cover page: We are offering 1,100,000 shares of common stock."
+    normalized = {"kind": "integer", "value": 1_100_000, "unit": "shares"}
+    candidate = _candidate(text, "1,100,000", normalized=normalized)
+    del candidate["citation"]["source_document"]
+
+    evaluation = eval_module.evaluate_candidate_artifact(
+        _packet_artifact(text),
+        _control_artifact([_control_item(text, "1,100,000", normalized=normalized)]),
+        _candidate_artifact([candidate]),
+    )
+
+    assert evaluation["metrics"]["correct_accepts"] == 0
+    assert evaluation["metrics"]["missed_accepts"] == 1
+    assert evaluation["metrics"]["unsupported_citations"] == 1
+    assert evaluation["candidate_results"][0]["citation"]["reason"] == "missing source_document"
+
+
 def test_prompt_payload_omits_control_adjudication_metadata() -> None:
     text = "Cover page: We are offering 1,100,000 shares of common stock."
     prompt = eval_module.build_prompt_payload(

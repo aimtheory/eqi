@@ -138,5 +138,15 @@ to `scripts/evaluate_small_model_extraction.py --model-output`.
 
 ```bash
 uv run --with pytest python -m pytest tests/test_evaluate_small_model_extraction.py -q
-# 6 passed
+# 8 passed
+
+uv run --with pytest python -m pytest \
+  tests/test_evaluate_small_model_extraction.py \
+  tests/test_build_extraction_packets.py \
+  tests/test_build_extraction_control_set.py -q
+# 18 passed
+
+qf verify
+# state: verified
+# verified_sha: 6524c096b4e2ac30b519fdf1b08b036d120b0a2d
 ```

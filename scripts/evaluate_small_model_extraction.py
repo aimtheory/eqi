@@ -557,8 +557,21 @@ def _check_citation(candidate: dict[str, Any], packet_index: dict[str, dict[str,
         observed = packet_text[start - packet_start : end - packet_start]
         if observed != text:
             return CitationCheck(False, str(packet["packet_id"]), start, end, text, "citation text mismatch", source_document)
+        expected_source = _expected_source_document(packet, packet_index)
+        if source_document is None:
+            return CitationCheck(False, str(packet["packet_id"]), start, end, text, "missing source_document", source_document)
+        if expected_source and source_document != expected_source:
+            return CitationCheck(False, str(packet["packet_id"]), start, end, text, "source_document mismatch", source_document)
         return CitationCheck(True, str(packet["packet_id"]), start, end, text, "citation validated", source_document)
     return CitationCheck(False, packet_id, start, end, text, "source offsets outside cited packets", source_document)
+
+
+def _expected_source_document(packet: dict[str, Any], packet_index: dict[str, dict[str, Any]]) -> str | None:
+    source_map = packet_index.get("source_by_packet_id", {})
+    if not isinstance(source_map, dict):
+        return None
+    value = source_map.get(str(packet["packet_id"]))
+    return value if isinstance(value, str) and value else None
 
 
 def _candidate_packets(
