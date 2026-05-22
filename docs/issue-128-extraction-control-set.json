@@ -229,13 +229,13 @@
     {
       "accession": "0001493152-26-018973",
       "decision": "accept",
-      "item_id": "sanara_2026_convertible_underlying_shares",
+      "item_id": "microvision_2026_convertible_underlying_shares",
       "normalized": {
         "kind": "integer",
         "unit": "shares",
         "value": 61315970
       },
-      "rationale": "Prospectus states shares offered are issuable pursuant to the Convertible Notes.",
+      "rationale": "MicroVision prospectus states shares offered are issuable pursuant to the Convertible Notes.",
       "raw_value": "61,315,970",
       "source": {
         "char_count": 69994,
@@ -255,13 +255,13 @@
     {
       "accession": "0001493152-26-018973",
       "decision": "accept",
-      "item_id": "sanara_2026_issuer_outstanding",
+      "item_id": "microvision_2026_issuer_outstanding",
       "normalized": {
         "kind": "integer",
         "unit": "shares",
         "value": 326982727
       },
-      "rationale": "Prospectus states common stock outstanding as of April 20, 2026.",
+      "rationale": "MicroVision prospectus states common stock outstanding as of April 20, 2026.",
       "raw_value": "326,982,727",
       "source": {
         "char_count": 69994,
@@ -281,9 +281,9 @@
     {
       "accession": "0001493152-26-018973",
       "decision": "abstain",
-      "item_id": "sanara_2026_warrant_underlying_absent",
+      "item_id": "microvision_2026_warrant_underlying_absent",
       "normalized": null,
-      "rationale": "This control filing supports convertible underlying shares, not a distinct exact warrant-underlying share count.",
+      "rationale": "This MicroVision control filing supports convertible underlying shares, not a distinct exact warrant-underlying share count.",
       "raw_value": null,
       "source": {
         "char_count": 69994,

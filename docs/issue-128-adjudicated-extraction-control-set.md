@@ -68,8 +68,8 @@ The following controls are span-backed and suitable for exact-match small-model 
 - Sanara 2021 offering shares: `1,100,000`.
 - Sanara 2021 price per share: `$ 25.00` normalized to USD `25.0` per share.
 - Sanara 2021 gross proceeds: `$ 27,500,000.00` normalized to USD `27,500,000.0`.
-- MicroVision/Sanara 2026 convertible underlying shares: `61,315,970`.
-- MicroVision/Sanara 2026 issuer shares outstanding: `326,982,727`.
+- MicroVision 2026 convertible underlying shares: `61,315,970`.
+- MicroVision 2026 issuer shares outstanding: `326,982,727`.
 
 ## Reject/trap controls
 
@@ -85,7 +85,7 @@ These values are present in source spans but should be rejected for EQI dilution
 These are explicit abstentions:
 
 - Smithfield `registration_capacity.maximum_aggregate_offering_price`: the previously curated `$1,080,540,000` fee-table aggregate is not present in the cached primary text source.
-- MicroVision/Sanara 2026 `warrant.underlying_shares`: the filing supports convertible underlying shares, not a distinct exact warrant-underlying share count.
+- MicroVision 2026 `warrant.underlying_shares`: the filing supports convertible underlying shares, not a distinct exact warrant-underlying share count.
 - Merger proxy `extraction.eqi_dilution_fields`: EQI dilution fields should remain empty for this negative-control merger/proxy filing.
 
 ## Scoring guidance for the small model
@@ -102,5 +102,5 @@ Small-model output should be scored as follows:
 
 ```bash
 uv run --with pytest python -m pytest tests/test_build_extraction_control_set.py -q
-# 3 passed
+# 4 passed
 ```
