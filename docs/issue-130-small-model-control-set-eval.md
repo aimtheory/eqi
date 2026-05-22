@@ -148,5 +148,5 @@ uv run --with pytest python -m pytest \
 
 qf verify
 # state: verified
-# verified_sha: 6524c096b4e2ac30b519fdf1b08b036d120b0a2d
+# verified SHA recorded by qf receipts
 ```
