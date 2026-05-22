@@ -189,4 +189,7 @@ uv run --with pytest python -m pytest tests/test_evaluate_small_model_candidate_
 
 uv run python -m py_compile scripts/evaluate_small_model_candidate_classification.py
 # passed
+
+qf verify
+# state: verified
 ```

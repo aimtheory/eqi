@@ -44,6 +44,21 @@ _PROPOSE_DECISIONS = {"propose", "accept", "match"}
 _REJECT_DECISIONS = {"reject"}
 _ABSTAIN_DECISIONS = {"abstain", "no_candidate", "no_value"}
 _ALL_DECISIONS = _PROPOSE_DECISIONS | _REJECT_DECISIONS | _ABSTAIN_DECISIONS
+_FORBIDDEN_MODEL_VALUE_FIELDS = {
+    "raw",
+    "raw_value",
+    "normalized",
+    "value",
+    "kind",
+    "span",
+    "citation",
+    "start",
+    "end",
+    "packet_id",
+    "source_document",
+    "source_start",
+    "source_end",
+}
 
 
 @dataclass(frozen=True)
@@ -378,6 +393,9 @@ def validate_classification_artifact(artifact: dict[str, Any]) -> list[str]:
             continue
         if not isinstance(classification.get("candidate_id"), str) or not classification.get("candidate_id"):
             errors.append(f"classification {index} missing candidate_id")
+        forbidden_fields = sorted(_FORBIDDEN_MODEL_VALUE_FIELDS.intersection(classification))
+        if forbidden_fields:
+            errors.append(f"classification {index} includes forbidden model-supplied field(s): {', '.join(forbidden_fields)}")
         decision = _decision_value(classification)
         if decision not in _ALL_DECISIONS:
             errors.append(f"classification {index} invalid decision {decision!r}")
@@ -608,7 +626,7 @@ def _matching_reject(candidate: dict[str, Any], controls: Sequence[dict[str, Any
             continue
         if candidate["accession"] != item["accession"]:
             continue
-        if _candidate_value_matches_control(candidate, item):
+        if _candidate_matches_control_span(candidate, item) and _normalized_matches(candidate.get("normalized"), item.get("normalized")):
             return item
     return None
 
@@ -660,7 +678,14 @@ def _candidate_matches_control_span(candidate: dict[str, Any], item: dict[str, A
     span = item.get("span")
     if not isinstance(span, dict):
         return False
-    return candidate["start"] == span.get("start") and candidate["end"] == span.get("end") and candidate["raw"] == span.get("text")
+    source = item.get("source")
+    source_document = source.get("document") if isinstance(source, dict) else None
+    return (
+        candidate["source_document"] == source_document
+        and candidate["start"] == span.get("start")
+        and candidate["end"] == span.get("end")
+        and candidate["raw"] == span.get("text")
+    )
 
 
 def _candidate_value_matches_control(candidate: dict[str, Any], item: dict[str, Any]) -> bool:

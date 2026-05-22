@@ -215,6 +215,64 @@ def test_reject_trap_proposal_and_correct_reject_are_scored_separately() -> None
     assert rejected["control_results"][0]["status"] == "trap_avoided"
 
 
+def test_reject_trap_requires_exact_control_span_not_just_same_value() -> None:
+    text = "Assumed midpoint $25.00 appears first. Later unrelated $25.00 appears."
+    accession = "0000000000-00-000001"
+    packet_id = f"{accession}-p001"
+    first_start = text.index("$25.00")
+    second_start = text.rindex("$25.00")
+    packets = {
+        "schema": "eqi.extraction_packets.v1",
+        "summary": {"filings": 1, "packets": 1},
+        "filings": [
+            {
+                "accession": accession,
+                "source_path": f"{accession}-primary.txt",
+                "source_chars": len(text),
+                "source_sha256": eval_module._sha256(text),
+                "packets": [
+                    {
+                        "packet_id": packet_id,
+                        "accession": accession,
+                        "labels": ["offering_terms"],
+                        "triggers": ["assumed midpoint"],
+                        "start": 0,
+                        "end": len(text),
+                        "char_count": len(text),
+                        "priority_score": 1,
+                        "tableish": False,
+                        "text_sha256": eval_module._sha256(text),
+                        "text": text,
+                        "candidate_numbers": [
+                            {"raw": "$25.00", "normalized": 25.0, "kind": "money", "start": first_start, "end": first_start + 6},
+                            {"raw": "$25.00", "normalized": 25.0, "kind": "money", "start": second_start, "end": second_start + 6},
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    second_candidate_id = eval_module._candidate_id(packet_id, second_start, second_start + 6, "money")
+    trap = _control_item(
+        text,
+        "$25.00",
+        decision="reject",
+        target_field="negative_control.assumed_midpoint",
+        item_id="midpoint_trap",
+        normalized={"kind": "money", "value": 25.0, "currency": "USD"},
+    )
+
+    evaluation = eval_module.evaluate_classification_artifact(
+        packets,
+        _control_artifact([trap]),
+        _classification_artifact([_classification(second_candidate_id, "offering.price_per_share")]),
+    )
+
+    assert evaluation["metrics"]["false_positives_on_reject_traps"] == 0
+    assert evaluation["metrics"]["unsupported_classifications"] == 1
+    assert evaluation["control_results"][0]["status"] == "trap_avoided"
+
+
 def test_abstain_control_is_respected_by_omission_and_violated_by_proposal() -> None:
     text = "No fee table aggregate appears here; only unrelated $100 appears."
     packets = _packet_artifact(text, [("$100", 100.0, "money")])
@@ -285,6 +343,28 @@ def test_malformed_classification_json_fails_closed() -> None:
         assert "missing numeric confidence" in message
     else:
         raise AssertionError("expected malformed classification artifact to fail")
+
+
+def test_model_supplied_spans_or_values_fail_closed() -> None:
+    text = "Cover page: We are offering 1,100,000 shares."
+    packets = _packet_artifact(text, [("1,100,000", 1_100_000, "number")])
+    classification = _classification(_candidate_id(packets, "1,100,000"), "offering.shares_offered")
+    classification["raw_value"] = "1,100,000"
+    classification["citation"] = {"start": 28, "end": 37}
+
+    try:
+        eval_module.evaluate_classification_artifact(
+            packets,
+            _control_artifact([]),
+            _classification_artifact([classification]),
+        )
+    except ValueError as exc:
+        message = str(exc)
+        assert "forbidden model-supplied field" in message
+        assert "raw_value" in message
+        assert "citation" in message
+    else:
+        raise AssertionError("expected model-supplied spans/values to fail")
 
 
 def test_committed_packet_artifact_builds_candidate_prompt() -> None:
