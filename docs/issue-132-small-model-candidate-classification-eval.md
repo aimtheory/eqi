@@ -185,11 +185,19 @@ thousand mostly irrelevant numbers at once.
 
 ```bash
 uv run --with pytest python -m pytest tests/test_evaluate_small_model_candidate_classification.py -q
-# 8 passed
+# 10 passed
+
+uv run --with pytest python -m pytest \
+  tests/test_evaluate_small_model_candidate_classification.py \
+  tests/test_evaluate_small_model_extraction.py \
+  tests/test_build_extraction_packets.py \
+  tests/test_build_extraction_control_set.py -q
+# 28 passed
 
 uv run python -m py_compile scripts/evaluate_small_model_candidate_classification.py
 # passed
 
 qf verify
 # state: verified
+# verified SHA recorded by qf receipts
 ```
