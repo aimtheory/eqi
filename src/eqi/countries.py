@@ -89,6 +89,63 @@ COUNTRY_CODE_ALIASES = {
 for _code, _name in COUNTRY_NAME_BY_CODE.items():
     COUNTRY_CODE_ALIASES.setdefault(_name.lower(), _code)
 
+US_STATE_NAME_BY_CODE = {
+    "AL": "Alabama",
+    "AK": "Alaska",
+    "AZ": "Arizona",
+    "AR": "Arkansas",
+    "CA": "California",
+    "CO": "Colorado",
+    "CT": "Connecticut",
+    "DE": "Delaware",
+    "DC": "District of Columbia",
+    "FL": "Florida",
+    "GA": "Georgia",
+    "HI": "Hawaii",
+    "ID": "Idaho",
+    "IL": "Illinois",
+    "IN": "Indiana",
+    "IA": "Iowa",
+    "KS": "Kansas",
+    "KY": "Kentucky",
+    "LA": "Louisiana",
+    "ME": "Maine",
+    "MD": "Maryland",
+    "MA": "Massachusetts",
+    "MI": "Michigan",
+    "MN": "Minnesota",
+    "MS": "Mississippi",
+    "MO": "Missouri",
+    "MT": "Montana",
+    "NE": "Nebraska",
+    "NV": "Nevada",
+    "NH": "New Hampshire",
+    "NJ": "New Jersey",
+    "NM": "New Mexico",
+    "NY": "New York",
+    "NC": "North Carolina",
+    "ND": "North Dakota",
+    "OH": "Ohio",
+    "OK": "Oklahoma",
+    "OR": "Oregon",
+    "PA": "Pennsylvania",
+    "RI": "Rhode Island",
+    "SC": "South Carolina",
+    "SD": "South Dakota",
+    "TN": "Tennessee",
+    "TX": "Texas",
+    "UT": "Utah",
+    "VT": "Vermont",
+    "VA": "Virginia",
+    "WA": "Washington",
+    "WV": "West Virginia",
+    "WI": "Wisconsin",
+    "WY": "Wyoming",
+}
+US_STATE_NAME_ALIASES = {
+    name.lower(): code for code, name in US_STATE_NAME_BY_CODE.items()
+}
+
 
 def _country_key(value: str) -> str:
     return " ".join(
@@ -115,3 +172,17 @@ def normalize_country(value: str | None) -> Country | None:
     if not code:
         return None
     return Country(code=code, name=COUNTRY_NAME_BY_CODE[code])
+
+
+def normalize_sec_hq_country(value: str | None) -> Country | None:
+    if not value:
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    if (
+        raw.upper() in US_STATE_NAME_BY_CODE
+        or _country_key(raw) in US_STATE_NAME_ALIASES
+    ):
+        return Country(code="US", name=COUNTRY_NAME_BY_CODE["US"])
+    return normalize_country(raw)

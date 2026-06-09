@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any
 
-from eqi.countries import normalize_country
+from eqi.countries import COUNTRY_NAME_BY_CODE, normalize_sec_hq_country
 from eqi.sec_client import CompanySnapshot, SecClient
 
 
@@ -30,13 +30,19 @@ class CompanyService:
         if not q:
             return []
 
-        counts: dict[str, dict[str, Any]] = {}
+        counts: dict[str, dict[str, Any]] = {
+            code: {"code": code, "name": name, "count": 0}
+            for code, name in COUNTRY_NAME_BY_CODE.items()
+        }
         for snapshot in self._sec_client.cached_company_snapshots():
-            country = normalize_country(snapshot.get("hq_country"))
+            country = normalize_sec_hq_country(snapshot.get("hq_country"))
             if country is None:
                 continue
             key = country.code
-            entry = counts.setdefault(key, {"code": country.code, "name": country.name, "count": 0})
+            entry = counts.setdefault(
+                key,
+                {"code": country.code, "name": country.name, "count": 0},
+            )
             entry["count"] = int(entry["count"]) + 1
 
         matches = [
