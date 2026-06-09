@@ -1,0 +1,16 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: eqi
+spec:
+  template:
+    spec:
+      containers:
+        - name: eqi
+          env:
+            - name: EQI_ENABLE_TRADING_SUSPENSIONS_WATCHER
+              value: "true"
+            - name: EQI_TRADING_SUSPENSIONS_POLL_INTERVAL_SECONDS
+              value: "300"
+            - name: EQI_TRADING_SUSPENSIONS_WINDOW_DAYS
+              value: "14"

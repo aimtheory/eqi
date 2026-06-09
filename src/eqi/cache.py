@@ -169,6 +169,31 @@ class CacheStore:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sec_trading_suspensions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_key TEXT UNIQUE NOT NULL,
+                source TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                symbol TEXT,
+                cik TEXT,
+                company_name TEXT NOT NULL,
+                release_no TEXT,
+                order_url TEXT,
+                source_url TEXT,
+                effective_at INTEGER NOT NULL,
+                observed_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                reason_code TEXT NOT NULL,
+                reason_text TEXT NOT NULL,
+                mapping_confidence TEXT NOT NULL,
+                raw_payload_sha256 TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """
+        )
         # Auth/account tables live alongside the cache and event store for now.
         conn.execute(
             """
@@ -216,6 +241,12 @@ class CacheStore:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_documents_status ON filing_documents(status)")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_filing_documents_next_retry_at ON filing_documents(next_retry_at)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sec_trading_suspensions_symbol ON sec_trading_suspensions(symbol, effective_at DESC)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sec_trading_suspensions_current ON sec_trading_suspensions(expires_at DESC, effective_at DESC)"
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id)")
@@ -2452,6 +2483,106 @@ class CacheStore:
                 "extracted_facts_json": extracted_facts_json,
             }
         )
+
+    def upsert_sec_trading_suspension(self, event: dict[str, Any]) -> bool:
+        """Upsert an SEC trading suspension row.
+
+        Returns True when a new row is inserted, False when an existing source event
+        is refreshed.
+        """
+        event_key = str(event.get("event_key") or "").strip()
+        if not event_key:
+            return False
+        existing = self._conn.execute(
+            "SELECT 1 FROM sec_trading_suspensions WHERE event_key = ? LIMIT 1",
+            (event_key,),
+        ).fetchone()
+        now = int(time.time())
+        self._write(
+            """
+            INSERT INTO sec_trading_suspensions (
+                event_key,
+                source,
+                source_id,
+                symbol,
+                cik,
+                company_name,
+                release_no,
+                order_url,
+                source_url,
+                effective_at,
+                observed_at,
+                expires_at,
+                reason_code,
+                reason_text,
+                mapping_confidence,
+                raw_payload_sha256,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(event_key) DO UPDATE SET
+                observed_at = excluded.observed_at,
+                expires_at = excluded.expires_at,
+                reason_text = excluded.reason_text,
+                mapping_confidence = excluded.mapping_confidence,
+                raw_payload_sha256 = excluded.raw_payload_sha256,
+                updated_at = excluded.updated_at
+            """,
+            (
+                event_key,
+                event.get("source") or "sec",
+                event.get("source_id") or event_key,
+                event.get("symbol"),
+                event.get("cik"),
+                event.get("company_name") or "",
+                event.get("release_no"),
+                event.get("order_url"),
+                event.get("source_url"),
+                int(event.get("effective_at") or now),
+                int(event.get("observed_at") or now),
+                int(event.get("expires_at") or now),
+                event.get("reason_code") or "H10",
+                event.get("reason_text") or "",
+                event.get("mapping_confidence") or "unmapped",
+                event.get("raw_payload_sha256") or "",
+                now,
+                now,
+            ),
+        )
+        return existing is None
+
+    def list_sec_trading_suspensions(
+        self,
+        *,
+        since_epoch: int | None = None,
+        current_only: bool = False,
+        now_epoch: int | None = None,
+        symbols: list[str] | None = None,
+        after_id: int = 0,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        where = ["id > ?"]
+        params: list[Any] = [int(after_id)]
+        if since_epoch is not None:
+            where.append("effective_at >= ?")
+            params.append(int(since_epoch))
+        if current_only:
+            where.append("expires_at >= ?")
+            params.append(int(time.time()) if now_epoch is None else int(now_epoch))
+        if symbols:
+            normalized = [s.strip().upper() for s in symbols if s.strip()]
+            if normalized:
+                where.append("symbol IN ({})".format(",".join(["?"] * len(normalized))))
+                params.extend(normalized)
+        query = (
+            "SELECT * FROM sec_trading_suspensions WHERE "
+            + " AND ".join(where)
+            + " ORDER BY effective_at DESC, id DESC LIMIT ?"
+        )
+        params.append(max(1, int(limit)))
+        rows = self._conn.execute(query, params).fetchall()
+        return [dict(row) for row in rows]
 
     def list_filing_events(
         self,

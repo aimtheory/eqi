@@ -24,6 +24,7 @@ patches:
   - path: patches/nodeport-eqi.yaml
   - path: patches/sync-wave-eqi.yaml
   - path: patches/enable-filings-watcher.yaml
+  - path: patches/enable-trading-suspensions-watcher.yaml
   - path: patches/enable-backfill.yaml
   - path: patches/enable-filing-doc-cache.yaml
   - path: patches/persist-eqi-data.yaml

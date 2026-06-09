@@ -8,6 +8,7 @@ EQI uses the SEC EDGAR public data APIs:
 - `https://www.sec.gov/files/company_tickers.json` (ticker → CIK mapping)
 - `https://data.sec.gov/submissions/CIK##########.json` (company metadata)
 - `https://data.sec.gov/api/xbrl/companyfacts/CIK##########.json` (XBRL facts)
+- `https://www.sec.gov/enforcement-litigation/trading-suspensions/rss` (SEC trading suspension orders)
 
 Shares are derived from the latest available XBRL facts across tags:
 - Outstanding: `dei:EntityCommonStockSharesOutstanding`, `us-gaap:CommonStockSharesOutstanding`
@@ -24,6 +25,10 @@ All configuration is via environment variables:
 - `EQI_ENABLE_FILING_WATCHER` (default: `false`; staging enables this)
 - `EQI_EDGAR_POLL_INTERVAL_SECONDS` (default: `1`)
 - `EQI_EDGAR_ATOM_COUNT` (default: `100`)
+- `EQI_ENABLE_TRADING_SUSPENSIONS_WATCHER` (default: `false`; staging enables this)
+- `EQI_TRADING_SUSPENSIONS_POLL_INTERVAL_SECONDS` (default: `300`)
+- `EQI_TRADING_SUSPENSIONS_WINDOW_DAYS` (default: `14`; H10 suspension expiry window exposed to consumers)
+- `EQI_TRADING_SUSPENSIONS_RSS_URL` (default: SEC trading suspensions RSS URL)
 - `EQI_BACKFILL_ON_START` (default: `false`; staging enables this)
 - `EQI_BACKFILL_DAYS` (default: `7`)
 - `EQI_BACKFILL_MAX_EVENTS` (default: `2000`)
@@ -68,6 +73,8 @@ uvicorn eqi.main:app --reload
 - `GET /api/v1/filings/after?after_id=0&limit=250`
 - `GET /api/v1/filings/stream` (SSE)
 - `POST /api/v1/filings/poll` (one-shot poll; useful for PR previews)
+- `GET /api/v1/trading-suspensions?window=14d&current=false&symbols=ALPH&limit=100`
+- `POST /api/v1/trading-suspensions/poll` (one-shot SEC suspension poll; useful for previews/manual testing)
 - `POST /api/v1/admin/backfill` (bounded historical repair/backfill; accepts `start_date`, `end_date`, `resume`, and `max_months`)
 - `POST /api/v1/admin/reconcile` (scheduled daily T+1 + rolling repair reconciliation)
 - `GET /api/v1/hotlist?window=24h&limit=50&sort=newest|score`
@@ -75,6 +82,7 @@ uvicorn eqi.main:app --reload
 
 Notes:
 - `forms=` filters are treated as prefix matches by default (e.g., `S-1` matches `S-1/A`).
+- SEC trading suspensions are normalized as `reason_code=H10`. Rows without a deterministic ticker mapping are retained for audit with `symbol=null` and `mapping_confidence=unmapped`; engine consumers should only enforce rows with a symbol.
 
 ## EQI reconciliation and repair semantics
 EQI is the source of truth for EQI dilution-intelligence inputs. It retains live watcher events in the local append-only/PIT SQLite store and uses scheduled SEC daily-index reconciliation to prove and repair completeness. EQI does **not** harvest or replicate this data into `quantifai-engine` or any other foundational-data database.
