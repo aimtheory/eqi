@@ -82,7 +82,7 @@ uvicorn eqi.main:app --reload
 
 Notes:
 - `forms=` filters are treated as prefix matches by default (e.g., `S-1` matches `S-1/A`).
-- SEC trading suspensions are normalized as `reason_code=H10`. Rows without a deterministic ticker mapping are retained for audit with `symbol=null` and `mapping_confidence=unmapped`; engine consumers should only enforce rows with a symbol.
+- SEC trading suspensions are normalized as `reason_code=H10`. The watcher enriches RSS rows with linked SEC order PDF text when available and maps only explicit ticker evidence, including parenthesized symbols, `Trading Symbol:` labels, and exchange-symbol prose such as "under the symbol". Rows without deterministic ticker evidence are retained for audit with `symbol=null` and `mapping_confidence=unmapped`; rows with multiple conflicting explicit symbols are retained with `mapping_confidence=ambiguous_symbol`. Engine consumers should only enforce rows with a symbol and `mapping_confidence=explicit_symbol`.
 
 ## EQI reconciliation and repair semantics
 EQI is the source of truth for EQI dilution-intelligence inputs. It retains live watcher events in the local append-only/PIT SQLite store and uses scheduled SEC daily-index reconciliation to prove and repair completeness. EQI does **not** harvest or replicate this data into `quantifai-engine` or any other foundational-data database.

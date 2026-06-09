@@ -5,7 +5,7 @@ quick_check:
   command: |
     touched="${QF_TOUCHED_FILES:-${QF_CHANGED_FILES:-}}"
     if printf '%s\n' "$touched" | grep -Eq '(^|/)tests/|\.py$'; then
-      exec uv run --with pytest --with build python -m pytest tests/test_financing_terms_hydration.py tests/test_issuer_state_hydration.py tests/test_issuer_cash_hydration.py tests/test_scoring_shadow.py
+      exec uv run --extra dev pytest
     fi
     if printf '%s\n' "$touched" | grep -Eq '^k8s/'; then
       exec kubectl kustomize k8s/overlays/staging >/dev/null
@@ -14,7 +14,7 @@ quick_check:
 
 verify:
   command: |
-    uv run --with pytest --with build python -m pytest tests/test_financing_terms_hydration.py tests/test_issuer_state_hydration.py tests/test_issuer_cash_hydration.py tests/test_scoring_shadow.py
+    uv run --extra dev pytest
     kubectl kustomize k8s/overlays/staging >/dev/null
 
 acceptance:

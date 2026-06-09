@@ -5,10 +5,13 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
 import html
+from io import BytesIO
 import re
 import time
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 from xml.etree import ElementTree
+
+from pypdf import PdfReader
 
 from eqi.cache import CacheStore
 
@@ -17,14 +20,37 @@ SEC_TRADING_SUSPENSIONS_RSS_URL = "https://www.sec.gov/enforcement-litigation/tr
 SEC_TRADING_SUSPENSIONS_PAGE_URL = "https://www.sec.gov/enforcement-litigation/trading-suspensions?month=All&year=All"
 
 _TICKER_RE = re.compile(r"\(([A-Z][A-Z0-9.\-]{0,9})\)")
+_CIK_RE = re.compile(r"\bCIK(?:\s+No\.)?\s*(?:#|:)?\s*(\d{1,10})\b", re.IGNORECASE)
+_SYMBOL_LABEL_RE = re.compile(
+    r"(?i)\b(?:trading\s+symbol|ticker\s+symbol|stock\s+symbol)\s*(?:is|:)?\s*[\"'\u201c\u201d]?\s*([A-Z][A-Z0-9.\-]{0,9})"
+)
+_EXCHANGE_SYMBOL_RE = re.compile(
+    r"(?is)\b(?:listed|quoted|traded)\b.{0,160}?\b(?:under|with)\s+(?:the\s+)?symbol\s+[\"'\u201c\u201d]?\s*([A-Z][A-Z0-9.\-]{0,9})"
+)
 _RELEASE_RE = re.compile(r"\b(?:Release\s+No\.\s*)?(34-\d{4,})\b", re.IGNORECASE)
 _TAG_RE = re.compile(r"(?is)<[^>]+>")
 _ROW_RE = re.compile(r"(?is)<tr[^>]*>(.*?)</tr>")
 _CELL_RE = re.compile(r"(?is)<t[dh][^>]*>(.*?)</t[dh]>")
+_SYMBOL_STOPWORDS = {
+    "AMEX",
+    "CIK",
+    "COMMISSION",
+    "EXCHANGE",
+    "INC",
+    "LLC",
+    "LTD",
+    "NASDAQ",
+    "NYSE",
+    "ORDER",
+    "OTC",
+    "SEC",
+    "THE",
+}
 
 
 class SecTextClient(Protocol):
     def fetch_text(self, url: str, *, accept: str) -> str: ...
+    def fetch_bytes(self, url: str, *, accept: str) -> bytes: ...
 
 
 @dataclass(frozen=True)
@@ -40,6 +66,7 @@ class TradingSuspensionWatcher:
             text.encode("utf-8"),
             observed_at=now,
             suspension_window_days=self.suspension_window_days,
+            order_text_fetcher=lambda url: _fetch_order_pdf_text(sec, url),
         )
         inserted = 0
         for event in events:
@@ -73,6 +100,8 @@ def parse_sec_trading_suspensions_rss(
     observed_at: int,
     suspension_window_days: int,
     company_tickers: list[dict[str, Any]] | None = None,
+    order_text_by_url: dict[str, str] | None = None,
+    order_text_fetcher: Callable[[str], str] | None = None,
 ) -> list[dict[str, Any]]:
     root = ElementTree.fromstring(data.lstrip(b"\xef\xbb\xbf"))
     events: list[dict[str, Any]] = []
@@ -84,18 +113,31 @@ def parse_sec_trading_suspensions_rss(
         pub_date = _xml_text(item, "pubDate")
         text = " ".join(part for part in (title, description) if part)
         effective_at = _parse_rss_date(pub_date) or observed_at
-        events.extend(
-            _events_from_text(
-                text,
-                source_id_base=guid or link or title,
-                order_url=link,
-                source_url=SEC_TRADING_SUSPENSIONS_RSS_URL,
-                effective_at=effective_at,
-                observed_at=observed_at,
-                suspension_window_days=suspension_window_days,
-                company_tickers=company_tickers,
-            )
+        item_events = _events_from_text(
+            text,
+            source_id_base=guid or link or title,
+            order_url=link,
+            source_url=SEC_TRADING_SUSPENSIONS_RSS_URL,
+            effective_at=effective_at,
+            observed_at=observed_at,
+            suspension_window_days=suspension_window_days,
+            company_tickers=company_tickers,
         )
+        if _needs_order_enrichment(item_events):
+            order_text = _order_text_for_link(link, order_text_by_url, order_text_fetcher)
+            if order_text:
+                item_events = _events_from_text(
+                    text,
+                    mapping_text=" ".join(part for part in (text, order_text) if part),
+                    source_id_base=guid or link or title,
+                    order_url=link,
+                    source_url=SEC_TRADING_SUSPENSIONS_RSS_URL,
+                    effective_at=effective_at,
+                    observed_at=observed_at,
+                    suspension_window_days=suspension_window_days,
+                    company_tickers=company_tickers,
+                )
+        events.extend(item_events)
     return events
 
 
@@ -131,6 +173,7 @@ def parse_sec_trading_suspensions_html(
 def _events_from_text(
     text: str,
     *,
+    mapping_text: str | None = None,
     source_id_base: str,
     order_url: str,
     source_url: str,
@@ -140,9 +183,11 @@ def _events_from_text(
     company_tickers: list[dict[str, Any]] | None,
 ) -> list[dict[str, Any]]:
     cleaned = " ".join(html.unescape(text).split())
-    release_no = _first_match(_RELEASE_RE, cleaned)
+    mapped_text = " ".join(html.unescape(mapping_text or text).split())
+    release_no = _first_match(_RELEASE_RE, mapped_text) or _first_match(_RELEASE_RE, cleaned)
+    explicit_cik = _first_match(_CIK_RE, mapped_text)
     company_name = _company_name(cleaned)
-    mappings = _symbol_mappings(cleaned, company_name, company_tickers)
+    mappings = _symbol_mappings(mapped_text, company_name, company_tickers)
     if not mappings:
         mappings = [(None, None, "unmapped")]
     expires_at = effective_at + max(1, suspension_window_days) * 24 * 60 * 60
@@ -156,7 +201,7 @@ def _events_from_text(
                 "source": "sec",
                 "source_id": str(source_id),
                 "symbol": symbol,
-                "cik": cik,
+                "cik": cik or explicit_cik,
                 "company_name": company_name,
                 "release_no": release_no,
                 "order_url": order_url,
@@ -165,9 +210,9 @@ def _events_from_text(
                 "observed_at": observed_at,
                 "expires_at": expires_at,
                 "reason_code": "H10",
-                "reason_text": cleaned,
+                "reason_text": mapped_text,
                 "mapping_confidence": confidence,
-                "raw_payload_sha256": hashlib.sha256(cleaned.encode("utf-8")).hexdigest(),
+                "raw_payload_sha256": hashlib.sha256(mapped_text.encode("utf-8")).hexdigest(),
             }
         )
     return events
@@ -180,11 +225,12 @@ def _symbol_mappings(
 ) -> list[tuple[str | None, str | None, str]]:
     seen: set[str] = set()
     mappings: list[tuple[str | None, str | None, str]] = []
-    for match in _TICKER_RE.finditer(text):
-        symbol = match.group(1).strip().upper()
+    for symbol in _explicit_symbols(text):
         if symbol and symbol not in seen:
             seen.add(symbol)
             mappings.append((symbol, None, "explicit_symbol"))
+    if len(mappings) > 1:
+        return [(None, None, "ambiguous_symbol")]
     if mappings or not company_tickers:
         return mappings
     wanted = _normalize_name(company_name)
@@ -201,12 +247,44 @@ def _symbol_mappings(
     return mappings
 
 
+def _needs_order_enrichment(events: list[dict[str, Any]]) -> bool:
+    return not any(event.get("symbol") and event.get("mapping_confidence") == "explicit_symbol" for event in events)
+
+
+def _explicit_symbols(text: str) -> list[str]:
+    symbols: list[str] = []
+    for pattern in (_TICKER_RE, _SYMBOL_LABEL_RE, _EXCHANGE_SYMBOL_RE):
+        for match in pattern.finditer(text):
+            symbol = _clean_symbol(match.group(1))
+            if symbol and symbol not in symbols:
+                symbols.append(symbol)
+    return symbols
+
+
+def _clean_symbol(value: str) -> str | None:
+    symbol = value.strip().upper().strip(" \t\r\n\"'\u201c\u201d,;:")
+    symbol = symbol.rstrip(".")
+    if not symbol or symbol in _SYMBOL_STOPWORDS:
+        return None
+    if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,9}", symbol):
+        return None
+    return symbol
+
+
 def _company_name(text: str) -> str:
     value = re.sub(_RELEASE_RE, "", text)
     value = re.sub(r"(?i)\b(order of )?suspension of trading (for|of)?\b", "", value)
     value = re.sub(r"\([A-Z][A-Z0-9.\-]{0,9}\)", "", value)
     value = re.split(r"(?i)\bsee also\b|\brelease no\.\b|,", value)[0]
-    return " ".join(value.strip(" :-").split())
+    return _dedupe_repeated_phrase(" ".join(value.strip(" :-").split()))
+
+
+def _dedupe_repeated_phrase(value: str) -> str:
+    tokens = value.split()
+    midpoint = len(tokens) // 2
+    if midpoint > 0 and len(tokens) % 2 == 0 and tokens[:midpoint] == tokens[midpoint:]:
+        return " ".join(tokens[:midpoint])
+    return value
 
 
 def _normalize_name(value: str) -> str:
@@ -259,6 +337,35 @@ def _html_rows(data: bytes) -> list[dict[str, str]]:
             continue
         rows.append({headers[i]: cell for i, cell in enumerate(cells) if i < len(headers)})
     return rows
+
+
+def _order_text_for_link(
+    link: str,
+    order_text_by_url: dict[str, str] | None,
+    order_text_fetcher: Callable[[str], str] | None,
+) -> str:
+    if not link:
+        return ""
+    if order_text_by_url and link in order_text_by_url:
+        return order_text_by_url[link]
+    if order_text_fetcher is None:
+        return ""
+    try:
+        return order_text_fetcher(link)
+    except Exception:  # noqa: BLE001 - RSS rows remain auditable if enrichment fails.
+        return ""
+
+
+def _fetch_order_pdf_text(sec: SecTextClient, url: str) -> str:
+    if not url.lower().endswith(".pdf"):
+        return ""
+    data = sec.fetch_bytes(url, accept="application/pdf")
+    return extract_pdf_text(data)
+
+
+def extract_pdf_text(data: bytes) -> str:
+    reader = PdfReader(BytesIO(data))
+    return "\n".join(page.extract_text() or "" for page in reader.pages)
 
 
 def _clean_cell(value: str) -> str:
