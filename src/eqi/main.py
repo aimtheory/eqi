@@ -38,6 +38,7 @@ from eqi.rate_limiter import TokenBucketRateLimiter
 from eqi.reconciliation import CANONICAL_DILUTION_FORM_SCOPE, ReconciliationService
 from eqi.scoring import score_filing_event, score_hotlist_item
 from eqi.sec_client import SecClient
+from eqi.sec_suspensions import TradingSuspensionWatcher
 from eqi.service import CompanyService
 
 import logging
@@ -323,6 +324,7 @@ def create_app() -> FastAPI:
     watcher_stop = threading.Event()
     docs_stop = threading.Event()
     status_stop = threading.Event()
+    suspensions_stop = threading.Event()
 
     @app.on_event("startup")
     def initialize_cache_schema() -> None:
@@ -1049,7 +1051,57 @@ def create_app() -> FastAPI:
                     ),
                     reverse=True,
                 )
-            return {"window": window, "limit": limit, "sort": sort, "count": len(events), "events": events}
+        return {"window": window, "limit": limit, "sort": sort, "count": len(events), "events": events}
+
+    @app.get("/api/v1/trading-suspensions")
+    def get_trading_suspensions(
+        window: str = Query("14d"),
+        current: bool = Query(False),
+        after_id: int = Query(0, ge=0),
+        limit: int = Query(100, ge=1, le=1000),
+        symbols: list[str] | None = Query(None),
+        now: int | None = Query(None, ge=0),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        cache: CacheStore = Depends(get_cache),
+    ) -> dict[str, object]:
+        try:
+            window_seconds = parse_window_seconds(window)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid window") from exc
+        reference_now = int(time.time()) if now is None else int(now)
+        since_epoch = reference_now - window_seconds
+        norm_symbols = [s.strip().upper() for s in symbols] if symbols else None
+        events = cache.list_sec_trading_suspensions(
+            since_epoch=since_epoch,
+            current_only=current,
+            now_epoch=reference_now,
+            symbols=norm_symbols,
+            after_id=after_id,
+            limit=limit,
+        )
+        return {
+            "window": window,
+            "current": current,
+            "after_id": after_id,
+            "limit": limit,
+            "count": len(events),
+            "events": events,
+        }
+
+    @app.post("/api/v1/trading-suspensions/poll")
+    def poll_trading_suspensions(
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        settings: Settings = Depends(get_settings),
+        cache: CacheStore = Depends(get_cache),
+        sec: SecClient = Depends(get_sec_client),
+    ) -> dict[str, object]:
+        watcher = TradingSuspensionWatcher(
+            rss_url=settings.trading_suspensions_rss_url,
+            poll_interval_seconds=settings.trading_suspensions_poll_interval_seconds,
+            suspension_window_days=settings.trading_suspensions_window_days,
+        )
+        inserted = watcher.poll_once(sec=sec, cache=cache)
+        return {"inserted": inserted}
 
     @app.get("/api/v1/status")
     def get_status(
@@ -1118,6 +1170,10 @@ def create_app() -> FastAPI:
         last_poll_inserted = cache.get_state("watcher.last_poll_inserted")
         last_inserted_at = cache.get_state("watcher.last_inserted_at")
         last_poll_latest_updated_at = cache.get_state("watcher.last_poll_latest_updated_at")
+        suspension_last_poll_at = cache.get_state("sec_suspensions.last_poll_at")
+        suspension_last_poll_seen = cache.get_state("sec_suspensions.last_poll_seen")
+        suspension_last_poll_inserted = cache.get_state("sec_suspensions.last_poll_inserted")
+        suspension_last_error = cache.get_state("sec_suspensions.last_error")
         enrich_in_progress = cache.get_state("enrich.shares.in_progress")
         enrich_started_at = cache.get_state("enrich.shares.started_at")
         enrich_finished_at = cache.get_state("enrich.shares.finished_at")
@@ -1218,6 +1274,16 @@ def create_app() -> FastAPI:
                 "last_poll_inserted": last_poll_inserted,
                 "last_inserted_at": last_inserted_at,
                 "last_poll_latest_updated_at": last_poll_latest_updated_at,
+            },
+            "trading_suspensions": {
+                "enabled": bool(settings.enable_trading_suspensions_watcher),
+                "rss_url": settings.trading_suspensions_rss_url,
+                "poll_interval_seconds": float(settings.trading_suspensions_poll_interval_seconds),
+                "window_days": int(settings.trading_suspensions_window_days),
+                "last_poll_at": suspension_last_poll_at,
+                "last_poll_seen": suspension_last_poll_seen,
+                "last_poll_inserted": suspension_last_poll_inserted,
+                "last_error": suspension_last_error,
             },
             "shares_enrichment": {
                 "enabled": bool(settings.enable_shares_enrichment),
@@ -2093,6 +2159,32 @@ def create_app() -> FastAPI:
         thread.start()
         app.state.status_summary_refresher_thread = thread
 
+    @app.on_event("startup")
+    def start_trading_suspensions_watcher() -> None:
+        settings = load_settings()
+        if not settings.enable_trading_suspensions_watcher:
+            LOGGER.info("Trading suspensions watcher disabled (EQI_ENABLE_TRADING_SUSPENSIONS_WATCHER=false)")
+            return
+        watcher = TradingSuspensionWatcher(
+            rss_url=settings.trading_suspensions_rss_url,
+            poll_interval_seconds=settings.trading_suspensions_poll_interval_seconds,
+            suspension_window_days=settings.trading_suspensions_window_days,
+        )
+        LOGGER.info(
+            "Starting trading suspensions watcher (poll_interval_seconds=%s sec_rps=%s)",
+            settings.trading_suspensions_poll_interval_seconds,
+            settings.sec_rate_limit_rps,
+        )
+        thread = threading.Thread(
+            target=watcher.run,
+            args=(suspensions_stop,),
+            kwargs={"settings": settings},
+            name="eqi-trading-suspensions-watcher",
+            daemon=True,
+        )
+        thread.start()
+        app.state.trading_suspensions_watcher_thread = thread
+
     @app.on_event("shutdown")
     def stop_filings_watcher() -> None:
         watcher_stop.set()
@@ -2111,6 +2203,13 @@ def create_app() -> FastAPI:
     def stop_status_summary_refresher() -> None:
         status_stop.set()
         thread = getattr(app.state, "status_summary_refresher_thread", None)
+        if thread is not None:
+            thread.join(timeout=5)
+
+    @app.on_event("shutdown")
+    def stop_trading_suspensions_watcher() -> None:
+        suspensions_stop.set()
+        thread = getattr(app.state, "trading_suspensions_watcher_thread", None)
         if thread is not None:
             thread.join(timeout=5)
 

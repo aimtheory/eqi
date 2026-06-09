@@ -175,6 +175,50 @@ paths:
         '200':
           description: Recent filings
 
+  /trading-suspensions:
+    get:
+      summary: Get SEC trading suspension events
+      parameters:
+        - name: window
+          in: query
+          schema:
+            type: string
+            default: 14d
+        - name: current
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: after_id
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+        - name: symbols
+          in: query
+          schema:
+            type: array
+            items:
+              type: string
+      responses:
+        '200':
+          description: Trading suspension events
+
+  /trading-suspensions/poll:
+    post:
+      summary: Poll SEC trading suspensions RSS once
+      responses:
+        '200':
+          description: Poll result
+
   /hotlist:
     get:
       summary: Get hotlist of tickers by filing activity

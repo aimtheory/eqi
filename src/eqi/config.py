@@ -60,6 +60,10 @@ class Settings:
     price_feed_timeout_seconds: float = 10.0
     reconciliation_daily_lag_days: int = 1
     reconciliation_rolling_days: int = 30
+    enable_trading_suspensions_watcher: bool = False
+    trading_suspensions_poll_interval_seconds: float = 300.0
+    trading_suspensions_window_days: int = 14
+    trading_suspensions_rss_url: str = "https://www.sec.gov/enforcement-litigation/trading-suspensions/rss"
 
 
 def load_settings() -> Settings:
@@ -154,6 +158,18 @@ def load_settings() -> Settings:
     price_feed_timeout_seconds = float(os.getenv("EQI_PRICE_FEED_TIMEOUT_SECONDS", "10"))
     reconciliation_daily_lag_days = int(os.getenv("EQI_RECONCILIATION_DAILY_LAG_DAYS", "1"))
     reconciliation_rolling_days = int(os.getenv("EQI_RECONCILIATION_ROLLING_DAYS", "30"))
+    enable_trading_suspensions_watcher = os.getenv(
+        "EQI_ENABLE_TRADING_SUSPENSIONS_WATCHER",
+        "false",
+    ).strip().lower() in ("1", "true", "yes", "on")
+    trading_suspensions_poll_interval_seconds = float(
+        os.getenv("EQI_TRADING_SUSPENSIONS_POLL_INTERVAL_SECONDS", "300")
+    )
+    trading_suspensions_window_days = int(os.getenv("EQI_TRADING_SUSPENSIONS_WINDOW_DAYS", "14"))
+    trading_suspensions_rss_url = os.getenv(
+        "EQI_TRADING_SUSPENSIONS_RSS_URL",
+        "https://www.sec.gov/enforcement-litigation/trading-suspensions/rss",
+    )
 
     if (auth_enabled or api_auth_enabled) and not auth_secret:
         raise ValueError("EQI_AUTH_SECRET is required when EQI_AUTH_ENABLED or EQI_API_AUTH_ENABLED is true")
@@ -215,4 +231,8 @@ def load_settings() -> Settings:
         price_feed_timeout_seconds=price_feed_timeout_seconds,
         reconciliation_daily_lag_days=reconciliation_daily_lag_days,
         reconciliation_rolling_days=reconciliation_rolling_days,
+        enable_trading_suspensions_watcher=enable_trading_suspensions_watcher,
+        trading_suspensions_poll_interval_seconds=trading_suspensions_poll_interval_seconds,
+        trading_suspensions_window_days=trading_suspensions_window_days,
+        trading_suspensions_rss_url=trading_suspensions_rss_url,
     )
