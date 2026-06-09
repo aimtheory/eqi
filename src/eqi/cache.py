@@ -2197,6 +2197,26 @@ class CacheStore:
             return None
         return json.loads(row["payload_json"])
 
+    def cached_company_snapshots(self) -> list[dict[str, Any]]:
+        now = int(time.time())
+        rows = self._conn.execute(
+            """
+            SELECT payload_json
+            FROM cache_entries
+            WHERE cache_key LIKE 'company:%' AND expires_at >= ?
+            """,
+            (now,),
+        ).fetchall()
+        snapshots: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                payload = json.loads(row["payload_json"])
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if isinstance(payload, dict):
+                snapshots.append(payload)
+        return snapshots
+
     def set_json(self, key: str, payload: Any, ttl_seconds: int) -> None:
         now = int(time.time())
         expires_at = now + ttl_seconds

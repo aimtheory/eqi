@@ -131,6 +131,9 @@ class SecClient:
         ]
         return matches[offset : offset + limit]
 
+    def cached_company_snapshots(self) -> list[dict[str, Any]]:
+        return self._cache.cached_company_snapshots()
+
     def get_company_snapshot(self, ticker: str) -> CompanySnapshot | None:
         ticker_entry = self.lookup_cik(ticker)
         if not ticker_entry:

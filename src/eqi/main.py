@@ -658,6 +658,16 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=502, detail="SEC data fetch failed") from exc
         return {"query": query, "limit": limit, "offset": offset, "results": results}
 
+    @app.get("/api/v1/hq-countries")
+    def search_hq_countries(
+        query: str = Query(..., min_length=1),
+        limit: int = Query(20, ge=1, le=100),
+        _api_user: dict[str, object] | None = Depends(require_api_access),
+        service: CompanyService = Depends(get_company_service),
+    ) -> dict[str, object]:
+        results = service.search_hq_countries(query=query, limit=limit)
+        return {"query": query, "limit": limit, "results": results}
+
     def _parse_as_of(as_of: str | None) -> tuple[str | None, int | None]:
         raw = (as_of or "").strip()
         if not raw:

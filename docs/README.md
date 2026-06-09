@@ -63,6 +63,7 @@ uvicorn eqi.main:app --reload
 - OpenAPI: `GET /openapi.json` (machine-readable), `GET /docs` (Swagger UI)
 - `GET /api/v1/companies/{ticker}`
 - `GET /api/v1/companies?query=...&limit=20&offset=0`
+- `GET /api/v1/hq-countries?query=Ch&limit=20`
 - `GET /api/v1/filings/recent?window=15m&limit=100&sort=newest|score`
 - `GET /api/v1/filings/after?after_id=0&limit=250`
 - `GET /api/v1/filings/stream` (SSE)
