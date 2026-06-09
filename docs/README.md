@@ -82,6 +82,7 @@ uvicorn eqi.main:app --reload
 
 Notes:
 - `forms=` filters are treated as prefix matches by default (e.g., `S-1` matches `S-1/A`).
+- HQ country typeahead is backed by EQI's internal country memory and overlays observed cached company-snapshot counts when present. It does not require `company:*` cache entries to be populated. SEC headquarters state values such as `CA`, `TX`, or `California` are counted as `United States` for this reference endpoint.
 - SEC trading suspensions are normalized as `reason_code=H10`. The watcher enriches RSS rows with linked SEC order PDF text when available and maps only explicit ticker evidence, including parenthesized symbols, `Trading Symbol:` labels, and exchange-symbol prose such as "under the symbol". Rows without deterministic ticker evidence are retained for audit with `symbol=null` and `mapping_confidence=unmapped`; rows with multiple conflicting explicit symbols are retained with `mapping_confidence=ambiguous_symbol`. Engine consumers should only enforce rows with a symbol and `mapping_confidence=explicit_symbol`.
 
 ## EQI reconciliation and repair semantics
