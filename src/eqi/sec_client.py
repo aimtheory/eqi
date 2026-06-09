@@ -94,6 +94,19 @@ class SecClient:
         response.raise_for_status()
         return response.text
 
+    def fetch_bytes(self, url: str, *, accept: str) -> bytes:
+        if self._rate_limiter is not None:
+            self._rate_limiter.acquire()
+        headers = self._headers()
+        headers["Accept"] = accept
+        response = self._fetcher(
+            url,
+            headers=headers,
+            timeout=self._settings.sec_timeout_seconds,
+        )
+        response.raise_for_status()
+        return bytes(response.content)
+
     def get_company_tickers(self) -> list[dict[str, Any]]:
         cache_key = "sec:company_tickers"
         cached = self._cache.get_json(cache_key)
