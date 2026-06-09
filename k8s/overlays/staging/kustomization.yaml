@@ -18,7 +18,7 @@ labels:
 images:
   - name: eqi
     newName: gitea.quantifai.aimtheory.com/quantifai/eqi
-    digest: sha256:4e8bf31c886324b4e7e4632d53a695677df15117369dc93267d2d9f35677a99b
+    digest: sha256:237a8beee6b5d35bd6720753401be1eddb350c799ee95a526594469fac56b8bb
 
 patches:
   - path: patches/nodeport-eqi.yaml
