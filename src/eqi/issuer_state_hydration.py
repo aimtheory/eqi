@@ -6,7 +6,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from eqi.cache import CacheStore
+from eqi.cache import CacheStore, ticker_map_fetcher_for_settings
 from eqi.config import load_settings
 from eqi.dilution_schema import DilutionSchema
 from eqi.issuer_cash_hydration import CashBurnCanonical, CanonicalFact, hydrate_cash_burn_for_cik
@@ -437,7 +437,10 @@ def _cash_burn_canonical_for_candidate(cik: str, *, sec_client: _SecClientLike |
     cache: CacheStore | None = None
     if client is None:
         settings = load_settings()
-        cache = CacheStore(settings.cache_db_path)
+        cache = CacheStore(
+            settings.cache_db_path,
+            ticker_map_fetcher=ticker_map_fetcher_for_settings(settings),
+        )
         client = SecClient(settings=settings, cache=cache)
         close_client_cache = True
     try:

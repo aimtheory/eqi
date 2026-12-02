@@ -4,9 +4,11 @@ import hashlib
 import json
 import re
 import sqlite3
-from decimal import Decimal
 import threading
 import time
+import urllib.request
+from decimal import Decimal
+from pathlib import Path
 from typing import Any, Callable, TypeVar
 
 
@@ -88,6 +90,80 @@ def _filing_event_content_hash(event: dict[str, Any]) -> str:
     return digest.hexdigest()
 
 
+SEC_COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+_TICKER_MAP_CACHE_FILENAME = "sec_company_tickers.json"
+_TICKER_MAP_MAX_AGE_SECONDS = 24 * 60 * 60
+_TICKER_MAP_USER_AGENT = "EQI/0.1 (contact: customer.service@aimtheory.com)"
+
+
+def _default_ticker_map_fetcher() -> dict[str, str]:
+    request = urllib.request.Request(
+        SEC_COMPANY_TICKERS_URL,
+        headers={"User-Agent": _TICKER_MAP_USER_AGENT, "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+        payload = json.loads(response.read().decode("utf-8"))
+    mapping: dict[str, str] = {}
+    for entry in payload.values():
+        cik = str(entry.get("cik_str", "")).zfill(10)
+        ticker = str(entry.get("ticker", "")).strip().upper()
+        if cik and ticker:
+            mapping[cik] = ticker
+    return mapping
+
+
+def ticker_map_fetcher_for_settings(settings: Any) -> Callable[[], dict[str, str]] | None:
+    """Return the SEC mapping fetcher when ticker resolution is enabled."""
+    if not getattr(settings, "ticker_resolution_enabled", False):
+        return None
+    return _default_ticker_map_fetcher
+
+
+def _load_daily_ticker_map(
+    cache_dir: str | None,
+    fetcher: Callable[[], dict[str, str]] | None,
+) -> dict[str, str]:
+    """Load the CIK->ticker map from a daily file cache, fetching when stale.
+
+    The cache file lives next to the SQLite store; a fetch failure falls back
+    to a stale file rather than failing the extract path.
+    """
+    cache_path = Path(cache_dir) / _TICKER_MAP_CACHE_FILENAME if cache_dir else None
+    now = int(time.time())
+
+    def _read_file() -> dict[str, str] | None:
+        if cache_path is None or not cache_path.exists():
+            return None
+        try:
+            raw = json.loads(cache_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return {str(k).zfill(10): str(v).upper() for k, v in raw.items()} if isinstance(raw, dict) else None
+
+    if cache_path is not None and cache_path.exists():
+        age = now - int(cache_path.stat().st_mtime)
+        if age < _TICKER_MAP_MAX_AGE_SECONDS:
+            cached = _read_file()
+            if cached is not None:
+                return cached
+
+    effective_fetcher = fetcher or _default_ticker_map_fetcher
+    try:
+        mapping = effective_fetcher()
+    except Exception:  # noqa: BLE001
+        stale = _read_file()
+        if stale is not None:
+            return stale
+        return {}
+    if cache_path is not None:
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            cache_path.write_text(json.dumps(mapping, sort_keys=True), encoding="utf-8")
+        except OSError:
+            pass
+    return mapping
+
+
 def _is_locked_operational_error(exc: sqlite3.OperationalError) -> bool:
     msg = str(exc).lower()
     return "database is locked" in msg or "database schema is locked" in msg
@@ -107,8 +183,18 @@ def _normalize_company_name(value: Any) -> Any:
 
 
 class CacheStore:
-    def __init__(self, db_path: str) -> None:
+    def __init__(
+        self,
+        db_path: str,
+        *,
+        ticker_mapping: dict[str, str] | None = None,
+        ticker_map_fetcher: Callable[[], dict[str, str]] | None = None,
+    ) -> None:
         self.ensure_schema_initialized(db_path)
+        self._db_path = db_path
+        self._ticker_mapping = ticker_mapping
+        self._ticker_map_fetcher = ticker_map_fetcher
+        self._ticker_map: dict[str, str] | None = ticker_mapping
         self._conn = sqlite3.connect(
             db_path,
             check_same_thread=False,
@@ -119,6 +205,30 @@ class CacheStore:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
         self._conn.execute("PRAGMA synchronous=NORMAL")
+
+    def _company_ticker_map(self) -> dict[str, str] | None:
+        """CIK->ticker mapping, or None when no mapping source is available."""
+        if self._ticker_map is not None:
+            return self._ticker_map
+        if self._ticker_map_fetcher is None:
+            return None
+        cache_dir = str(Path(self._db_path).parent)
+        self._ticker_map = _load_daily_ticker_map(cache_dir, self._ticker_map_fetcher)
+        return self._ticker_map
+
+    def resolve_ticker_for_cik(self, cik: Any) -> str | None:
+        """Resolve a CIK to its SEC ticker; '' means mapped-source-but-unresolved.
+
+        Returns None when no mapping source is configured, in which case the
+        caller must leave the stored ticker unchanged.
+        """
+        mapping = self._company_ticker_map()
+        if mapping is None:
+            return None
+        cik_norm = str(cik or "").strip().zfill(10)
+        if not cik_norm:
+            return ""
+        return mapping.get(cik_norm, "")
 
     @classmethod
     def ensure_schema_initialized(cls, db_path: str) -> None:
@@ -2571,6 +2681,9 @@ class CacheStore:
         if not current:
             return None
         copy = dict(current)
+        resolved = self.resolve_ticker_for_cik(current["cik"])
+        if resolved is not None:
+            copy["ticker"] = resolved
         copy["extracted_facts_json"] = event.get("extracted_facts_json")
         return self.insert_filing_event_version(copy)
 

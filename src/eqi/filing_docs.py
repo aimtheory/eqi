@@ -12,7 +12,7 @@ from typing import Protocol
 
 import httpx
 
-from eqi.cache import CacheStore
+from eqi.cache import CacheStore, ticker_map_fetcher_for_settings
 from eqi.config import Settings
 from eqi.extraction import ExtractionPipeline, serialize_extraction_result
 from eqi.filings_watcher import is_dilution_relevant_form
@@ -432,7 +432,10 @@ class FilingDocumentWorker:
             return True
 
     def run(self, stop_event: threading.Event) -> None:
-        cache = CacheStore(self._settings.cache_db_path)
+        cache = CacheStore(
+            self._settings.cache_db_path,
+            ticker_map_fetcher=ticker_map_fetcher_for_settings(self._settings),
+        )
         try:
             self._init_prefetch_cursor(cache)
             try:

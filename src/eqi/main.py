@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from eqi.dilution_schema import DilutionSchema
 from eqi.auth import hmac_hex, hash_password, new_token, verify_password
-from eqi.cache import CacheStore
+from eqi.cache import CacheStore, ticker_map_fetcher_for_settings
 from eqi.ai_openai import OpenAIConfig, OpenAIError, create_response
 from eqi.config import Settings, load_settings
 from eqi.backfill_pipeline import BackfillPipeline, HistoricalRepairAlreadyRunning
@@ -114,7 +114,10 @@ def get_rate_limiter(rps: float) -> TokenBucketRateLimiter:
 
 
 def get_cache(settings: Settings = Depends(get_settings)) -> Generator[CacheStore, None, None]:
-    cache = CacheStore(settings.cache_db_path)
+    cache = CacheStore(
+        settings.cache_db_path,
+        ticker_map_fetcher=ticker_map_fetcher_for_settings(settings),
+    )
     try:
         yield cache
     finally:
@@ -255,7 +258,10 @@ def _refresh_status_summary_snapshot(settings: Settings) -> dict[str, Any]:
     inline on every request.
     """
 
-    cache = CacheStore(settings.cache_db_path)
+    cache = CacheStore(
+        settings.cache_db_path,
+        ticker_map_fetcher=ticker_map_fetcher_for_settings(settings),
+    )
     try:
         storage_summary = _eqi_storage_summary(settings)
         docs_backlog = cache.filing_document_backlog_summary(
@@ -1474,7 +1480,10 @@ def create_app() -> FastAPI:
         delay = float(os.getenv("EQI_AI_MOCK_START_DELAY_SECONDS", "2.5"))
 
         def boot() -> None:
-            cache2 = CacheStore(settings.cache_db_path)
+            cache2 = CacheStore(
+                settings.cache_db_path,
+                ticker_map_fetcher=ticker_map_fetcher_for_settings(settings),
+            )
             try:
                 time.sleep(max(0.0, delay))
                 _ai_set_state(cache2, "ready")
