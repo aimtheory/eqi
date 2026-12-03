@@ -98,6 +98,70 @@ class RetentionPolicy:
     def compress_documents(self, cache: CacheStore, schema: DilutionSchema, settings: Settings) -> dict[str, Any]:
         return self.cleanup_old_documents(cache, schema, settings)
 
+    def cleanup_filing_events(self, cache: CacheStore, settings: Settings) -> dict[str, Any]:
+        """Superseded-row retention for filing_events; DRY-RUN by default.
+
+        Logs what it would delete (row count and effective_until bounds) and
+        deletes nothing while ``filing_events_retention_enabled`` is False.
+        Activation is exclusively the owner's step-3 marker lift.
+        """
+        days = int(settings.filing_events_retention_days)
+        cutoff = int(time.time()) - days * 86400
+        row = cache._conn.execute(
+            """
+            SELECT
+                COUNT(*) AS would_delete,
+                MIN(effective_until) AS oldest_eligible,
+                MAX(effective_until) AS newest_eligible
+            FROM filing_events
+            WHERE effective_until IS NOT NULL AND effective_until < ?
+            """,
+            (cutoff,),
+        ).fetchone()
+        would_delete = int(row["would_delete"] or 0) if row else 0
+        oldest = int(row["oldest_eligible"]) if row and row["oldest_eligible"] is not None else None
+        newest = int(row["newest_eligible"]) if row and row["newest_eligible"] is not None else None
+
+        if not settings.filing_events_retention_enabled:
+            LOGGER.info(
+                "filing_events retention dry-run: would_delete=%s effective_until_bounds=(%s..%s) cutoff=%s days=%s",
+                would_delete,
+                oldest,
+                newest,
+                cutoff,
+                days,
+            )
+            return {
+                "mode": "dry_run",
+                "would_delete": would_delete,
+                "oldest_eligible": oldest,
+                "newest_eligible": newest,
+                "cutoff": cutoff,
+                "deleted": 0,
+            }
+
+        cursor = cache._write(
+            "DELETE FROM filing_events WHERE effective_until IS NOT NULL AND effective_until < ?",
+            (cutoff,),
+        )
+        deleted = max(0, int(cursor.rowcount or 0))
+        LOGGER.info(
+            "filing_events retention active: deleted=%s effective_until_bounds=(%s..%s) cutoff=%s days=%s",
+            deleted,
+            oldest,
+            newest,
+            cutoff,
+            days,
+        )
+        return {
+            "mode": "active",
+            "would_delete": would_delete,
+            "oldest_eligible": oldest,
+            "newest_eligible": newest,
+            "cutoff": cutoff,
+            "deleted": deleted,
+        }
+
 
 def audit_deletion(accession: str, reason: str) -> None:
     entry = {"accession": accession, "reason": reason, "deleted_at": int(time.time())}

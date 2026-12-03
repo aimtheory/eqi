@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 
 from pypdf import PdfReader
 
-from eqi.cache import CacheStore
+from eqi.cache import CacheStore, ticker_map_fetcher_for_settings
 
 
 SEC_TRADING_SUSPENSIONS_RSS_URL = "https://www.sec.gov/enforcement-litigation/trading-suspensions/rss"
@@ -82,7 +82,10 @@ class TradingSuspensionWatcher:
         from eqi.sec_client import SecClient
 
         while not stop_event.is_set():
-            cache = CacheStore(settings.cache_db_path)
+            cache = CacheStore(
+                settings.cache_db_path,
+                ticker_map_fetcher=ticker_map_fetcher_for_settings(settings),
+            )
             try:
                 limiter = TokenBucketRateLimiter(settings.sec_rate_limit_rps)
                 sec = SecClient(settings=settings, cache=cache, rate_limiter=limiter)

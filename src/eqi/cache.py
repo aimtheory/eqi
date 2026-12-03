@@ -6,6 +6,9 @@ import re
 import sqlite3
 import threading
 import time
+import urllib.request
+from decimal import Decimal
+from pathlib import Path
 from typing import Any, Callable, TypeVar
 
 
@@ -20,6 +23,145 @@ _SCHEMA_INITIALIZED_DB_PATHS: set[str] = set()
 def _canonical_json_sha256(payload: Any) -> str:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+_FILING_EVENT_HASH_PRESENT = b"\x01present"
+_FILING_EVENT_HASH_ABSENT = b"\x00absent"
+
+
+def _filing_event_hash_decimal(value: Any) -> bytes:
+    """Serialize a share count as a deterministic decimal string (no floats)."""
+    if value is None:
+        return _FILING_EVENT_HASH_ABSENT
+    return _FILING_EVENT_HASH_PRESENT + format(Decimal(str(value)), "f").encode("ascii")
+
+
+def _filing_event_hash_text(value: Any) -> bytes:
+    if value is None:
+        return _FILING_EVENT_HASH_ABSENT
+    return _FILING_EVENT_HASH_PRESENT + str(value).encode("utf-8")
+
+
+def _filing_event_hash_json(value: Any) -> bytes:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return _FILING_EVENT_HASH_ABSENT
+    if isinstance(value, str):
+        try:
+            return _FILING_EVENT_HASH_PRESENT + json.dumps(
+                json.loads(value), sort_keys=True, separators=(",", ":"), ensure_ascii=True
+            ).encode("utf-8")
+        except (TypeError, ValueError):
+            return _FILING_EVENT_HASH_PRESENT + value.encode("utf-8")
+    return _FILING_EVENT_HASH_PRESENT + json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    ).encode("utf-8")
+
+
+def _filing_event_content_hash(event: dict[str, Any]) -> str:
+    """Canonical SHA-256 over the update-relevant content of a filing event.
+
+    Recipe (fixed field order, explicit presence tokens, no floats):
+
+    1. ``extracted_facts_json`` — parsed and re-serialized with sorted keys and
+       compact separators (raw bytes if unparseable);
+    2. ``shares_outstanding`` and ``shares_authorized`` — decimal strings via
+       ``Decimal(str(value))`` so float repr never enters the hash;
+    3. ``as_of_date``, ``tag_used_outstanding``, ``tag_used_authorized``,
+       ``title``, ``company_name``, ``doc_status`` — UTF-8 text;
+    4. ``ticker`` — the resolved ticker field (pre-resolution CIK-derived
+       value until CIK->ticker resolution lands; the field list is stable).
+
+    Each field is prefixed with a presence token (``\\x01present`` /
+    ``\\x00absent``) so a missing field can never collide with an empty one.
+    Any change to any hashed field produces a different hash; only a byte
+    identical canonical serialization dedups.
+    """
+    digest = hashlib.sha256()
+    digest.update(_filing_event_hash_json(event.get("extracted_facts_json")))
+    digest.update(_filing_event_hash_decimal(event.get("shares_outstanding")))
+    digest.update(_filing_event_hash_decimal(event.get("shares_authorized")))
+    digest.update(_filing_event_hash_text(event.get("as_of_date")))
+    digest.update(_filing_event_hash_text(event.get("tag_used_outstanding")))
+    digest.update(_filing_event_hash_text(event.get("tag_used_authorized")))
+    digest.update(_filing_event_hash_text(event.get("title")))
+    digest.update(_filing_event_hash_text(event.get("company_name")))
+    digest.update(_filing_event_hash_text(event.get("doc_status")))
+    digest.update(_filing_event_hash_text(event.get("ticker")))
+    return digest.hexdigest()
+
+
+SEC_COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+_TICKER_MAP_CACHE_FILENAME = "sec_company_tickers.json"
+_TICKER_MAP_MAX_AGE_SECONDS = 24 * 60 * 60
+_TICKER_MAP_USER_AGENT = "EQI/0.1 (contact: customer.service@aimtheory.com)"
+
+
+def _default_ticker_map_fetcher() -> dict[str, str]:
+    request = urllib.request.Request(
+        SEC_COMPANY_TICKERS_URL,
+        headers={"User-Agent": _TICKER_MAP_USER_AGENT, "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+        payload = json.loads(response.read().decode("utf-8"))
+    mapping: dict[str, str] = {}
+    for entry in payload.values():
+        cik = str(entry.get("cik_str", "")).zfill(10)
+        ticker = str(entry.get("ticker", "")).strip().upper()
+        if cik and ticker:
+            mapping[cik] = ticker
+    return mapping
+
+
+def ticker_map_fetcher_for_settings(settings: Any) -> Callable[[], dict[str, str]] | None:
+    """Return the SEC mapping fetcher when ticker resolution is enabled."""
+    if not getattr(settings, "ticker_resolution_enabled", False):
+        return None
+    return _default_ticker_map_fetcher
+
+
+def _load_daily_ticker_map(
+    cache_dir: str | None,
+    fetcher: Callable[[], dict[str, str]] | None,
+) -> dict[str, str]:
+    """Load the CIK->ticker map from a daily file cache, fetching when stale.
+
+    The cache file lives next to the SQLite store; a fetch failure falls back
+    to a stale file rather than failing the extract path.
+    """
+    cache_path = Path(cache_dir) / _TICKER_MAP_CACHE_FILENAME if cache_dir else None
+    now = int(time.time())
+
+    def _read_file() -> dict[str, str] | None:
+        if cache_path is None or not cache_path.exists():
+            return None
+        try:
+            raw = json.loads(cache_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return {str(k).zfill(10): str(v).upper() for k, v in raw.items()} if isinstance(raw, dict) else None
+
+    if cache_path is not None and cache_path.exists():
+        age = now - int(cache_path.stat().st_mtime)
+        if age < _TICKER_MAP_MAX_AGE_SECONDS:
+            cached = _read_file()
+            if cached is not None:
+                return cached
+
+    effective_fetcher = fetcher or _default_ticker_map_fetcher
+    try:
+        mapping = effective_fetcher()
+    except Exception:  # noqa: BLE001
+        stale = _read_file()
+        if stale is not None:
+            return stale
+        return {}
+    if cache_path is not None:
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            cache_path.write_text(json.dumps(mapping, sort_keys=True), encoding="utf-8")
+        except OSError:
+            pass
+    return mapping
 
 
 def _is_locked_operational_error(exc: sqlite3.OperationalError) -> bool:
@@ -41,8 +183,18 @@ def _normalize_company_name(value: Any) -> Any:
 
 
 class CacheStore:
-    def __init__(self, db_path: str) -> None:
+    def __init__(
+        self,
+        db_path: str,
+        *,
+        ticker_mapping: dict[str, str] | None = None,
+        ticker_map_fetcher: Callable[[], dict[str, str]] | None = None,
+    ) -> None:
         self.ensure_schema_initialized(db_path)
+        self._db_path = db_path
+        self._ticker_mapping = ticker_mapping
+        self._ticker_map_fetcher = ticker_map_fetcher
+        self._ticker_map: dict[str, str] | None = ticker_mapping
         self._conn = sqlite3.connect(
             db_path,
             check_same_thread=False,
@@ -53,6 +205,30 @@ class CacheStore:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
         self._conn.execute("PRAGMA synchronous=NORMAL")
+
+    def _company_ticker_map(self) -> dict[str, str] | None:
+        """CIK->ticker mapping, or None when no mapping source is available."""
+        if self._ticker_map is not None:
+            return self._ticker_map
+        if self._ticker_map_fetcher is None:
+            return None
+        cache_dir = str(Path(self._db_path).parent)
+        self._ticker_map = _load_daily_ticker_map(cache_dir, self._ticker_map_fetcher)
+        return self._ticker_map
+
+    def resolve_ticker_for_cik(self, cik: Any) -> str | None:
+        """Resolve a CIK to its SEC ticker; '' means mapped-source-but-unresolved.
+
+        Returns None when no mapping source is configured, in which case the
+        caller must leave the stored ticker unchanged.
+        """
+        mapping = self._company_ticker_map()
+        if mapping is None:
+            return None
+        cik_norm = str(cik or "").strip().zfill(10)
+        if not cik_norm:
+            return ""
+        return mapping.get(cik_norm, "")
 
     @classmethod
     def ensure_schema_initialized(cls, db_path: str) -> None:
@@ -143,6 +319,7 @@ class CacheStore:
                 effective_from INTEGER NOT NULL,
                 effective_until INTEGER,
                 superseded_by INTEGER,
+                content_hash TEXT NOT NULL DEFAULT '',
                 UNIQUE(accession, version)
             )
             """
@@ -252,6 +429,7 @@ class CacheStore:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id)")
         cls._migrate_filing_events_schema_if_needed_on_conn(conn)
         cls._migrate_filing_events_extracted_facts_column_if_needed_on_conn(conn)
+        cls._migrate_filing_events_content_hash_column_if_needed_on_conn(conn)
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_filing_events_current_recent ON filing_events(effective_until, discovered_at DESC, id DESC)"
         )
@@ -305,6 +483,7 @@ class CacheStore:
                 effective_from INTEGER NOT NULL,
                 effective_until INTEGER,
                 superseded_by INTEGER,
+                content_hash TEXT NOT NULL DEFAULT '',
                 UNIQUE(accession, version)
             )
             """
@@ -2319,6 +2498,8 @@ class CacheStore:
         if not accession:
             return None
 
+        content_hash = _filing_event_content_hash(event)
+
         def op() -> int | None:
             now = int(time.time())
             self._conn.execute("BEGIN IMMEDIATE")
@@ -2332,7 +2513,25 @@ class CacheStore:
                 """,
                 (accession,),
             ).fetchone()
+            if current and content_hash and current["content_hash"] == content_hash:
+                # Content-identical re-extract: no insert, no version bump.
+                # Refresh updated_at on the live row only.
+                self._conn.execute(
+                    """
+                    UPDATE filing_events
+                    SET updated_at = COALESCE(NULLIF(?, ''), updated_at)
+                    WHERE id = ?
+                    """,
+                    (event.get("updated_at"), int(current["id"])),
+                )
+                self._conn.commit()
+                return int(current["id"])
             if current:
+                # Legacy live rows carry content_hash='' so the first
+                # post-deploy re-extract of each pair inserts once (a bounded
+                # one-time burst of at most ~646k version rows, expected and
+                # documented in the restructure spec step 1.1; the soak gate
+                # must expect it and not read it as failure).
                 version = int(current["version"] or 1) + 1
                 discovered_at = int(current["discovered_at"] or now)
                 effective_from = now
@@ -2367,9 +2566,10 @@ class CacheStore:
                     version,
                     effective_from,
                     effective_until,
-                    superseded_by
+                    superseded_by,
+                    content_hash
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)
                 """,
                 (
                     accession,
@@ -2390,6 +2590,7 @@ class CacheStore:
                     event.get("extracted_facts_json"),
                     version,
                     effective_from,
+                    content_hash,
                 ),
             )
             new_id = int(cur.lastrowid or 0)
@@ -2456,6 +2657,13 @@ class CacheStore:
             return
         conn.execute("ALTER TABLE filing_events ADD COLUMN extracted_facts_json TEXT")
 
+    @staticmethod
+    def _migrate_filing_events_content_hash_column_if_needed_on_conn(conn: sqlite3.Connection) -> None:
+        cols = CacheStore._filing_events_columns_on_conn(conn)
+        if not cols or "content_hash" in cols:
+            return
+        conn.execute("ALTER TABLE filing_events ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''")
+
     def insert_filing_event_extracted_facts_version(self, event: dict[str, Any]) -> int | None:
         accession = (event.get("accession") or "").strip()
         if not accession:
@@ -2473,6 +2681,9 @@ class CacheStore:
         if not current:
             return None
         copy = dict(current)
+        resolved = self.resolve_ticker_for_cik(current["cik"])
+        if resolved is not None:
+            copy["ticker"] = resolved
         copy["extracted_facts_json"] = event.get("extracted_facts_json")
         return self.insert_filing_event_version(copy)
 

@@ -64,6 +64,9 @@ class Settings:
     trading_suspensions_poll_interval_seconds: float = 300.0
     trading_suspensions_window_days: int = 14
     trading_suspensions_rss_url: str = "https://www.sec.gov/enforcement-litigation/trading-suspensions/rss"
+    ticker_resolution_enabled: bool = False
+    filing_events_retention_enabled: bool = False
+    filing_events_retention_days: int = 90
 
 
 def load_settings() -> Settings:
@@ -235,4 +238,9 @@ def load_settings() -> Settings:
         trading_suspensions_poll_interval_seconds=trading_suspensions_poll_interval_seconds,
         trading_suspensions_window_days=trading_suspensions_window_days,
         trading_suspensions_rss_url=trading_suspensions_rss_url,
+        ticker_resolution_enabled=os.getenv("EQI_TICKER_RESOLUTION_ENABLED", "false").strip().lower()
+        in ("1", "true", "yes", "on"),
+        filing_events_retention_enabled=os.getenv("EQI_FILING_EVENTS_RETENTION_ENABLED", "false").strip().lower()
+        in ("1", "true", "yes", "on"),
+        filing_events_retention_days=int(os.getenv("EQI_FILING_EVENTS_RETENTION_DAYS", "90")),
     )

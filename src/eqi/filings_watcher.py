@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from eqi.cache import CacheStore
+from eqi.cache import CacheStore, ticker_map_fetcher_for_settings
 from eqi.config import Settings
 from eqi.daily_index import master_idx_url, parse_master_idx
 from eqi.edgar_feed import parse_latest_filings_atom
@@ -346,7 +346,10 @@ class FilingsWatcher:
 
     def run(self, stop_event: threading.Event) -> None:
         """Poll EDGAR Latest Filings and persist new, dilution-relevant events."""
-        cache = CacheStore(self._settings.cache_db_path)
+        cache = CacheStore(
+            self._settings.cache_db_path,
+            ticker_map_fetcher=ticker_map_fetcher_for_settings(self._settings),
+        )
         try:
             with httpx.Client() as http:
                 sec = SecClient(
