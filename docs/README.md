@@ -53,6 +53,15 @@ All configuration is via environment variables:
 - `EQI_AUTH_DEFAULT_API_ACCESS` (default: `false`)
 - `EQI_API_AUTH_ENABLED` (default: `false`)
 - `EQI_API_KEY_HEADER` (default: `X-EQI-API-Key`)
+- `EQI_ENABLE_EXTRACTION` (default: `false`; the doc worker only extracts when this is true, and the LLM extractor requires it)
+- `EQI_EXTRACTION_LLM_ENABLED` (default: `false`; see [LLM extraction](llm-extraction.md))
+- `EQI_EXTRACTION_LLM_API_KEY` (**required** when the LLM extractor is enabled; keep secret)
+- `EQI_EXTRACTION_LLM_BASE_URL` (default: `https://api.deepinfra.com/v1/openai`)
+- `EQI_EXTRACTION_LLM_MODEL` (default: `meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo`)
+- `EQI_EXTRACTION_LLM_VERIFY_MODEL` (default: `deepseek-ai/DeepSeek-V3.2`; empty disables Tier 2)
+- `EQI_EXTRACTION_LLM_TIMEOUT_SECONDS` (default: `30`)
+- `EQI_EXTRACTION_LLM_MAX_ATTEMPTS` (default: `3`)
+- `EQI_EXTRACTION_LLM_MAX_INPUT_CHARS` (default: `12000`)
 
 ## Running locally
 ```bash
@@ -106,6 +115,7 @@ Backtesting/live consumers should fail closed for EQI-dependent checks when `/ap
 
 ## Reference docs
 - [Complete design](design.md)
+- [LLM extraction (two-tier) and scoring recompute design](llm-extraction.md)
 - [Issue 73 engine latency profile and observability plan](issue-73-engine-latency-plan.md)
 - [SEC EDGAR API specs + 10 rps retrieval strategy](edgar-api-specs.md)
 - [Vendor notes: SEC filings alert APIs](vendors/filings-alert-providers.md)
