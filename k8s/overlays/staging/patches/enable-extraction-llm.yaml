@@ -1,0 +1,21 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: eqi
+spec:
+  template:
+    spec:
+      containers:
+        - name: eqi
+          env:
+            # The doc worker only extracts when this is on, and no other staging patch sets it.
+            - name: EQI_ENABLE_EXTRACTION
+              value: "true"
+            - name: EQI_EXTRACTION_LLM_ENABLED
+              value: "true"
+            - name: EQI_EXTRACTION_LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: eqi-extraction-llm
+                  key: EQI_EXTRACTION_LLM_API_KEY
+                  optional: true
