@@ -19,3 +19,8 @@ spec:
                   name: eqi-extraction-llm
                   key: EQI_EXTRACTION_LLM_API_KEY
                   optional: true
+            # Pinned: these equal the config defaults today, and a default change must not silently change staging.
+            - name: EQI_EXTRACTION_LLM_MODEL
+              value: "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo"
+            - name: EQI_EXTRACTION_LLM_VERIFY_MODEL
+              value: "deepseek-ai/DeepSeek-V3.2"

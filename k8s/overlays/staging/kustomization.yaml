@@ -18,7 +18,7 @@ labels:
 images:
   - name: eqi
     newName: gitea.quantifai.aimtheory.com/quantifai/eqi
-    digest: sha256:714ff5cc1a91cb786e9792204b4fea463fcf6d0ee706676b809c7142121019c8
+    digest: sha256:91939036ff0c4b7457a5d3bda1f9566a4791d5c7bc1d703828520753618a2970
 
 patches:
   - path: patches/nodeport-eqi.yaml
@@ -27,4 +27,5 @@ patches:
   - path: patches/enable-trading-suspensions-watcher.yaml
   - path: patches/enable-backfill.yaml
   - path: patches/enable-filing-doc-cache.yaml
+  - path: patches/enable-extraction-llm.yaml
   - path: patches/persist-eqi-data.yaml
