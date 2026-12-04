@@ -167,12 +167,12 @@ class DeterministicExtractor:
 
 
 class LLMExtractor:
-    def extract(self, deterministic_result: ExtractionResult, *, confidence_threshold: float) -> ExtractionResult:  # noqa: ARG002
+    def extract(self, deterministic_result: ExtractionResult, *, confidence_threshold: float, text: str) -> ExtractionResult:  # noqa: ARG002
         return replace(deterministic_result, extraction_method="llm_fallback")
 
 
 class _LLMExtractor(Protocol):
-    def extract(self, deterministic_result: ExtractionResult, *, confidence_threshold: float) -> ExtractionResult: ...
+    def extract(self, deterministic_result: ExtractionResult, *, confidence_threshold: float, text: str) -> ExtractionResult: ...
 
 
 class ExtractionPipeline:
@@ -202,4 +202,4 @@ class ExtractionPipeline:
             result.overall_confidence,
             self._confidence_threshold,
         )
-        return self._llm_extractor.extract(result, confidence_threshold=self._confidence_threshold)
+        return self._llm_extractor.extract(result, confidence_threshold=self._confidence_threshold, text=text)
