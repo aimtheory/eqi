@@ -27,7 +27,7 @@ from eqi.extraction_windows import PROCEEDS_ANCHORS, has_extraction_anchor, sele
 
 LOGGER = logging.getLogger(__name__)
 
-LLM_FORM_PREFIXES: tuple[str, ...] = ("S-1", "S-3", "424B", "8-K")
+LLM_FORM_PREFIXES: tuple[str, ...] = ("S-1", "S-3", "424B", "8-K", "F-1", "F-3")
 _CHECKED_FIELDS = ("offering_shares", "offering_price", "gross_proceeds")
 _FIELD_ORDER = {name: index for index, name in enumerate(EXTRACTION_FIELDS)}
 TIER1_CONFIDENCE = 0.7

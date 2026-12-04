@@ -131,7 +131,7 @@ def test_forms_outside_offering_scope_never_call_the_model(form_type: str) -> No
     assert result.facts == _regex(CONSISTENT, form_type=form_type).facts
 
 
-@pytest.mark.parametrize("form_type", ["S-1", "S-1/A", "S-3", "S-3ASR", "424B2", "424B5", "8-K", "8-K/A", "8-k"])
+@pytest.mark.parametrize("form_type", ["S-1", "S-1/A", "S-3", "S-3ASR", "424B2", "424B5", "8-K", "8-K/A", "8-k", "F-1", "F-3/A", "f-3"])
 def test_offering_forms_reach_the_tier_one_model(form_type: str) -> None:
     extractor, transport = _extractor([_llm({"gross_proceeds": 5_000_000})])
 
