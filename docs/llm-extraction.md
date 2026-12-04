@@ -33,10 +33,10 @@ The doc worker only extracts when `EQI_ENABLE_EXTRACTION` is true. The backfill 
 3. With the LLM on: the regex result is built, then `LLMExtractor` is always consulted. The regex confidence short-circuit is bypassed because the regex can be confidently wrong. Two consistent-looking false facts, a $1.00 par value read as the offering price and a $1,000 note denomination read as principal, score 0.80, above the 0.7 threshold.
 4. The extractor returns the regex result untouched when the form is not `S-1*`, `S-3*`, `424B*`, `8-K*`, `F-1*` or `F-3*`, or when the text mentions no offering term (`has_extraction_anchor`).
 5. Tier 1 input is the first 3,000 characters plus neighborhoods of offering terms: 500 characters either side, at most two hits per term, in document order, whole windows only, within the character budget. A hit that overlaps an existing window is dropped, not merged, so the 500 characters after a window are not read unless a later window covers them.
-6. Tier 1 replies in JSON mode. Only the seven known fields are read. Numbers must be finite and positive, and `warrant_expiration` must be a non-empty string. A reply that is not a JSON object, is nested too deeply, or carries an unusable value is treated as unusable, field by field where possible.
-7. Merge. A model value replaces the regex fact for that field. A model null keeps the regex fact, with one exception: when Tier 1 returns none of shares, price and gross proceeds, the regex facts for those three are dropped. On a filing that states no price the model correctly returns nothing, and the regex's par value or shelf capacity would otherwise survive.
-8. `ValidationLayer` cross-checks shares × price against gross proceeds. If the model broke a triple the regex found consistent, the regex triple is restored. This also keeps a consistent regex triple when the model abstains on all three.
-9. Tier 2 runs once, only when Tier 1 produced `gross_proceeds`. It reads a narrower window of 6,000 characters around proceeds terms. A number replaces the Tier 1 value (`llm_verified`, confidence 0.9). Nothing found sets the confidence to 0.5. A failed check leaves the value alone.
+6. Tier 1 replies in JSON mode. Only the seven known fields are read. Numbers must be finite and positive, and `warrant_expiration` must be a non-empty string. A reply that is not a JSON object, cannot be decoded, is nested too deeply, or carries an unusable value is treated as unusable, field by field where possible.
+7. Merge. A model value replaces the regex fact for that field. A model null keeps the regex fact, with one exception: when Tier 1 returns none of shares, price and gross proceeds (a priced field whose value cannot be used counts as not returned), the regex facts for those three are dropped. On a filing that states no price the model correctly returns nothing, and the regex's par value or shelf capacity would otherwise survive.
+8. Tier 2 runs once, only when Tier 1 produced `gross_proceeds`. It reads a narrower window of 6,000 characters around proceeds terms. A number replaces the Tier 1 value (`llm_verified`, confidence 0.9). Nothing found sets the confidence to 0.5. A failed check leaves the value alone.
+9. `ValidationLayer` cross-checks shares × price against gross proceeds. If the model broke a triple the regex found consistent, the regex triple is restored. This also keeps a consistent regex triple when the model abstains on all three.
 10. The result is persisted with `update_filing_event_extracted_facts`, which writes a new `filing_events` version only when the JSON differs. The state machines and the dilution-score recompute then run as before.
 
 ## Method labels
@@ -129,6 +129,7 @@ What this showed:
 - "purchase price of $0.574 per share" is not read as the offering price. Accepting "purchase price" was not added because it would invite merger-consideration false positives.
 - A resale prospectus yields the terms of the placement it resells. Whether a resale counts as a dilution event is an owner decision.
 - Only the primary document is read. 8-K exhibits such as press releases are not.
+- The doc worker passes an offering to its offering state machine only for `S-1`, `S-1/A`, `RW`, `424B1`, `424B3`, `424B4`, `424B5` and `8-K`. Facts it extracts from any other form, including `F-1`, `F-3` and `424B2`, are persisted but reach only the audit JSON on that path.
 
 ## Scoring recompute trigger (design, not implemented)
 
