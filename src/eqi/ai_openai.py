@@ -81,8 +81,8 @@ def _error_excerpt(text: str) -> str:
 
 
 def _assistant_content(payload: dict[str, Any]) -> str:
-    choices = payload.get("choices") or []
-    if not choices or not isinstance(choices[0], dict):
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         return ""
     message = choices[0].get("message")
     content = message.get("content") if isinstance(message, dict) else None
@@ -133,6 +133,8 @@ def create_chat_completion(*, cfg: OpenAIConfig, messages: list[dict[str, str]],
         payload = resp.json()
     except json.JSONDecodeError as exc:
         raise OpenAIError("OpenAI returned malformed JSON", status_code=resp.status_code) from exc
+    if not isinstance(payload, dict):
+        raise OpenAIError("OpenAI returned malformed JSON", status_code=resp.status_code)
 
     content = _assistant_content(payload)
     if not content:

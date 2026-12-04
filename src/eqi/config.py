@@ -201,6 +201,12 @@ def load_settings() -> Settings:
             raise ValueError("EQI_EXTRACTION_LLM_API_KEY is required when EQI_EXTRACTION_LLM_ENABLED is true")
         if not extraction_llm_model:
             raise ValueError("EQI_EXTRACTION_LLM_MODEL is required when EQI_EXTRACTION_LLM_ENABLED is true")
+        if extraction_llm_timeout_seconds <= 0:
+            raise ValueError("EQI_EXTRACTION_LLM_TIMEOUT_SECONDS must be greater than 0 when EQI_EXTRACTION_LLM_ENABLED is true")
+        if extraction_llm_max_attempts < 1:
+            raise ValueError("EQI_EXTRACTION_LLM_MAX_ATTEMPTS must be at least 1 when EQI_EXTRACTION_LLM_ENABLED is true")
+        if extraction_llm_max_input_chars <= 0:
+            raise ValueError("EQI_EXTRACTION_LLM_MAX_INPUT_CHARS must be greater than 0 when EQI_EXTRACTION_LLM_ENABLED is true")
 
     cache_dir = Path(cache_db_path).parent
     cache_dir.mkdir(parents=True, exist_ok=True)

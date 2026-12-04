@@ -116,13 +116,13 @@ def parse_verified_gross_proceeds(content: str) -> float | None:
 
 
 def _json_object(content: str) -> dict[str, object]:
-    """Parse the JSON object in a model reply, tolerating code fences and surrounding prose."""
+    """Parse the JSON object in a model reply, tolerating code fences and prose that has no braces."""
     start, end = content.find("{"), content.rfind("}")
     if start == -1 or end <= start:
         raise OpenAIError("LLM returned no JSON object", status_code=200)
     try:
         payload = json.loads(content[start : end + 1])
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, RecursionError) as exc:
         raise OpenAIError("LLM returned malformed JSON", status_code=200) from exc
     if not isinstance(payload, dict):
         raise OpenAIError("LLM returned a JSON value that is not an object", status_code=200)
@@ -132,5 +132,8 @@ def _json_object(content: str) -> dict[str, object]:
 def _positive_number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
     return number if math.isfinite(number) and number > 0 else None

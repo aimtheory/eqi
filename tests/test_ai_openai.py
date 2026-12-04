@@ -221,3 +221,22 @@ def test_default_error_has_no_status_and_is_retryable() -> None:
     assert error.status_code is None
     assert error.retryable is True
     assert str(error) == "plain"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [],
+        "not an object",
+        42,
+        None,
+        {"choices": {"0": {"message": {"content": "{}"}}}},
+    ],
+)
+def test_response_body_that_is_not_a_chat_completion_is_a_non_retryable_error(wired: Wired, body: object) -> None:
+    wired([httpx.Response(200, text=json.dumps(body))])
+
+    with pytest.raises(ai_openai.OpenAIError) as excinfo:
+        ai_openai.create_chat_completion(cfg=_config(), messages=MESSAGES)
+
+    assert excinfo.value.retryable is False

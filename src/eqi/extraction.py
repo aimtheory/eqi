@@ -202,6 +202,12 @@ class LLMExtractionConfig:
     max_attempts: int = 3
     max_input_chars: int = 12_000
 
+    def __post_init__(self) -> None:
+        if self.max_input_chars <= 0:
+            raise ValueError("max_input_chars must be positive")
+        if self.max_attempts < 1:
+            raise ValueError("max_attempts must be at least 1")
+
 
 def _is_llm_gross(fact: ExtractedFact) -> bool:
     return fact.field == "gross_proceeds" and fact.source == "llm"

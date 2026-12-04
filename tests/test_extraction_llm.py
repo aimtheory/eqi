@@ -519,3 +519,45 @@ def test_factory_defaults_call_deepinfra_with_the_two_approved_models(monkeypatc
     ]
     assert seen_base_urls == ["https://api.deepinfra.com/v1/openai"] * 2
     assert result.extraction_method == "llm_verified"
+
+
+HUGE = "9" * 400
+
+
+def _openai_config() -> OpenAIConfig:
+    return OpenAIConfig(api_key="test-key", model=MODEL, max_output_tokens=600, temperature=0.0, timeout_seconds=5.0)
+
+
+def test_oversized_integer_in_a_tier_one_reply_is_dropped_without_raising() -> None:
+    extractor, _ = _extractor(['{"offering_shares": 1000, "gross_proceeds": ' + HUGE + "}"])
+
+    result = _extract(extractor, ANCHOR_ONLY)
+
+    assert result.extraction_method == "llm"
+    assert _facts(result) == {"offering_shares": 1_000.0}
+
+
+def test_oversized_integer_in_a_tier_two_reply_counts_as_nothing_found() -> None:
+    extractor, _ = _two_tier([_llm({"gross_proceeds": 5_000_000}), '{"gross_proceeds": ' + HUGE + "}"])
+
+    result = _extract(extractor, ANCHOR_ONLY)
+
+    gross = {fact.field: fact for fact in result.facts}["gross_proceeds"]
+    assert result.extraction_method == "llm"
+    assert gross.value == 5_000_000.0
+    assert gross.confidence == 0.5
+
+
+def test_deeply_nested_reply_is_llm_error_without_raising() -> None:
+    extractor, _ = _extractor(['{"gross_proceeds": ' + "[" * 3000 + "]" * 3000 + "}"])
+
+    result = _extract(extractor, PAR_PRICE)
+
+    assert result.extraction_method == "llm_error"
+    assert result.facts == _regex(PAR_PRICE).facts
+
+
+@pytest.mark.parametrize(("field", "value"), [("max_input_chars", 0), ("max_attempts", 0)])
+def test_extractor_config_refuses_out_of_range_values(field: str, value: int) -> None:
+    with pytest.raises(ValueError, match=field):
+        LLMExtractionConfig(openai=_openai_config(), **{field: value})

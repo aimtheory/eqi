@@ -79,3 +79,27 @@ def test_enabled_without_extraction_names_the_flag(monkeypatch: pytest.MonkeyPat
 
     with pytest.raises(ValueError, match="EQI_ENABLE_EXTRACTION"):
         load_settings()
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("EQI_EXTRACTION_LLM_MAX_INPUT_CHARS", "0"),
+        ("EQI_EXTRACTION_LLM_MAX_INPUT_CHARS", "-5"),
+        ("EQI_EXTRACTION_LLM_TIMEOUT_SECONDS", "0"),
+        ("EQI_EXTRACTION_LLM_MAX_ATTEMPTS", "0"),
+    ],
+)
+def test_enabled_with_an_out_of_range_number_names_the_variable(
+    monkeypatch: pytest.MonkeyPatch,
+    clean_env: Callable[[], None],
+    variable: str,
+    value: str,
+) -> None:
+    monkeypatch.setenv("EQI_EXTRACTION_LLM_ENABLED", "true")
+    monkeypatch.setenv("EQI_ENABLE_EXTRACTION", "true")
+    monkeypatch.setenv("EQI_EXTRACTION_LLM_API_KEY", "secret-key")
+    monkeypatch.setenv(variable, value)
+
+    with pytest.raises(ValueError, match=variable):
+        load_settings()
