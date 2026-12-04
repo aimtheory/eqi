@@ -22,7 +22,7 @@ This covers the extraction wiring. The scoring recompute is a design only (last 
 | `EQI_EXTRACTION_LLM_MAX_ATTEMPTS` | `3` | Tier 1 attempts; must be at least 1 |
 | `EQI_EXTRACTION_LLM_MAX_INPUT_CHARS` | `12000` | source characters sent to Tier 1; must be above 0 |
 
-Enabling the LLM requires `EQI_ENABLE_EXTRACTION=true`, a key of printable ASCII, a model, and in-range numbers. `load_settings` raises `ValueError` naming the offending variable, so a pod with a missing secret or a bad limit fails at startup instead of running silently or without the model.
+Enabling the LLM requires `EQI_ENABLE_EXTRACTION=true`, a key of non-empty printable ASCII without spaces, a model, and in-range numbers. `load_settings` raises `ValueError` naming the offending variable, so a pod with a missing secret or a bad limit fails at startup instead of running silently or without the model.
 
 The doc worker only extracts when `EQI_ENABLE_EXTRACTION` is true. The backfill extraction step runs regardless. No staging manifest sets that flag today.
 

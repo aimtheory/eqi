@@ -9,9 +9,9 @@ from pathlib import Path
 DEFAULT_USER_AGENT = "EQI/0.1 (contact: customer.service@aimtheory.com)"
 
 
-def is_header_safe(value: str) -> bool:
-    """Whether a value can be sent in an HTTP header: printable ASCII, no spaces."""
-    return value.isascii() and value.isprintable() and " " not in value
+def is_bearer_token_safe(value: str) -> bool:
+    """Whether a value can serve as a bearer token: non-empty printable ASCII, no spaces."""
+    return bool(value) and value.isascii() and value.isprintable() and " " not in value
 
 
 @dataclass(frozen=True)
@@ -205,7 +205,7 @@ def load_settings() -> Settings:
             raise ValueError("EQI_ENABLE_EXTRACTION must be true when EQI_EXTRACTION_LLM_ENABLED is true")
         if not extraction_llm_api_key:
             raise ValueError("EQI_EXTRACTION_LLM_API_KEY is required when EQI_EXTRACTION_LLM_ENABLED is true")
-        if not is_header_safe(extraction_llm_api_key):
+        if not is_bearer_token_safe(extraction_llm_api_key):
             raise ValueError("EQI_EXTRACTION_LLM_API_KEY must be printable ASCII without spaces when EQI_EXTRACTION_LLM_ENABLED is true")
         if not extraction_llm_model:
             raise ValueError("EQI_EXTRACTION_LLM_MODEL is required when EQI_EXTRACTION_LLM_ENABLED is true")

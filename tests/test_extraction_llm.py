@@ -681,3 +681,8 @@ def test_unusable_priced_value_counts_as_no_priced_term() -> None:
     result = _extract(extractor, PAR_PRICE)
 
     assert _facts(result) == {}
+
+
+def test_extractor_config_refuses_an_empty_key() -> None:
+    with pytest.raises(ValueError, match="api_key"):
+        LLMExtractionConfig(openai=replace(_openai_config(), api_key=""))

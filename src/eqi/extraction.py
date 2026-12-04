@@ -10,7 +10,7 @@ import time
 from typing import Any, Protocol
 
 from eqi.ai_openai import OpenAIConfig, OpenAIError
-from eqi.config import Settings, is_header_safe
+from eqi.config import Settings, is_bearer_token_safe
 from eqi.extraction_llm import (
     EXTRACTION_FIELDS,
     TIER1_MAX_OUTPUT_TOKENS,
@@ -204,7 +204,7 @@ class LLMExtractionConfig:
     max_input_chars: int = 12_000
 
     def __post_init__(self) -> None:
-        if not is_header_safe(self.openai.api_key):
+        if not is_bearer_token_safe(self.openai.api_key):
             raise ValueError("api_key must be printable ASCII without spaces")
         if self.max_input_chars <= 0:
             raise ValueError("max_input_chars must be positive")

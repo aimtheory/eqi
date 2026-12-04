@@ -295,9 +295,8 @@ def test_key_straddling_the_excerpt_cut_leaves_no_fragment(wired: Wired) -> None
 
 def test_request_that_cannot_be_built_surfaces_as_a_value_error(wired: Wired) -> None:
     # httpx refuses to serialize NaN. The failure must not be masked by a handler reading a response that never arrived.
+    wired([_connect_error])
     cfg = ai_openai.OpenAIConfig(api_key="test-key", model="test-model", max_output_tokens=600, temperature=float("nan"), timeout_seconds=5.0)
 
-    with pytest.raises(ValueError) as excinfo:
+    with pytest.raises(ValueError, match="Out of range float values are not JSON compliant"):
         ai_openai.create_response(cfg=cfg, messages=MESSAGES)
-
-    assert not isinstance(excinfo.value, UnboundLocalError)
