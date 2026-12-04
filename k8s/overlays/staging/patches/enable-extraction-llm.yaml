@@ -8,7 +8,7 @@ spec:
       containers:
         - name: eqi
           env:
-            # The doc worker only extracts when this is on, and no other staging patch sets it.
+            # The doc worker only extracts when this is on; the backfill step extracts regardless.
             - name: EQI_ENABLE_EXTRACTION
               value: "true"
             - name: EQI_EXTRACTION_LLM_ENABLED
