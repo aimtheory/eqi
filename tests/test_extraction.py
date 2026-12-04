@@ -23,7 +23,7 @@ class SpyLLMExtractor(LLMExtractor):
         self.called = False
         self.text: str | None = None
 
-    def extract(self, deterministic_result, *, confidence_threshold: float, text: str = ""):  # noqa: ANN001, ARG002
+    def extract(self, deterministic_result, *, confidence_threshold: float, text: str):  # noqa: ANN001, ARG002
         self.called = True
         self.text = text
         from dataclasses import replace

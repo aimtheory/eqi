@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Callable
 import json
 from typing import NamedTuple
 
@@ -73,6 +73,8 @@ def _extractor(
     *,
     max_input_chars: int = 12_000,
     max_attempts: int = 3,
+    verify_model: str = "",
+    sleep: Callable[[float], None] = lambda _seconds: None,
 ) -> tuple[LLMExtractor, FakeTransport]:
     transport = FakeTransport(answers)
     config = LLMExtractionConfig(
@@ -86,8 +88,9 @@ def _extractor(
         ),
         max_input_chars=max_input_chars,
         max_attempts=max_attempts,
+        verify_model=verify_model,
     )
-    return LLMExtractor(config, transport=transport, sleep=lambda _seconds: None), transport
+    return LLMExtractor(config, transport=transport, sleep=sleep), transport
 
 
 def _extract(extractor: LLMExtractor, text: str, *, form_type: str = "424B5") -> ExtractionResult:
@@ -339,12 +342,12 @@ def test_api_key_never_appears_in_logs_for_a_failed_call(caplog: pytest.LogCaptu
 
 
 def test_retryable_failures_are_retried_until_the_call_succeeds() -> None:
+    sleeps: list[float] = []
     extractor, transport = _extractor(
         [OpenAIError("OpenAI request failed (429): busy", status_code=429), OpenAIError("OpenAI request failed (503): down", status_code=503), _llm({"gross_proceeds": 5.0})],
         max_attempts=3,
+        sleep=sleeps.append,
     )
-    sleeps: list[float] = []
-    extractor._sleep = sleeps.append
 
     result = _extract(extractor, ANCHOR_ONLY)
 
@@ -374,9 +377,10 @@ def test_client_errors_are_not_retried(status: int) -> None:
 
 
 def test_persistent_failure_stops_after_max_attempts() -> None:
-    extractor, transport = _extractor([OpenAIError("OpenAI request failed (503): down", status_code=503)], max_attempts=3)
     sleeps: list[float] = []
-    extractor._sleep = sleeps.append
+    extractor, transport = _extractor(
+        [OpenAIError("OpenAI request failed (503): down", status_code=503)], max_attempts=3, sleep=sleeps.append
+    )
 
     result = _extract(extractor, PAR_PRICE)
 
@@ -395,10 +399,8 @@ def test_malformed_output_is_not_retried() -> None:
     assert result.extraction_method == "llm_error"
 
 
-def _two_tier(answers: list[str | OpenAIError]) -> tuple[LLMExtractor, FakeTransport]:
-    extractor, transport = _extractor(answers)
-    extractor._config = replace(extractor._config, verify_model="vendor/tier-two")
-    return extractor, transport
+def _two_tier(answers: list[str | OpenAIError], *, sleep: Callable[[float], None] = lambda _seconds: None) -> tuple[LLMExtractor, FakeTransport]:
+    return _extractor(answers, verify_model="vendor/tier-two", sleep=sleep)
 
 
 def test_tier_two_confirms_and_replaces_the_tier_one_gross_proceeds() -> None:
@@ -429,9 +431,10 @@ def test_tier_two_finding_nothing_downgrades_the_tier_one_value(answer: str) -> 
 
 
 def test_tier_two_failure_keeps_the_tier_one_value_and_is_not_retried() -> None:
-    extractor, transport = _two_tier([_llm({"gross_proceeds": 200_000_000.0}), OpenAIError("OpenAI request failed (503): down", status_code=503)])
     sleeps: list[float] = []
-    extractor._sleep = sleeps.append
+    extractor, transport = _two_tier(
+        [_llm({"gross_proceeds": 200_000_000.0}), OpenAIError("OpenAI request failed (503): down", status_code=503)], sleep=sleeps.append
+    )
 
     result = _extract(extractor, ANCHOR_ONLY)
 
