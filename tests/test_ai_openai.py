@@ -254,3 +254,40 @@ def test_error_text_never_contains_the_api_key(wired: Wired) -> None:
 
     assert "test-key" not in str(excinfo.value)
     assert "Incorrect API key provided" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"\xff\xfe not utf-8",
+        b"[" * 3000 + b"]" * 3000,
+        b"9" * 4301,
+    ],
+)
+def test_success_body_that_cannot_be_decoded_is_a_non_retryable_error(wired: Wired, body: bytes) -> None:
+    wired([httpx.Response(200, content=body, headers={"content-type": "application/json"})])
+
+    with pytest.raises(ai_openai.OpenAIError) as excinfo:
+        ai_openai.create_chat_completion(cfg=_config(), messages=MESSAGES)
+
+    assert excinfo.value.retryable is False
+
+
+def test_undecodable_success_body_keeps_the_responses_error_text(wired: Wired) -> None:
+    wired([httpx.Response(200, content=b"\xff\xfe", headers={"content-type": "application/json"})])
+    cfg = ai_openai.OpenAIConfig(api_key="test-key", model="test-model", max_output_tokens=600, temperature=0.0, timeout_seconds=5.0)
+
+    with pytest.raises(ai_openai.OpenAIError) as excinfo:
+        ai_openai.create_response(cfg=cfg, messages=MESSAGES)
+
+    assert str(excinfo.value) == "OpenAI request failed"
+
+
+def test_key_straddling_the_excerpt_cut_leaves_no_fragment(wired: Wired) -> None:
+    # 24 characters of JSON prefix, then 172 of filler: the key starts at 196 and the cut is at 200.
+    wired([_failing(401, message="x" * 172 + "test-key" + "y" * 300)])
+
+    with pytest.raises(ai_openai.OpenAIError) as excinfo:
+        ai_openai.create_chat_completion(cfg=_config(), messages=MESSAGES)
+
+    assert "test" not in str(excinfo.value)

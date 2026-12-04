@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 import json
 from typing import NamedTuple
 
@@ -615,3 +616,54 @@ def test_failure_log_names_the_cause_type(caplog: pytest.LogCaptureFixture) -> N
     assert "LLM extraction failed" in caplog.text
     assert "status=None" in caplog.text
     assert "cause=ConnectError" in caplog.text
+
+
+TOO_MANY_DIGITS = "9" * 4301
+PRICE_AND_GROSS = "The offering price is $4.00 per share. The aggregate offering price is $10,000,000. Warrants expire on January 1, 2030."
+
+
+def test_integer_too_long_for_the_json_decoder_is_llm_error_without_raising() -> None:
+    extractor, _ = _extractor(['{"gross_proceeds": ' + TOO_MANY_DIGITS + "}"])
+
+    result = _extract(extractor, PAR_PRICE)
+
+    assert result.extraction_method == "llm_error"
+    assert result.facts == _regex(PAR_PRICE).facts
+
+
+def test_integer_too_long_in_a_tier_two_reply_leaves_the_tier_one_value() -> None:
+    extractor, _ = _two_tier([_llm({"gross_proceeds": 5_000_000.0}), '{"gross_proceeds": ' + TOO_MANY_DIGITS + "}"])
+
+    result = _extract(extractor, ANCHOR_ONLY)
+
+    assert _facts(result) == {"gross_proceeds": 5_000_000.0}
+    assert {fact.field: fact for fact in result.facts}["gross_proceeds"].confidence == 0.7
+    assert result.extraction_method == "llm"
+
+
+def test_model_returning_only_warrant_terms_overrules_the_regex_priced_facts() -> None:
+    extractor, _ = _extractor([_llm({"warrant_expiration": "January 1, 2030"})])
+
+    result = _extract(extractor, PRICE_AND_GROSS)
+
+    assert set(_regex(PRICE_AND_GROSS).facts and _facts(_regex(PRICE_AND_GROSS))) == {"offering_price", "gross_proceeds", "warrant_expiration"}
+    assert _facts(result) == {"warrant_expiration": "January 1, 2030"}
+
+
+def test_tier_two_failure_log_names_the_cause_type(caplog: pytest.LogCaptureFixture) -> None:
+    error = OpenAIError("OpenAI request failed")
+    error.__cause__ = httpx.ReadTimeout("timed out")
+    extractor, _ = _two_tier([_llm({"gross_proceeds": 5_000_000.0}), error])
+
+    with caplog.at_level("WARNING"):
+        result = _extract(extractor, ANCHOR_ONLY)
+
+    assert result.extraction_method == "llm"
+    assert "LLM gross-proceeds verification failed" in caplog.text
+    assert "cause=ReadTimeout" in caplog.text
+
+
+@pytest.mark.parametrize("value", ["inf", "nan"])
+def test_extractor_config_refuses_a_non_finite_timeout(value: str) -> None:
+    with pytest.raises(ValueError, match="timeout_seconds"):
+        LLMExtractionConfig(openai=replace(_openai_config(), timeout_seconds=float(value)))

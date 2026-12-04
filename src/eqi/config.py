@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 import os
 from pathlib import Path
 
@@ -201,7 +202,7 @@ def load_settings() -> Settings:
             raise ValueError("EQI_EXTRACTION_LLM_API_KEY is required when EQI_EXTRACTION_LLM_ENABLED is true")
         if not extraction_llm_model:
             raise ValueError("EQI_EXTRACTION_LLM_MODEL is required when EQI_EXTRACTION_LLM_ENABLED is true")
-        if extraction_llm_timeout_seconds <= 0:
+        if not math.isfinite(extraction_llm_timeout_seconds) or extraction_llm_timeout_seconds <= 0:
             raise ValueError("EQI_EXTRACTION_LLM_TIMEOUT_SECONDS must be greater than 0 when EQI_EXTRACTION_LLM_ENABLED is true")
         if extraction_llm_max_attempts < 1:
             raise ValueError("EQI_EXTRACTION_LLM_MAX_ATTEMPTS must be at least 1 when EQI_EXTRACTION_LLM_ENABLED is true")

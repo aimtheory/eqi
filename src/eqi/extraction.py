@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 import json
 import logging
+import math
 import re
 import time
 from typing import Any, Protocol
@@ -207,6 +208,8 @@ class LLMExtractionConfig:
             raise ValueError("max_input_chars must be positive")
         if self.max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
+        if not math.isfinite(self.openai.timeout_seconds) or self.openai.timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive")
 
 
 def _is_llm_gross(fact: ExtractedFact) -> bool:
@@ -296,7 +299,8 @@ def _merged_facts(deterministic_result: ExtractionResult, fields: dict[str, floa
     """Replace regex facts with model values.
 
     A model abstention keeps the regex fact, with one exception: when the model returns none
-    of shares, price and gross proceeds, the regex facts for those three are dropped, because
+    of shares, price and gross proceeds (a priced field whose value cannot be used counts as
+    not returned), the regex facts for those three are dropped, because
     on a filing that states no price the regex reads a par value or a shelf capacity as one.
     """
     model_priced = any(name in fields for name in _CHECKED_FIELDS)

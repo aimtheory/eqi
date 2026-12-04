@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import json
 from typing import Any
 
 import httpx
@@ -106,7 +105,7 @@ def create_response(*, cfg: OpenAIConfig, messages: list[dict[str, Any]]) -> str
         payload = resp.json()
     except httpx.HTTPStatusError as exc:
         raise OpenAIError("OpenAI request failed", status_code=exc.response.status_code) from exc
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         raise OpenAIError("OpenAI request failed", status_code=resp.status_code) from exc
 
     text = _extract_output_text(payload)
@@ -128,13 +127,13 @@ def create_chat_completion(*, cfg: OpenAIConfig, messages: list[dict[str, str]],
 
     resp = _post(cfg=cfg, path="/chat/completions", body=body)
     if resp.status_code >= 400:
-        excerpt = _error_excerpt(resp.text)
+        body = resp.text
         if cfg.api_key:
-            excerpt = excerpt.replace(cfg.api_key, "[redacted]")
-        raise OpenAIError(f"OpenAI request failed ({resp.status_code}): {excerpt}", status_code=resp.status_code)
+            body = body.replace(cfg.api_key, "[redacted]")
+        raise OpenAIError(f"OpenAI request failed ({resp.status_code}): {_error_excerpt(body)}", status_code=resp.status_code)
     try:
         payload = resp.json()
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         raise OpenAIError("OpenAI returned malformed JSON", status_code=resp.status_code) from exc
     if not isinstance(payload, dict):
         raise OpenAIError("OpenAI returned malformed JSON", status_code=resp.status_code)

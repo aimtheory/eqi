@@ -122,7 +122,7 @@ def _json_object(content: str) -> dict[str, object]:
         raise OpenAIError("LLM returned no JSON object", status_code=200)
     try:
         payload = json.loads(content[start : end + 1])
-    except (json.JSONDecodeError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise OpenAIError("LLM returned malformed JSON", status_code=200) from exc
     if not isinstance(payload, dict):
         raise OpenAIError("LLM returned a JSON value that is not an object", status_code=200)

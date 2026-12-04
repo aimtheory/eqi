@@ -103,3 +103,18 @@ def test_enabled_with_an_out_of_range_number_names_the_variable(
 
     with pytest.raises(ValueError, match=variable):
         load_settings()
+
+
+@pytest.mark.parametrize("value", ["inf", "nan"])
+def test_enabled_with_a_non_finite_timeout_names_the_variable(
+    monkeypatch: pytest.MonkeyPatch,
+    clean_env: Callable[[], None],
+    value: str,
+) -> None:
+    monkeypatch.setenv("EQI_EXTRACTION_LLM_ENABLED", "true")
+    monkeypatch.setenv("EQI_ENABLE_EXTRACTION", "true")
+    monkeypatch.setenv("EQI_EXTRACTION_LLM_API_KEY", "secret-key")
+    monkeypatch.setenv("EQI_EXTRACTION_LLM_TIMEOUT_SECONDS", value)
+
+    with pytest.raises(ValueError, match="EQI_EXTRACTION_LLM_TIMEOUT_SECONDS"):
+        load_settings()
