@@ -561,3 +561,13 @@ def test_deeply_nested_reply_is_llm_error_without_raising() -> None:
 def test_extractor_config_refuses_out_of_range_values(field: str, value: int) -> None:
     with pytest.raises(ValueError, match=field):
         LLMExtractionConfig(openai=_openai_config(), **{field: value})
+
+
+def test_restoring_the_regex_triple_after_tier_two_is_not_stamped_llm_verified() -> None:
+    extractor, _ = _two_tier([_llm({"gross_proceeds": 1_000_000}), '{"gross_proceeds": 1000}'])
+
+    result = _extract(extractor, CONSISTENT)
+
+    assert _facts(result) == {"offering_shares": 1_000_000, "offering_price": 5.0, "gross_proceeds": 5_000_000.0}
+    assert {fact.source for fact in result.facts} == {"regex"}
+    assert result.extraction_method == "llm"

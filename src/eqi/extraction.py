@@ -307,7 +307,7 @@ def _reconciled(regex_result: ExtractionResult, facts: list[ExtractedFact], meth
     if _has_consistent_triple(regex_result) and not _has_consistent_triple(merged):
         restored = [fact for fact in merged.facts if fact.field not in _CHECKED_FIELDS]
         restored += [fact for fact in regex_result.facts if fact.field in _CHECKED_FIELDS]
-        merged = ValidationLayer().validate(replace(merged, facts=_in_field_order(restored)))
+        merged = ValidationLayer().validate(replace(merged, facts=_in_field_order(restored), extraction_method="llm"))
     return merged
 
 
