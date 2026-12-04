@@ -151,7 +151,7 @@ def test_client_errors_carry_status_and_are_not_retryable(
     wired: Wired,
     status: int,
 ) -> None:
-    wire = wired([_failing(status, message="The model `x` does not exist")])
+    wired([_failing(status, message="The model `x` does not exist")])
 
     with pytest.raises(ai_openai.OpenAIError) as excinfo:
         ai_openai.create_chat_completion(cfg=_config(), messages=MESSAGES, json_mode=True)
