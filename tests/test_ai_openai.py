@@ -259,7 +259,7 @@ def test_error_text_never_contains_the_api_key(wired: Wired) -> None:
 @pytest.mark.parametrize(
     "body",
     [
-        b"\xff\xfe not utf-8",
+        b'{"a": "\xff"}',
         b"[" * 3000 + b"]" * 3000,
         b"9" * 4301,
     ],
@@ -274,7 +274,7 @@ def test_success_body_that_cannot_be_decoded_is_a_non_retryable_error(wired: Wir
 
 
 def test_undecodable_success_body_keeps_the_responses_error_text(wired: Wired) -> None:
-    wired([httpx.Response(200, content=b"\xff\xfe", headers={"content-type": "application/json"})])
+    wired([httpx.Response(200, content=b'{"a": "\xff"}', headers={"content-type": "application/json"})])
     cfg = ai_openai.OpenAIConfig(api_key="test-key", model="test-model", max_output_tokens=600, temperature=0.0, timeout_seconds=5.0)
 
     with pytest.raises(ai_openai.OpenAIError) as excinfo:
@@ -284,10 +284,20 @@ def test_undecodable_success_body_keeps_the_responses_error_text(wired: Wired) -
 
 
 def test_key_straddling_the_excerpt_cut_leaves_no_fragment(wired: Wired) -> None:
-    # 24 characters of JSON prefix, then 172 of filler: the key starts at 196 and the cut is at 200.
+    # 21 characters of JSON prefix, then 172 of filler: the key starts at 193 and the cut is at 200.
     wired([_failing(401, message="x" * 172 + "test-key" + "y" * 300)])
 
     with pytest.raises(ai_openai.OpenAIError) as excinfo:
         ai_openai.create_chat_completion(cfg=_config(), messages=MESSAGES)
 
     assert "test" not in str(excinfo.value)
+
+
+def test_request_that_cannot_be_built_surfaces_as_a_value_error(wired: Wired) -> None:
+    # httpx refuses to serialize NaN. The failure must not be masked by a handler reading a response that never arrived.
+    cfg = ai_openai.OpenAIConfig(api_key="test-key", model="test-model", max_output_tokens=600, temperature=float("nan"), timeout_seconds=5.0)
+
+    with pytest.raises(ValueError) as excinfo:
+        ai_openai.create_response(cfg=cfg, messages=MESSAGES)
+
+    assert not isinstance(excinfo.value, UnboundLocalError)

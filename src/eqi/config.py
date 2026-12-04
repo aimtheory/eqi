@@ -9,6 +9,11 @@ from pathlib import Path
 DEFAULT_USER_AGENT = "EQI/0.1 (contact: customer.service@aimtheory.com)"
 
 
+def is_header_safe(value: str) -> bool:
+    """Whether a value can be sent in an HTTP header: printable ASCII, no spaces."""
+    return value.isascii() and value.isprintable() and " " not in value
+
+
 @dataclass(frozen=True)
 class Settings:
     sec_user_agent: str
@@ -200,10 +205,12 @@ def load_settings() -> Settings:
             raise ValueError("EQI_ENABLE_EXTRACTION must be true when EQI_EXTRACTION_LLM_ENABLED is true")
         if not extraction_llm_api_key:
             raise ValueError("EQI_EXTRACTION_LLM_API_KEY is required when EQI_EXTRACTION_LLM_ENABLED is true")
+        if not is_header_safe(extraction_llm_api_key):
+            raise ValueError("EQI_EXTRACTION_LLM_API_KEY must be printable ASCII without spaces when EQI_EXTRACTION_LLM_ENABLED is true")
         if not extraction_llm_model:
             raise ValueError("EQI_EXTRACTION_LLM_MODEL is required when EQI_EXTRACTION_LLM_ENABLED is true")
         if not math.isfinite(extraction_llm_timeout_seconds) or extraction_llm_timeout_seconds <= 0:
-            raise ValueError("EQI_EXTRACTION_LLM_TIMEOUT_SECONDS must be greater than 0 when EQI_EXTRACTION_LLM_ENABLED is true")
+            raise ValueError("EQI_EXTRACTION_LLM_TIMEOUT_SECONDS must be a finite number greater than 0 when EQI_EXTRACTION_LLM_ENABLED is true")
         if extraction_llm_max_attempts < 1:
             raise ValueError("EQI_EXTRACTION_LLM_MAX_ATTEMPTS must be at least 1 when EQI_EXTRACTION_LLM_ENABLED is true")
         if extraction_llm_max_input_chars <= 0:

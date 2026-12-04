@@ -99,8 +99,8 @@ def create_response(*, cfg: OpenAIConfig, messages: list[dict[str, Any]]) -> str
         "store": False,
     }
 
+    resp = _post(cfg=cfg, path="/responses", body=body)
     try:
-        resp = _post(cfg=cfg, path="/responses", body=body)
         resp.raise_for_status()
         payload = resp.json()
     except httpx.HTTPStatusError as exc:

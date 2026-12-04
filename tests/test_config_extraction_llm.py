@@ -118,3 +118,17 @@ def test_enabled_with_a_non_finite_timeout_names_the_variable(
 
     with pytest.raises(ValueError, match="EQI_EXTRACTION_LLM_TIMEOUT_SECONDS"):
         load_settings()
+
+
+@pytest.mark.parametrize("key", ["secr\u00e9t", "secret key", "secret\nkey"])
+def test_enabled_with_a_key_that_cannot_be_sent_names_the_variable(
+    monkeypatch: pytest.MonkeyPatch,
+    clean_env: Callable[[], None],
+    key: str,
+) -> None:
+    monkeypatch.setenv("EQI_EXTRACTION_LLM_ENABLED", "true")
+    monkeypatch.setenv("EQI_ENABLE_EXTRACTION", "true")
+    monkeypatch.setenv("EQI_EXTRACTION_LLM_API_KEY", key)
+
+    with pytest.raises(ValueError, match="EQI_EXTRACTION_LLM_API_KEY"):
+        load_settings()

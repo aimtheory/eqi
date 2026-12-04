@@ -646,7 +646,7 @@ def test_model_returning_only_warrant_terms_overrules_the_regex_priced_facts() -
 
     result = _extract(extractor, PRICE_AND_GROSS)
 
-    assert set(_regex(PRICE_AND_GROSS).facts and _facts(_regex(PRICE_AND_GROSS))) == {"offering_price", "gross_proceeds", "warrant_expiration"}
+    assert set(_facts(_regex(PRICE_AND_GROSS))) == {"offering_price", "gross_proceeds", "warrant_expiration"}
     assert _facts(result) == {"warrant_expiration": "January 1, 2030"}
 
 
@@ -667,3 +667,17 @@ def test_tier_two_failure_log_names_the_cause_type(caplog: pytest.LogCaptureFixt
 def test_extractor_config_refuses_a_non_finite_timeout(value: str) -> None:
     with pytest.raises(ValueError, match="timeout_seconds"):
         LLMExtractionConfig(openai=replace(_openai_config(), timeout_seconds=float(value)))
+
+
+@pytest.mark.parametrize("key", ["secr\u00e9t", "secret key"])
+def test_extractor_config_refuses_a_key_that_cannot_be_sent(key: str) -> None:
+    with pytest.raises(ValueError, match="api_key"):
+        LLMExtractionConfig(openai=replace(_openai_config(), api_key=key))
+
+
+def test_unusable_priced_value_counts_as_no_priced_term() -> None:
+    extractor, _ = _extractor([_llm({"gross_proceeds": "n/a"})])
+
+    result = _extract(extractor, PAR_PRICE)
+
+    assert _facts(result) == {}
