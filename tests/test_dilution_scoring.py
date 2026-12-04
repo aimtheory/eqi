@@ -22,8 +22,13 @@ def _seed_issuer(schema: DilutionSchema, *, cik: str = "0000123456", ticker: str
     )
 
 
-def _seed_offering(schema: DilutionSchema, *, cik: str = "0000123456", ticker: str = "ACME", accession: str, form_type: str = "S-1", status: str = "FILED", shares_offered: float = 10.0, created_at: int | None = None) -> int:
-    offering_id = schema.insert_offering(cik, ticker, accession, form_type, "2026-01-01", status, shares_offered=shares_offered)
+def _iso_date(days_ago: int) -> str:
+    return (datetime.now(tz=timezone.utc) - timedelta(days=days_ago)).date().isoformat()
+
+
+def _seed_offering(schema: DilutionSchema, *, cik: str = "0000123456", ticker: str = "ACME", accession: str, form_type: str = "S-1", status: str = "FILED", shares_offered: float = 10.0, filed_date: str | None = None, created_at: int | None = None) -> int:
+    # An unset filing date means "filed today": scoring windows key on it.
+    offering_id = schema.insert_offering(cik, ticker, accession, form_type, filed_date or _iso_date(0), status, shares_offered=shares_offered)
     assert offering_id is not None
     if created_at is not None:
         schema._conn.execute("UPDATE offerings SET created_at = ?, updated_at = ? WHERE offering_id = ?", (created_at, created_at, offering_id))
@@ -88,17 +93,79 @@ def test_dilution_pct_score_and_boundaries(tmp_path: Path) -> None:
         schema.close()
 
 
+def test_dilution_pct_windows_on_filed_date_not_row_created_at(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_issuer(schema, shares_outstanding=100.0)
+        now = int(datetime.now(tz=timezone.utc).timestamp())
+        # Historical repair inserts old filings now; only the filing date places them in time.
+        _seed_offering(schema, accession="OLD", filed_date=_iso_date(800), shares_offered=60.0, created_at=now)
+        _seed_offering(schema, accession="NEW", filed_date=_iso_date(30), shares_offered=25.0, created_at=now)
+        engine = DilutionScoringEngine(schema)
+        score = engine.score_dilution_pct("0000123456")
+        assert score["details"]["shares_issued"] == 25.0
+        assert score["score"] == 25.0
+    finally:
+        schema.close()
+
+
+def test_dilution_pct_skips_offering_without_a_usable_filing_date(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        _seed_issuer(schema, shares_outstanding=100.0)
+        undated_id = _seed_offering(schema, accession="NONE", shares_offered=60.0)
+        schema._conn.execute("UPDATE offerings SET filed_date = NULL WHERE offering_id = ?", (undated_id,))
+        schema._conn.commit()
+        _seed_offering(schema, accession="BAD", filed_date="not-a-date", shares_offered=25.0)
+        engine = DilutionScoringEngine(schema)
+        score = engine.score_dilution_pct("0000123456")
+        assert score["details"]["shares_issued"] == 0.0
+    finally:
+        schema.close()
+
+
 def test_offering_frequency_score(tmp_path: Path) -> None:
     schema = _schema(tmp_path)
     try:
-        now = int(datetime.now(tz=timezone.utc).timestamp())
-        _seed_offering(schema, accession="0001", created_at=now - 5)
-        _seed_offering(schema, accession="0002", created_at=now - 10)
-        _seed_offering(schema, accession="0003", created_at=now - 15)
+        _seed_offering(schema, accession="0001", filed_date=_iso_date(5))
+        _seed_offering(schema, accession="0002", filed_date=_iso_date(10))
+        _seed_offering(schema, accession="0003", filed_date=_iso_date(15))
         engine = DilutionScoringEngine(schema)
         score = engine.score_offering_frequency("0000123456")
         assert score["score"] == 100.0
         assert score["rating"] == "High"
+    finally:
+        schema.close()
+
+
+def test_offering_frequency_windows_on_filed_date_not_row_created_at(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        now = int(datetime.now(tz=timezone.utc).timestamp())
+        # Historical repair inserts old filings now; only the filing date places them in time.
+        for accession in ("OLD-1", "OLD-2", "OLD-3"):
+            _seed_offering(schema, accession=accession, filed_date=_iso_date(800), created_at=now)
+        _seed_offering(schema, accession="MID", filed_date=_iso_date(540), created_at=now)
+        _seed_offering(schema, accession="NEW", filed_date=_iso_date(30), created_at=now)
+        engine = DilutionScoringEngine(schema)
+        score = engine.score_offering_frequency("0000123456")
+        assert score["details"] == {"count_12m": 1, "count_24m": 2}
+        assert score["score"] == 40.0
+    finally:
+        schema.close()
+
+
+def test_offering_frequency_skips_offering_without_a_usable_filing_date(tmp_path: Path) -> None:
+    schema = _schema(tmp_path)
+    try:
+        now = int(datetime.now(tz=timezone.utc).timestamp())
+        undated_id = _seed_offering(schema, accession="NONE", created_at=now)
+        schema._conn.execute("UPDATE offerings SET filed_date = NULL WHERE offering_id = ?", (undated_id,))
+        schema._conn.commit()
+        _seed_offering(schema, accession="BAD", filed_date="not-a-date", created_at=now)
+        engine = DilutionScoringEngine(schema)
+        score = engine.score_offering_frequency("0000123456")
+        assert score["details"] == {"count_12m": 0, "count_24m": 0}
     finally:
         schema.close()
 

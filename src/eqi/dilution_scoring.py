@@ -150,6 +150,16 @@ class DilutionScoringEngine:
             return datetime.fromtimestamp(float(value), tz=timezone.utc).isoformat()
         return str(value)
 
+    @staticmethod
+    def _filed_epoch(row: dict[str, Any]) -> float | None:
+        text = str(row.get("filed_date") or "").strip()
+        if not text:
+            return None
+        try:
+            return datetime.fromisoformat(text[:10]).replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            return None
+
     def _latest_rows(self, cik: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         issuer = self._schema.get_latest_issuer_state(cik)
         offerings = self._schema.list_offerings(cik)
@@ -227,8 +237,8 @@ class DilutionScoringEngine:
         cutoff_epoch = int(datetime.now(tz=timezone.utc).timestamp()) - self._window_seconds(24)
         total_issued = 0.0
         for row in self._schema.list_offerings(cik):
-            filed_ts = self._maybe_float(row.get("created_at") or row.get("updated_at"))
-            if filed_ts is not None and filed_ts < cutoff_epoch:
+            filed_epoch = self._filed_epoch(row)
+            if filed_epoch is None or filed_epoch < cutoff_epoch:
                 continue
             shares_offered = self._maybe_float(row.get("shares_offered"))
             if shares_offered is not None and shares_offered > 0:
@@ -248,10 +258,10 @@ class DilutionScoringEngine:
         count_12m = 0
         count_24m = 0
         for row in offerings:
-            created_at = self._maybe_float(row.get("created_at"))
-            if created_at is None:
+            filed_epoch = self._filed_epoch(row)
+            if filed_epoch is None:
                 continue
-            age = now - int(created_at)
+            age = now - filed_epoch
             if age <= self._window_seconds(24):
                 count_24m += 1
             if age <= self._window_seconds(12):
