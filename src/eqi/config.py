@@ -1,11 +1,17 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import math
 import os
 from pathlib import Path
 
 
 DEFAULT_USER_AGENT = "EQI/0.1 (contact: customer.service@aimtheory.com)"
+
+
+def is_bearer_token_safe(value: str) -> bool:
+    """Whether a value can serve as a bearer token: non-empty printable ASCII, no spaces."""
+    return bool(value) and value.isascii() and value.isprintable() and " " not in value
 
 
 @dataclass(frozen=True)
@@ -67,6 +73,14 @@ class Settings:
     ticker_resolution_enabled: bool = False
     filing_events_retention_enabled: bool = False
     filing_events_retention_days: int = 90
+    extraction_llm_enabled: bool = False
+    extraction_llm_api_key: str = field(repr=False, default="")
+    extraction_llm_base_url: str = "https://api.deepinfra.com/v1/openai"
+    extraction_llm_model: str = "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo"
+    extraction_llm_verify_model: str = "deepseek-ai/DeepSeek-V3.2"
+    extraction_llm_timeout_seconds: float = 30.0
+    extraction_llm_max_attempts: int = 3
+    extraction_llm_max_input_chars: int = 12_000
 
 
 def load_settings() -> Settings:
@@ -173,11 +187,34 @@ def load_settings() -> Settings:
         "EQI_TRADING_SUSPENSIONS_RSS_URL",
         "https://www.sec.gov/enforcement-litigation/trading-suspensions/rss",
     )
+    extraction_llm_enabled = os.getenv("EQI_EXTRACTION_LLM_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+    extraction_llm_api_key = os.getenv("EQI_EXTRACTION_LLM_API_KEY", "").strip()
+    extraction_llm_base_url = os.getenv("EQI_EXTRACTION_LLM_BASE_URL", "https://api.deepinfra.com/v1/openai").strip().rstrip("/")
+    extraction_llm_model = os.getenv("EQI_EXTRACTION_LLM_MODEL", "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo").strip()
+    extraction_llm_verify_model = os.getenv("EQI_EXTRACTION_LLM_VERIFY_MODEL", "deepseek-ai/DeepSeek-V3.2").strip()
+    extraction_llm_timeout_seconds = float(os.getenv("EQI_EXTRACTION_LLM_TIMEOUT_SECONDS", "30"))
+    extraction_llm_max_attempts = int(os.getenv("EQI_EXTRACTION_LLM_MAX_ATTEMPTS", "3"))
+    extraction_llm_max_input_chars = int(os.getenv("EQI_EXTRACTION_LLM_MAX_INPUT_CHARS", "12000"))
 
     if (auth_enabled or api_auth_enabled) and not auth_secret:
         raise ValueError("EQI_AUTH_SECRET is required when EQI_AUTH_ENABLED or EQI_API_AUTH_ENABLED is true")
     if price_feed_provider == "polygon" and not polygon_api_key:
         raise ValueError("EQI_POLYGON_API_KEY is required when EQI_PRICE_FEED_PROVIDER=polygon")
+    if extraction_llm_enabled:
+        if not enable_extraction:
+            raise ValueError("EQI_ENABLE_EXTRACTION must be true when EQI_EXTRACTION_LLM_ENABLED is true")
+        if not extraction_llm_api_key:
+            raise ValueError("EQI_EXTRACTION_LLM_API_KEY is required when EQI_EXTRACTION_LLM_ENABLED is true")
+        if not is_bearer_token_safe(extraction_llm_api_key):
+            raise ValueError("EQI_EXTRACTION_LLM_API_KEY must be printable ASCII without spaces when EQI_EXTRACTION_LLM_ENABLED is true")
+        if not extraction_llm_model:
+            raise ValueError("EQI_EXTRACTION_LLM_MODEL is required when EQI_EXTRACTION_LLM_ENABLED is true")
+        if not math.isfinite(extraction_llm_timeout_seconds) or extraction_llm_timeout_seconds <= 0:
+            raise ValueError("EQI_EXTRACTION_LLM_TIMEOUT_SECONDS must be a finite number greater than 0 when EQI_EXTRACTION_LLM_ENABLED is true")
+        if extraction_llm_max_attempts < 1:
+            raise ValueError("EQI_EXTRACTION_LLM_MAX_ATTEMPTS must be at least 1 when EQI_EXTRACTION_LLM_ENABLED is true")
+        if extraction_llm_max_input_chars <= 0:
+            raise ValueError("EQI_EXTRACTION_LLM_MAX_INPUT_CHARS must be greater than 0 when EQI_EXTRACTION_LLM_ENABLED is true")
 
     cache_dir = Path(cache_db_path).parent
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -243,4 +280,12 @@ def load_settings() -> Settings:
         filing_events_retention_enabled=os.getenv("EQI_FILING_EVENTS_RETENTION_ENABLED", "false").strip().lower()
         in ("1", "true", "yes", "on"),
         filing_events_retention_days=int(os.getenv("EQI_FILING_EVENTS_RETENTION_DAYS", "90")),
+        extraction_llm_enabled=extraction_llm_enabled,
+        extraction_llm_api_key=extraction_llm_api_key,
+        extraction_llm_base_url=extraction_llm_base_url,
+        extraction_llm_model=extraction_llm_model,
+        extraction_llm_verify_model=extraction_llm_verify_model,
+        extraction_llm_timeout_seconds=extraction_llm_timeout_seconds,
+        extraction_llm_max_attempts=extraction_llm_max_attempts,
+        extraction_llm_max_input_chars=extraction_llm_max_input_chars,
     )

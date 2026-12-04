@@ -317,10 +317,10 @@ class BackfillPipeline:
         if payload_text and needs_extraction:
             try:
                 from eqi.dilution_scoring import DilutionScoringEngine
-                from eqi.extraction import ExtractionPipeline, serialize_extraction_result
+                from eqi.extraction import extraction_pipeline_for_settings, serialize_extraction_result
                 from eqi.state_machine import ConvertibleStateMachine, OfferingStateMachine, RegistrationStateMachine, WarrantStateMachine
 
-                extracted = ExtractionPipeline(confidence_threshold=float(self._settings.extraction_confidence_threshold)).extract(
+                extracted = extraction_pipeline_for_settings(self._settings).extract(
                     accession=entry.accession,
                     form_type=entry.form_type,
                     text=payload_text,

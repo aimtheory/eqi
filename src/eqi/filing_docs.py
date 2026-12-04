@@ -14,7 +14,7 @@ import httpx
 
 from eqi.cache import CacheStore, ticker_map_fetcher_for_settings
 from eqi.config import Settings
-from eqi.extraction import ExtractionPipeline, serialize_extraction_result
+from eqi.extraction import extraction_pipeline_for_settings, serialize_extraction_result
 from eqi.filings_watcher import is_dilution_relevant_form
 from eqi.rate_limiter import TokenBucketRateLimiter
 from eqi.sec_client import SecClient
@@ -236,7 +236,7 @@ def fetch_and_cache_filing_document(
 
     if settings.enable_extraction and plaintext:
         try:
-            pipeline = ExtractionPipeline(confidence_threshold=float(settings.extraction_confidence_threshold))
+            pipeline = extraction_pipeline_for_settings(settings)
             result = pipeline.extract(accession=accession, form_type=form_type or "", text=plaintext)
             serialized = serialize_extraction_result(result)
             cache.update_filing_event_extracted_facts(accession, serialized)
