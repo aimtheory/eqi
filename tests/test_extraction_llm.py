@@ -167,7 +167,7 @@ def test_model_values_replace_regex_facts_and_fill_gaps() -> None:
     assert {fact.source for fact in result.facts} == {"llm"}
 
 
-def test_regex_facts_stay_when_the_model_leaves_the_field_null() -> None:
+def test_regex_priced_facts_stay_when_the_model_finds_any_priced_term() -> None:
     extractor, _ = _extractor([_llm({"offering_shares": 500_000})])
 
     result = _extract(extractor, PAR_PRICE)
@@ -188,13 +188,33 @@ def test_unknown_keys_never_reach_the_facts() -> None:
     assert _facts(result) == {"gross_proceeds": 1_000.0}
 
 
-def test_null_object_leaves_the_regex_result_with_an_llm_stamp() -> None:
+def test_model_abstaining_on_every_priced_field_overrules_the_regex() -> None:
+    # The regex reads a $1.00 par value as the offering price; asked about the same filing, the model finds no price.
     extractor, _ = _extractor(["{}"])
 
     result = _extract(extractor, PAR_PRICE)
 
     assert result.extraction_method == "llm"
-    assert result.facts == _regex(PAR_PRICE).facts
+    assert _facts(result) == {}
+
+
+def test_a_consistent_regex_triple_survives_a_priced_abstention() -> None:
+    extractor, _ = _extractor(["{}"])
+
+    result = _extract(extractor, CONSISTENT)
+
+    assert _facts(result) == {"offering_shares": 1_000_000, "offering_price": 5.0, "gross_proceeds": 5_000_000.0}
+    assert {fact.source for fact in result.facts} == {"regex"}
+
+
+def test_non_priced_regex_facts_survive_an_empty_model_reply() -> None:
+    text = "The warrants expire on January 1, 2030. Gross proceeds will fund working capital."
+    extractor, _ = _extractor(["{}"])
+
+    result = _extract(extractor, text)
+
+    assert result.extraction_method == "llm"
+    assert _facts(result) == {"warrant_expiration": "January 1, 2030"}
 
 
 @pytest.mark.parametrize(

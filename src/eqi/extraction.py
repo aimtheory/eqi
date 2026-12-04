@@ -293,12 +293,22 @@ class LLMExtractor:
 
 
 def _merged_facts(deterministic_result: ExtractionResult, fields: dict[str, float | str]) -> list[ExtractedFact]:
-    """Keep regex facts for fields the model left out; model values replace the rest."""
+    """Replace regex facts with model values.
+
+    A model abstention keeps the regex fact, with one exception: when the model returns none
+    of shares, price and gross proceeds, the regex facts for those three are dropped, because
+    on a filing that states no price the regex reads a par value or a shelf capacity as one.
+    """
+    model_priced = any(name in fields for name in _CHECKED_FIELDS)
     llm_facts = [
         ExtractedFact(field=name, value=value, confidence=TIER1_CONFIDENCE, source="llm", validation_passed=True)
         for name, value in fields.items()
     ]
-    kept = [fact for fact in deterministic_result.facts if fact.field not in fields]
+    kept = [
+        fact
+        for fact in deterministic_result.facts
+        if fact.field not in fields and (model_priced or fact.field not in _CHECKED_FIELDS)
+    ]
     return _in_field_order(kept + llm_facts)
 
 
