@@ -24,7 +24,7 @@ This covers the extraction wiring. The scoring recompute is a design only (last 
 
 Enabling the LLM requires `EQI_ENABLE_EXTRACTION=true`, a key of non-empty printable ASCII without spaces, a model, and in-range numbers. `load_settings` raises `ValueError` naming the offending variable, so a pod with a missing secret or a bad limit fails at startup instead of running silently or without the model.
 
-The doc worker only extracts when `EQI_ENABLE_EXTRACTION` is true. The backfill extraction step runs regardless. No staging manifest sets that flag today.
+The doc worker only extracts when `EQI_ENABLE_EXTRACTION` is true. The backfill extraction step runs regardless. The staging overlay sets that flag through `patches/enable-extraction-llm.yaml`.
 
 ## Data flow
 
@@ -114,9 +114,11 @@ What this showed:
 
 1. Resolve the blockers below.
 2. Create secret `eqi-extraction-llm` with key `EQI_EXTRACTION_LLM_API_KEY` in namespace `eqi`.
-3. Add `patches/enable-extraction-llm.yaml` to `k8s/overlays/staging/kustomization.yaml`. It sets both `EQI_ENABLE_EXTRACTION` and `EQI_EXTRACTION_LLM_ENABLED` and reads the key from the secret.
+3. Add `patches/enable-extraction-llm.yaml` to `k8s/overlays/staging/kustomization.yaml`. It sets both `EQI_ENABLE_EXTRACTION` and `EQI_EXTRACTION_LLM_ENABLED`, reads the key from the secret, and pins the two models.
 
 ## Blockers before enabling in staging
+
+Items 1 and 2 were resolved on 2026-12-04: both windows key on the filing date, and the staging overlay applies the patch. Items 3 and 4 remain.
 
 1. `score_dilution_pct` filters offerings on the row's `created_at`, not the filing date. Historical repair creates rows now, so backfilled 2021–2025 offerings count as issued in the last 24 months as soon as `shares_offered` is populated.
 2. No staging manifest sets `EQI_ENABLE_EXTRACTION`, which the doc worker needs. The patch sets it. Opting in also sends model calls from the backfill step, which extracts regardless.
