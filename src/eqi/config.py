@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import os
+from dataclasses import dataclass
 from pathlib import Path
-
 
 DEFAULT_USER_AGENT = "EQI/0.1 (contact: customer.service@aimtheory.com)"
 
@@ -54,6 +53,11 @@ class Settings:
     api_key_header: str = "X-EQI-API-Key"
     enable_extraction: bool = False
     extraction_confidence_threshold: float = 0.7
+    llm_extraction_enabled: bool = False
+    deepinfra_api_key: str = ""
+    llm_tier1_model: str = "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo"
+    llm_tier2_model: str = "deepseek-ai/DeepSeek-V3.2"
+    llm_max_text_chars: int = 5000
     price_feed_provider: str = "none"
     polygon_api_key: str = ""
     polygon_base_url: str = "https://api.polygon.io"
@@ -228,6 +232,12 @@ def load_settings() -> Settings:
         api_key_header=api_key_header,
         enable_extraction=enable_extraction,
         extraction_confidence_threshold=extraction_confidence_threshold,
+        llm_extraction_enabled=os.getenv("EQI_LLM_EXTRACTION_ENABLED", "false").strip().lower()
+        in ("1", "true", "yes", "on"),
+        deepinfra_api_key=os.getenv("EQI_DEEPINFRA_API_KEY", "").strip(),
+        llm_tier1_model=os.getenv("EQI_LLM_TIER1_MODEL", "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo"),
+        llm_tier2_model=os.getenv("EQI_LLM_TIER2_MODEL", "deepseek-ai/DeepSeek-V3.2"),
+        llm_max_text_chars=int(os.getenv("EQI_LLM_MAX_TEXT_CHARS", "5000")),
         price_feed_provider=price_feed_provider,
         polygon_api_key=polygon_api_key,
         polygon_base_url=polygon_base_url,

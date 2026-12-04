@@ -1,10 +1,25 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from pydantic import BaseModel, ValidationError
+
+DEEPINFRA_CHAT_URL = "https://api.deepinfra.com/v1/openai/chat/completions"
+
+
+class _ChatMessage(BaseModel):
+    content: str
+
+
+class _ChatChoice(BaseModel):
+    message: _ChatMessage
+
+
+class _ChatCompletion(BaseModel):
+    choices: list[_ChatChoice]
 
 
 @dataclass(frozen=True)
@@ -14,6 +29,7 @@ class OpenAIConfig:
     max_output_tokens: int
     temperature: float
     timeout_seconds: float
+    api_url: str = "https://api.openai.com/v1/responses"
 
 
 class OpenAIError(RuntimeError):
@@ -58,17 +74,30 @@ def create_response(*, cfg: OpenAIConfig, messages: list[dict[str, Any]]) -> str
         # Avoid storing user prompts/questions for this prototype path.
         "store": False,
     }
+    if cfg.api_url == DEEPINFRA_CHAT_URL:
+        body = {
+            "model": cfg.model,
+            "messages": messages,
+            "max_tokens": cfg.max_output_tokens,
+            "temperature": cfg.temperature,
+        }
 
     try:
         with httpx.Client(timeout=cfg.timeout_seconds) as client:
-            resp = client.post("https://api.openai.com/v1/responses", headers=headers, json=body)
+            resp = client.post(cfg.api_url, headers=headers, json=body)
             resp.raise_for_status()
             payload = resp.json()
     except (httpx.HTTPError, json.JSONDecodeError) as exc:
         raise OpenAIError("OpenAI request failed") from exc
 
-    text = _extract_output_text(payload)
+    if cfg.api_url == DEEPINFRA_CHAT_URL:
+        try:
+            completion = _ChatCompletion.model_validate(payload)
+        except ValidationError as exc:
+            raise OpenAIError("Invalid chat completion response") from exc
+        text = completion.choices[0].message.content.strip() if completion.choices else ""
+    else:
+        text = _extract_output_text(payload)
     if not text:
         raise OpenAIError("OpenAI returned no output text")
     return text
-

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
 import json
 import logging
 import re
-from typing import Any, Protocol
+from dataclasses import asdict, dataclass, replace
+from typing import Any, Protocol, TypeVar
 
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from eqi.ai_openai import DEEPINFRA_CHAT_URL, OpenAIConfig, OpenAIError, create_response
+from eqi.config import load_settings
 
 LOGGER = logging.getLogger(__name__)
 
@@ -166,9 +170,77 @@ class DeterministicExtractor:
         return value or None
 
 
+class _GrossProceeds(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, allow_inf_nan=False)
+
+    gross_proceeds: float | None = Field(default=None, gt=0)
+
+
+class _OfferingTerms(_GrossProceeds):
+    offering_shares: int | None = Field(default=None, gt=0)
+    offering_price: float | None = Field(default=None, gt=0)
+    warrant_exercise_price: float | None = Field(default=None, gt=0)
+    warrant_expiration: str | None = Field(default=None, min_length=1, pattern=r"\S")
+    convertible_principal: float | None = Field(default=None, gt=0)
+    convertible_conversion_price: float | None = Field(default=None, gt=0)
+
+
+_EXTRACTION_PROMPT = (
+    "You are extracting structured data from SEC filing excerpts. Look for offering terms. "
+    "Output ONLY a JSON object with these optional fields if found: offering_shares (integer), "
+    "offering_price (float), gross_proceeds (float), warrant_exercise_price (float), "
+    "warrant_expiration (string), convertible_principal (float), convertible_conversion_price (float). "
+    "Omit fields not found. Output only valid JSON."
+)
+_Terms = TypeVar("_Terms", bound=BaseModel)
+
+
 class LLMExtractor:
-    def extract(self, deterministic_result: ExtractionResult, *, confidence_threshold: float) -> ExtractionResult:  # noqa: ARG002
-        return replace(deterministic_result, extraction_method="llm_fallback")
+    def __init__(self, *, text: str = "") -> None:
+        self._text = text
+
+    def extract(self, deterministic_result: ExtractionResult, *, confidence_threshold: float) -> ExtractionResult:
+        fallback = replace(deterministic_result, extraction_method="llm_fallback")
+        settings = load_settings()
+        if not settings.llm_extraction_enabled or not settings.deepinfra_api_key or not self._text or settings.llm_max_text_chars <= 0:
+            return fallback
+        messages = [
+            {"role": "system", "content": _EXTRACTION_PROMPT},
+            {"role": "user", "content": f"Extract offering terms from this SEC filing excerpt (form_type: {fallback.form_type}):\n\n{self._text[:settings.llm_max_text_chars]}"},
+        ]
+        cfg = OpenAIConfig(api_key=settings.deepinfra_api_key, model=settings.llm_tier1_model,
+            max_output_tokens=512, temperature=0, timeout_seconds=30, api_url=DEEPINFRA_CHAT_URL)
+        try:
+            terms = self._parse_terms(create_response(cfg=cfg, messages=messages), _OfferingTerms)
+            if terms.gross_proceeds is not None:
+                verified = self._parse_terms(create_response(cfg=replace(cfg, model=settings.llm_tier2_model), messages=messages), _GrossProceeds)
+                if verified.gross_proceeds is None:
+                    return fallback
+                terms = terms.model_copy(update={"gross_proceeds": verified.gross_proceeds})
+        except (OpenAIError, ValidationError):
+            return fallback
+        existing = {fact.field for fact in fallback.facts}
+        facts = list(fallback.facts)
+        for field, value in (
+            ("offering_shares", terms.offering_shares),
+            ("offering_price", terms.offering_price),
+            ("gross_proceeds", terms.gross_proceeds),
+            ("warrant_exercise_price", terms.warrant_exercise_price),
+            ("warrant_expiration", terms.warrant_expiration),
+            ("convertible_principal", terms.convertible_principal),
+            ("convertible_conversion_price", terms.convertible_conversion_price),
+        ):
+            if value is not None and field not in existing:
+                source = "llm_tier2" if field == "gross_proceeds" else "llm_tier1"
+                facts.append(ExtractedFact(field=field, value=value, confidence=0.85, source=source, validation_passed=False))
+        if len(facts) == len(fallback.facts):
+            return fallback
+        return ValidationLayer().validate(replace(fallback, facts=facts))
+
+    @staticmethod
+    def _parse_terms(text: str, model: type[_Terms]) -> _Terms:
+        start, end = text.find("{"), text.rfind("}")
+        return model.model_validate_json(text[start:end + 1] if start >= 0 and end >= start else text)
 
 
 class _LLMExtractor(Protocol):
@@ -187,7 +259,7 @@ class ExtractionPipeline:
         self._confidence_threshold = float(confidence_threshold)
         self._deterministic_extractor = deterministic_extractor or DeterministicExtractor()
         self._validation_layer = validation_layer or ValidationLayer()
-        self._llm_extractor = llm_extractor or LLMExtractor()
+        self._llm_extractor = llm_extractor
 
     def extract(self, *, accession: str, form_type: str, text: str) -> ExtractionResult:
         result = self._deterministic_extractor.extract(accession=accession, form_type=form_type, text=text)
@@ -202,4 +274,5 @@ class ExtractionPipeline:
             result.overall_confidence,
             self._confidence_threshold,
         )
-        return self._llm_extractor.extract(result, confidence_threshold=self._confidence_threshold)
+        llm_extractor = self._llm_extractor or LLMExtractor(text=text)
+        return llm_extractor.extract(result, confidence_threshold=self._confidence_threshold)
