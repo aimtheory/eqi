@@ -27,5 +27,4 @@ patches:
   - path: patches/enable-trading-suspensions-watcher.yaml
   - path: patches/enable-backfill.yaml
   - path: patches/enable-filing-doc-cache.yaml
-  - path: patches/enable-extraction-llm.yaml
   - path: patches/persist-eqi-data.yaml
