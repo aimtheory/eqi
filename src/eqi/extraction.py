@@ -213,6 +213,10 @@ def _is_llm_gross(fact: ExtractedFact) -> bool:
     return fact.field == "gross_proceeds" and fact.source == "llm"
 
 
+def _cause_name(exc: OpenAIError) -> str | None:
+    return type(exc.__cause__).__name__ if exc.__cause__ is not None else None
+
+
 class LLMExtractor:
     """LLM fallback over the regex result.
 
@@ -252,10 +256,11 @@ class LLMExtractor:
             fields = parse_extraction_fields(content)
         except OpenAIError as exc:
             LOGGER.warning(
-                "LLM extraction failed (accession=%s form_type=%s status=%s)",
+                "LLM extraction failed (accession=%s form_type=%s status=%s cause=%s)",
                 deterministic_result.accession,
                 form_type,
                 exc.status_code,
+                _cause_name(exc),
             )
             return replace(deterministic_result, extraction_method="llm_error")
 
@@ -279,7 +284,7 @@ class LLMExtractor:
             )
             verified = parse_verified_gross_proceeds(content)
         except OpenAIError as exc:
-            LOGGER.warning("LLM gross-proceeds verification failed (accession=%s status=%s)", accession, exc.status_code)
+            LOGGER.warning("LLM gross-proceeds verification failed (accession=%s status=%s cause=%s)", accession, exc.status_code, _cause_name(exc))
             return facts, "llm"
 
         if verified is None:

@@ -4,6 +4,7 @@ from dataclasses import replace
 import json
 from typing import NamedTuple
 
+import httpx
 import pytest
 
 import eqi.extraction_llm as extraction_llm
@@ -571,3 +572,23 @@ def test_restoring_the_regex_triple_after_tier_two_is_not_stamped_llm_verified()
     assert _facts(result) == {"offering_shares": 1_000_000, "offering_price": 5.0, "gross_proceeds": 5_000_000.0}
     assert {fact.source for fact in result.facts} == {"regex"}
     assert result.extraction_method == "llm"
+
+
+def test_settings_repr_omits_the_llm_api_key() -> None:
+    settings = _settings(extraction_llm_enabled=True, extraction_llm_api_key="secret-key")
+
+    assert settings.extraction_llm_api_key == "secret-key"
+    assert "secret-key" not in repr(settings)
+
+
+def test_failure_log_names_the_cause_type(caplog: pytest.LogCaptureFixture) -> None:
+    error = OpenAIError("OpenAI request failed")
+    error.__cause__ = httpx.ConnectError("connection refused")
+    extractor, _ = _extractor([error])
+
+    with caplog.at_level("WARNING"):
+        _extract(extractor, PAR_PRICE)
+
+    assert "LLM extraction failed" in caplog.text
+    assert "status=None" in caplog.text
+    assert "cause=ConnectError" in caplog.text

@@ -240,3 +240,17 @@ def test_response_body_that_is_not_a_chat_completion_is_a_non_retryable_error(wi
         ai_openai.create_chat_completion(cfg=_config(), messages=MESSAGES)
 
     assert excinfo.value.retryable is False
+
+
+def test_config_repr_omits_the_api_key() -> None:
+    assert "test-key" not in repr(_config())
+
+
+def test_error_text_never_contains_the_api_key(wired: Wired) -> None:
+    wired([_failing(401, message="Incorrect API key provided: test-key")])
+
+    with pytest.raises(ai_openai.OpenAIError) as excinfo:
+        ai_openai.create_chat_completion(cfg=_config(), messages=MESSAGES)
+
+    assert "test-key" not in str(excinfo.value)
+    assert "Incorrect API key provided" in str(excinfo.value)

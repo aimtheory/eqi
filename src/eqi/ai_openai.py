@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from typing import Any
 
@@ -12,7 +12,7 @@ _ERROR_EXCERPT_CHARS = 200
 
 @dataclass(frozen=True)
 class OpenAIConfig:
-    api_key: str
+    api_key: str = field(repr=False)
     model: str
     max_output_tokens: int
     temperature: float
@@ -128,7 +128,10 @@ def create_chat_completion(*, cfg: OpenAIConfig, messages: list[dict[str, str]],
 
     resp = _post(cfg=cfg, path="/chat/completions", body=body)
     if resp.status_code >= 400:
-        raise OpenAIError(f"OpenAI request failed ({resp.status_code}): {_error_excerpt(resp.text)}", status_code=resp.status_code)
+        excerpt = _error_excerpt(resp.text)
+        if cfg.api_key:
+            excerpt = excerpt.replace(cfg.api_key, "[redacted]")
+        raise OpenAIError(f"OpenAI request failed ({resp.status_code}): {excerpt}", status_code=resp.status_code)
     try:
         payload = resp.json()
     except json.JSONDecodeError as exc:

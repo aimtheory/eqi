@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
 from pathlib import Path
 
@@ -68,7 +68,7 @@ class Settings:
     filing_events_retention_enabled: bool = False
     filing_events_retention_days: int = 90
     extraction_llm_enabled: bool = False
-    extraction_llm_api_key: str = ""
+    extraction_llm_api_key: str = field(repr=False, default="")
     extraction_llm_base_url: str = "https://api.deepinfra.com/v1/openai"
     extraction_llm_model: str = "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo"
     extraction_llm_verify_model: str = "deepseek-ai/DeepSeek-V3.2"
