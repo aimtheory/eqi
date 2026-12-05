@@ -1,0 +1,41 @@
+{
+  "cik": "0000000001",
+  "ticker": null,
+  "accession": "b",
+  "form": "10-K",
+  "source_tag": "dei:EntityCommonStockSharesOutstanding",
+  "period_end": "2024-01-01",
+  "filed_date": "2024-01-03",
+  "shares_outstanding": "306",
+  "authorized_shares": null,
+  "authorized_as_of": null,
+  "headroom_shares": null,
+  "public_float_value": null,
+  "public_float_as_of": null,
+  "ratio_effective": "0.02",
+  "ratio_window": "12m",
+  "quality_flags": [
+    "authorized_missing",
+    "ticker_unresolved"
+  ],
+  "baseline_accession_12m": "synthetic-a",
+  "baseline_period_end_12m": "2023-01-01",
+  "baseline_shares_12m": "100",
+  "interval_days_12m": 365,
+  "split_factor_12m": "3",
+  "split_source_12m": "xbrl_tag",
+  "ratio_12m": "0.02",
+  "quality_flags_12m": [
+    "split_residual"
+  ],
+  "baseline_accession_prev": "synthetic-a",
+  "baseline_period_end_prev": "2023-01-01",
+  "baseline_shares_prev": "100",
+  "interval_days_prev": 365,
+  "split_factor_prev": "3",
+  "split_source_prev": "xbrl_tag",
+  "ratio_prev": "0.02",
+  "quality_flags_prev": [
+    "split_residual"
+  ]
+}
