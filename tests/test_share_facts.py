@@ -32,6 +32,8 @@ def test_real_late_tag_and_implausible_value_are_preserved():
 SYNTHETIC_CIK = "0000000001"
 IDENTITY_KEYS = ("cik", "taxonomy", "tag")
 HEX_DIGITS = set("0123456789abcdef")
+# Synthetic output pinned byte for byte by Task S0.3's test_observation_golden_fixture; not recorded evidence.
+SYNTHETIC_FILES = {"observation-golden.json"}
 
 
 def entry(**changes):
@@ -222,7 +224,7 @@ def test_fixture_provenance_is_verified_by_hash_not_by_issuer_alias() -> None:
     names = [item["fixture"] for item in provenance]
     assert len(set(names)) == len(names)
     assert set(names) == {p.name for p in ROOT.iterdir()
-                          if p.is_file()} - {"provenance.json", "responses.json"}
+                          if p.is_file()} - {"provenance.json", "responses.json"} - SYNTHETIC_FILES
     responses = {r["fixture"]: r
                  for r in json.loads((ROOT / "responses.json").read_text())["responses"]}
     for item in provenance:
