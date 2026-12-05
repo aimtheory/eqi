@@ -302,3 +302,9 @@ def test_share_case_helpers_agree_with_the_decoder() -> None:
         FORWARD, D("4"), "pure", date(2023, 7, 1), None)
     reverse = pair(2, tag="0.5", reverse=True)[2]
     assert (reverse.concept, reverse.value) == (REVERSE, D("0.5"))
+    for concept in (*CONCEPTS, RATIO2):
+        built = fact(concept)
+        decoded = decode_one(concept, [entry(end="2023-01-01", accn="synthetic-a", fy=2023,
+                                            fp="FY", form="10-K", filed="2023-01-02")],
+                            unit=built.unit)
+        assert decoded == built and fact_key(decoded) == fact_key(built)

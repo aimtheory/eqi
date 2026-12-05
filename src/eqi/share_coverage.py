@@ -1,5 +1,4 @@
 """Read-only share-structure coverage measurement on the production derivation."""
-# allow: SIZE_OK — the plan fixes one module for measure, shape counters, report and CLI.
 from __future__ import annotations
 
 import argparse
@@ -15,7 +14,7 @@ from pathlib import Path
 from eqi.share_derivation import (
     chain_for, chain_outcomes, derive, outcome, withheld_reverse_intervals)
 from eqi.share_events import events
-from eqi.share_facts import AUTH, BALANCE, COVER, FORWARD, RATIO2, REVERSE
+from eqi.share_facts import AUTH, BALANCE, COVER, FORWARD, RATIO2, REVERSE, Fact
 from eqi.share_intervals import within
 from eqi.share_recordings import build_responder, file_sha256, recording_fetcher, sha256
 
@@ -54,6 +53,7 @@ def measure(conn, fetch, as_of, symbols=None) -> dict:
     reporters = {r[0] for r in rows if r[2] in REPORTER_FORMS
                  and r[3] and lower.isoformat() <= r[3] <= as_of.isoformat()}
     counts = {key: {name: 0 for name in ("ciks", *METRICS, "failed")} for key in BUCKETS}
+    shapes = {name: 0 for name in SHAPES}
     cover_ciks, details = [], []
     for cik in ciks:
         keys = ("all", "recent_reporters" if cik in reporters else "other_issuers")
@@ -82,8 +82,10 @@ def measure(conn, fetch, as_of, symbols=None) -> dict:
             for key in keys:
                 for metric, value in values.items():
                     counts[key][metric] += value
-            details.append({"cik": cik, "facts": facts, "probe_facts": extra,
-                           "observations": derived})
+            for name, value in issuer_shapes(facts, extra, derived).items():
+                shapes[name] += value
+            details.append({"cik": cik, "source_tag": source, "observations": len(current),
+                            "latest": current[-1] if current else None})
         except (ValueError, OSError) as exc:
             for key in keys:
                 counts[key]["failed"] += 1
@@ -94,29 +96,41 @@ def measure(conn, fetch, as_of, symbols=None) -> dict:
         buckets[key] = {**count, **{m + "_fraction": count[m] / share if share else None
                                     for m in METRICS}}
     return dict(buckets, cover_ciks=sorted(cover_ciks), details=details,
-                shapes=shape_counts(details), as_of=as_of.isoformat(),
+                shapes=shapes, as_of=as_of.isoformat(),
                 recent_since=lower.isoformat(),
                 symbols=sorted(symbols) if symbols is not None else None)
 
 
-def tag_facts(facts, concept, known):
-    """Known tag facts in the event normalizer's order and with its value filter."""
-    return sorted((f for f in facts if f.concept == concept and f.filed_date <= known
-                   and f.value > 0 and f.value != 1),
-                  key=lambda f: (f.period_start or f.period_end, f.period_end,
-                                 f.filed_date, f.accession))
-
-
-def split_periods(facts, concept, known):
-    """Connected closed-day overlap components of one tag's periods, as `events` groups them."""
-    components: list[list[date]] = []
-    for f in tag_facts(facts, concept, known):
+def tag_groups(facts, concept, known):
+    """One tag's known facts in the connected overlap groups `events` builds, earliest first:
+    (group, event end). A fact counts when it is filed on or before `known`; a value of one or
+    below is dropped, as `events` drops it."""
+    groups: list[list[Fact]] = []
+    for f in sorted((f for f in facts if f.concept == concept and f.filed_date <= known
+                     and f.value > 0 and f.value != 1),
+                    key=lambda f: (f.period_start or f.period_end, f.period_end,
+                                   f.filed_date, f.accession)):
         low = f.period_start or f.period_end
-        if components and low <= components[-1][1]:
-            components[-1][1] = max(components[-1][1], f.period_end)
+        if groups and low <= max(g.period_end for g in groups[-1]):
+            groups[-1].append(f)
         else:
-            components.append([low, f.period_end])
-    return components
+            groups.append([f])
+    return [(group, min(f.period_end for f in group)) for group in groups]
+
+
+def tag_events(facts, known):
+    """Every forward or reverse tag event `events` would see, as (concept, value, event end);
+    the value is the first-filed fact's, the one `events` selects."""
+    return [(concept, min(group, key=lambda f: (f.filed_date, f.accession, f.period_end)).value,
+             end)
+            for concept in (FORWARD, REVERSE)
+            for group, end in tag_groups(facts, concept, known)]
+
+
+def split_periods(facts, value):
+    """The period groups of one forward split value over every filing date."""
+    same_value = [f for f in facts if f.value == value]
+    return [end for _, end in tag_groups(same_value, FORWARD, date.max)]
 
 
 def ratio_pairs(facts):
@@ -138,37 +152,51 @@ def tagged_multiplier(facts, earlier, later, known):
     return None
 
 
-def issuer_shapes(facts, probe, series_tag):
-    """Shapes of one issuer's fetched tag facts and of its series tag."""
+def issuer_shapes(facts, probe, observations):
+    """One issuer's contribution to every A7 shape: its fetched tag facts, its series tag, and
+    each known observation's own previous interval as known on that observation's filing date."""
     tags = [f for f in dict.fromkeys(facts + probe) if f.concept in SPLIT_TAGS]
     forward = [f for f in tags if f.concept == FORWARD]
     reverse = [f for f in tags if f.concept == REVERSE]
     both = [v for v in ratio_pairs(tags).values() if FORWARD in v and RATIO2 in v]
+    series_tag = COVER if any(f.concept == COVER for f in facts) else BALANCE
     series = [f for f in facts if f.concept == series_tag]
     latest = max(series, key=lambda f: (f.filed_date, f.period_end, f.accession), default=None)
-    return {
-        "duration_tag_facts": sum(f.period_start is not None for f in forward + reverse),
-        "multi_period_tag_issuers": len({(f.period_start, f.period_end) for f in forward}) > 1,
-        "multi_value_tag_issuers": len({f.value for f in forward}) > 1,
-        "disjoint_period_issuers": len(split_periods(facts, FORWARD, date.max)) > 1,
-        "second_ratio_pairs": len(both),
-        "first_one_second_other_pairs": sum(
+    counts: dict[str, int] = {name: 0 for name in SHAPES}
+    counts.update(
+        duration_tag_facts=sum(f.period_start is not None for f in forward + reverse),
+        multi_period_tag_issuers=len({(f.period_start, f.period_end) for f in forward}) > 1,
+        multi_value_tag_issuers=len({f.value for f in forward}) > 1,
+        disjoint_period_issuers=any(len(split_periods(forward, value)) > 1
+                                    for value in {f.value for f in forward}),
+        second_ratio_pairs=len(both),
+        first_one_second_other_pairs=sum(
             v[FORWARD] == {D(1)} and v[RATIO2] != {D(1)} for v in both),
-        "reverse_tag_facts": len(reverse),
-        "reverse_tag_issuers": bool(reverse),
-        "forward_fraction_facts": sum(f.value < 1 for f in forward),
-        "implausible_series_facts": sum(f.value <= 1 for f in series),
-        "latest_implausible_issuers": latest is not None and latest.value <= 1,
-    }
+        reverse_tag_facts=len(reverse),
+        reverse_tag_issuers=bool(reverse),
+        forward_fraction_facts=sum(f.value < 1 for f in forward),
+        implausible_series_facts=sum(f.value <= 1 for f in series),
+        latest_implausible_issuers=latest is not None and latest.value <= 1,
+    )
+    withheld = set()
+    for row in observations:
+        if row["shares_outstanding"] is None:
+            continue
+        known = date.fromisoformat(row["filed_date"])
+        links = chain_for(observations, row)
+        withheld |= withheld_reverse_intervals(facts, observations, row, links, known)
+        for name, value in row_shapes(facts, observations, row, links, known).items():
+            counts[name] += value
+    counts["withheld_reverse_candidates"] = len(withheld)
+    return counts
 
 
-def row_shapes(facts, output, row, links, known):
+def row_shapes(facts, observations, row, links, known):
     """Shapes of one known observation: its row flags and its own previous interval."""
-    start = date.fromisoformat(row["period_end"])
     inverted = [o for _, o in chain_outcomes(facts, row, links, known)
                 if "split_tag_inverted" in o.flags]
     baseline = row["baseline_shares_prev"]
-    counts = {
+    counts: dict[str, int] = {
         "inverted_rows": bool(inverted),
         "remainder_rows": bool(inverted) and max(o.ratio for o in inverted) >= D(".25"),
         "unresolved_large_moves": baseline is not None and row["ratio_prev"] is None
@@ -177,17 +205,20 @@ def row_shapes(facts, output, row, links, known):
     earlier = links[(row["accession"], row["period_end"])]
     if earlier is None:
         return counts
+    start, end = (date.fromisoformat(o["period_end"]) for o in (earlier, row))
     c = row["shares_outstanding"] / earlier["shares_outstanding"]
     o = outcome(facts, earlier, row, known)
     inverted_interval = "split_tag_inverted" in o.flags
     in_band = o.ratio is not None and within(o.ratio + 1, D(1), 1)
-    fraction = any(f.concept == FORWARD and f.value < 1
-                   and date.fromisoformat(earlier["period_end"]) < f.period_end <= start
-                   for f in facts)
+    sitting = [(concept, value, event_end)
+               for concept, value, event_end in tag_events(facts, known)
+               if start < event_end <= end]
+    fraction = any(concept == FORWARD and value < 1 for concept, value, _ in sitting)
     driven = tagged_multiplier(facts, earlier, row, known)
     before = links[(earlier["accession"], earlier["period_end"])]
-    m = tagged_multiplier(facts, before, earlier, known) if before is not None else None
     moved = earlier["shares_outstanding"] / before["shares_outstanding"] if before else None
+    # A7: tag events sitting on a flat interval whose previous interval moved by their value
+    # or its reciprocal, a split tagged over a later period.
     counts.update(
         forward_fraction_intervals=o.source == "xbrl_tag" and fraction,
         forward_fraction_in_band=o.source == "xbrl_tag" and fraction and in_band,
@@ -195,34 +226,11 @@ def row_shapes(facts, output, row, links, known):
         inverted_intervals=inverted_interval,
         inverted_remainder_intervals=inverted_interval and o.ratio is not None
         and o.ratio >= D(".25"),
-        flat_after_tagged_move_pairs=in_band and m is not None and (
-            within(moved, m, 1) or within(moved, D(1) / m, 1)),
+        flat_after_tagged_move_pairs=sum(
+            within(moved, value, 1) or within(moved, D(1) / value, 1)
+            for _, value, _ in sitting)
+        if before is not None and within(c, D(1), 1) else 0,
     )
-    return counts
-
-
-def shape_counts(details) -> dict[str, int]:
-    """A7 assumption shapes: per issuer on the fetched tag facts, per observation on its own
-    previous interval as known on its filing date."""
-    counts = {name: 0 for name in SHAPES}
-    withheld: set[tuple] = set()
-    for detail in details:
-        if "error_type" in detail:
-            continue
-        facts, output, cik = detail["facts"], detail["observations"], detail["cik"]
-        series_tag = COVER if any(f.concept == COVER for f in facts) else BALANCE
-        for name, value in issuer_shapes(facts, detail["probe_facts"], series_tag).items():
-            counts[name] += value
-        for row in output:
-            if row["shares_outstanding"] is None:
-                continue
-            known = date.fromisoformat(row["filed_date"])
-            links = chain_for(output, row)
-            withheld |= {(cik, *key) for key in
-                         withheld_reverse_intervals(facts, output, row, links, known)}
-            for name, value in row_shapes(facts, output, row, links, known).items():
-                counts[name] += value
-    counts["withheld_reverse_candidates"] = len(withheld)
     return counts
 
 
@@ -300,12 +308,9 @@ def run(args: argparse.Namespace, command: list[str]) -> dict:
     cover = "".join(f"{cik}\n" for cik in measured["cover_ciks"]).encode()
     args.cover_ciks.write_bytes(cover)
     details = measured.pop("details")
-    known = [d for d in details if "error_type" not in d and d["observations"]]
     report.update(
         measured, bars=evaluate_bars(measured),
-        issuers=[{"cik": d["cik"], "source_tag": d["observations"][0]["source_tag"],
-                  "observations": len(d["observations"]), "latest": d["observations"][-1]}
-                 for d in known],
+        issuers=[d for d in details if "error_type" not in d],
         errors=[{"cik": d["cik"], "error_type": d["error_type"]}
                 for d in details if "error_type" in d],
         cover_ciks={"count": len(cover.splitlines()), "sha256": sha256(cover),

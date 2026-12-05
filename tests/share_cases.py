@@ -1,10 +1,10 @@
 from datetime import date
 from decimal import Decimal as D
-from eqi.share_facts import Fact, COVER, FORWARD, REVERSE, FLOAT
+from eqi.share_facts import Fact, COVER, FORWARD, REVERSE, RATIO2, FLOAT
 
 def fact(concept=COVER, value="100", end="2023-01-01", filed="2023-01-02",
          accession="synthetic-a", start=None, cik="0000000001"):
-    unit = "USD" if concept == FLOAT else "pure" if concept in (FORWARD, REVERSE) else "shares"
+    unit = "USD" if concept == FLOAT else "pure" if concept in (FORWARD, REVERSE, RATIO2) else "shares"
     return Fact(cik, concept, unit, D(str(value)), date.fromisoformat(end),
                 date.fromisoformat(start) if start else None, date.fromisoformat(filed),
                 int(end[:4]), "FY", accession, "10-K")

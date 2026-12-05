@@ -50,7 +50,7 @@ The report is JSON on stdout with exit 0. A bad argument, an unreadable source, 
 | `all`, `recent_reporters`, `other_issuers` | the buckets |
 | `bars` | the two bars below, on `recent_reporters` |
 | `shapes` | the assumption counts below |
-| `issuers` | per measured CIK: `cik`, `source_tag`, the `observations` count and the `latest` full observation row |
+| `issuers` | per measured CIK: `cik`, `source_tag`, the number of `observations` filed on or before `--as-of`, and the `latest` of those rows, or `null` when there are none |
 | `errors` | `cik` and `error_type` of each failed CIK |
 | `cover_ciks` | `count`, `sha256` and `path` of the cover-CIK list |
 | `acquisition` | `started_at` and `finished_at` in UTC, and the `requests` count |
@@ -72,13 +72,13 @@ Below either bar, only the owner can rule to continue.
 
 ## Assumption shapes
 
-`shapes` counts the facts that stress the split-corroboration assumptions. Interval counts come from each observation's own previous interval, on the chain as known at that observation's filing date.
+`shapes` counts the facts that stress the split-corroboration assumptions. Interval counts come from each observation's own previous interval, on the chain as known at that observation's filing date. Every interval count is evaluated at that filing date, so a tag first filed after an interval's later observation is not counted at interval level and the interval counts are lower bounds.
 
 Five groups need an owner ruling before the recomputation tasks start whenever they are above zero:
 
 | Count | The data shows |
 |---|---|
-| `disjoint_period_issuers` | a split tag over non-overlapping periods |
+| `disjoint_period_issuers` | one forward split value reported over periods that do not overlap; two different values over disjoint periods do not count |
 | `forward_fraction_facts`, `forward_fraction_intervals` | a fraction on the forward tag |
 | `inverted_remainder_intervals`, `remainder_rows` | an inverted tag with a remainder of 0.25 or more |
 | `first_one_second_other_pairs` | a first ratio of exactly 1 beside a second ratio other than 1 |
@@ -98,7 +98,7 @@ The other counts describe the data without a ruling attached:
 | `forward_fraction_in_band` | fraction-tag intervals whose residual lies within 1% of 1 |
 | `forward_tag_on_fall_intervals` | intervals a forward whole-number tag drives although the count fell |
 | `inverted_intervals`, `inverted_rows` | intervals and observations flagged `split_tag_inverted` |
-| `flat_after_tagged_move_pairs` | flat intervals whose previous interval moved within 1% of its tag or of the tag's reciprocal |
+| `flat_after_tagged_move_pairs` | tag events sitting on an interval whose count stayed within 1% of flat while the previous interval moved within 1% of the event's value or of its reciprocal: a split tagged over a later period |
 | `withheld_reverse_candidates` | distinct CIK, accession and period keys withheld as reverse-split candidates |
 | `implausible_series_facts`, `latest_implausible_issuers` | series facts of one or below, and issuers whose latest series fact is one or below |
 | `unresolved_large_moves` | observations moving more than 20% against the previous baseline with no previous-baseline ratio |

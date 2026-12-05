@@ -12,7 +12,7 @@ import pytest
 
 import eqi.share_coverage
 from eqi.share_coverage import SHAPES, evaluate_bars, main, measure, parse_args, read_symbols
-from eqi.share_derivation import derive
+from eqi.share_facts import CONCEPTS, FLOAT, Fact, decode
 from eqi.share_recordings import (
     Captor, CoverageFetchError, Replayer, Recordings, build_responder, concept_url,
     recording_fetcher, sha256)
@@ -181,11 +181,14 @@ def test_computable_uses_derive_and_a_doubt_chain_does_not_count():
     fetch, _ = recorded({ONE: doubt, TWO: pair("2")})
     report = measure(connect(reporters(ONE, TWO)), fetch, AS_OF)
     doubted, clean = report["details"]
-    assert doubted["observations"] == derive(doubt, COVER, {})
-    last = doubted["observations"][-1]
-    assert (last["baseline_shares_12m"], last["ratio_12m"]) == (100, None)
-    assert (clean["observations"][-1]["ratio_12m"], clean["observations"][0]["source_tag"]) == (
-        D(1), COVER)
+    # By hand: 100, 10, 11 gives three rows and none carries a twelve-month ratio. The first
+    # has no earlier row, the second none 345 to 455 days before it, and the third sits on an
+    # unexplained 90 percent fall. 100, 200 gives two rows and the second is 200 over 100.
+    assert (doubted["observations"], doubted["latest"]["shares_outstanding"],
+            doubted["latest"]["baseline_shares_12m"],
+            doubted["latest"]["ratio_12m"]) == (3, 11, 100, None)
+    assert (clean["observations"], clean["latest"]["shares_outstanding"],
+            clean["latest"]["ratio_12m"], clean["source_tag"]) == (2, 200, D(1), COVER)
     recent = report["recent_reporters"]
     assert (recent["computable"], recent["computable_fraction"]) == (
         1, 0.5)
@@ -205,7 +208,8 @@ def test_a_balance_sheet_only_issuer_is_the_fallback_and_can_be_computable():
     report = measure(connect(reporters(ONE, TWO)), fetch, AS_OF)
     assert (report["all"]["fallback"], report["all"]["cover"], report["all"]["computable"]) == (
         1, 1, 2)
-    assert {o["source_tag"] for o in report["details"][0]["observations"]} == {BALANCE}
+    assert (report["details"][0]["source_tag"], report["details"][0]["observations"]) == (
+        BALANCE, 2)
 
 
 def test_only_observations_filed_on_or_before_as_of_decide_computability():
@@ -213,7 +217,7 @@ def test_only_observations_filed_on_or_before_as_of_decide_computability():
     fetch, _ = recorded({ONE: [fact(), later]})
     report = measure(connect(reporters(ONE)), fetch, AS_OF)
     (detail,) = report["details"]
-    assert [o["ratio_12m"] for o in detail["observations"]] == [None, D(1)]
+    assert (detail["observations"], detail["latest"]["ratio_12m"]) == (1, None)
     assert (report["recent_reporters"]["computable_fraction"],
             report["recent_reporters"]["fallback"]) == (0.0, 0)
 
@@ -225,13 +229,12 @@ def test_ratio2_is_never_passed_to_derive(monkeypatch):
         seen.append([f.concept for f in facts])
         return real(facts, source, tickers, conflicts)
     monkeypatch.setattr(eqi.share_coverage, "derive", spy)
-    fetch, calls = recorded(
-        {ONE: [*pair("2"), fact(RATIO2, 4, "2023-07-01", "2024-01-02", "split")]})
+    fetch, calls = recorded({ONE: [*pair("2", tag=4), fact(
+        RATIO2, 4, "2023-07-01", "2024-01-02", "synthetic-split")]})
     report = measure(connect(reporters(ONE)), fetch, AS_OF)
-    assert (ONE, RATIO2) in calls and len(seen) == 2
-    assert RATIO2 not in [concept for call in seen for concept in call]
-    assert [f.concept for f in report["details"][0]["probe_facts"]] == [RATIO2]
-    assert RATIO2 not in [f.concept for f in report["details"][0]["facts"]]
+    assert calls[-3:] == [(ONE, tag) for tag in (FORWARD, REVERSE, RATIO2)]
+    assert len(seen) == 2 and RATIO2 not in [concept for call in seen for concept in call]
+    assert report["shapes"]["second_ratio_pairs"] == 1
 
 
 def test_cover_ciks_lists_every_cik_with_any_cover_fact_sorted():
@@ -251,6 +254,10 @@ RISE = [fact(), share(COVER, 400)]
 FALL = [fact(), share(COVER, 50)]
 FRACTION = [fact(), share(COVER, 50), tag(".5")]
 WITH_TAG = FALL + [tag(4)]
+RISE_THEN_FLAT = [fact(), share(COVER, 400, "2023-07-01"),
+                  share(COVER, 400, "2024-01-01", accession="c")]
+FALL_THEN_FLAT = [fact(COVER, 400), share(COVER, 100, "2023-07-01"),
+                  share(COVER, 100, "2024-01-01", accession="c")]
 SHAPES_CASES = [
     ("duration_tag_facts", RISE + [tag(4, start="2023-06-01")], 1),
     ("multi_period_tag_issuers", RISE + [tag(4), tag(4, "2023-08-01", "2023-08-02")], 1),
@@ -278,7 +285,7 @@ SHAPES_CASES = [
     ("remainder_rows", WITH_TAG, 1),
     ("flat_after_tagged_move_pairs", [fact(), share(COVER, 400, "2023-07-01"),
                                       tag(4, "2023-06-01", "2023-06-02"),
-                                      share(COVER, 400, "2024-01-01", accession="c")], 1),
+                                      share(COVER, 400, "2024-01-01", accession="c")], 0),
     ("flat_after_tagged_move_pairs", [fact(), share(COVER, 350, "2023-07-01"),
                                       tag(4, "2023-06-01", "2023-06-02"),
                                       share(COVER, 350, "2024-01-01", accession="c")], 0),
@@ -306,10 +313,29 @@ SHAPES_CASES = [
     ("inverted_rows", [fact(), share(COVER, 28)] + [tag(4)], 1),
     ("duration_tag_facts", RISE + [tag(2, start="2023-06-01", reverse=True)], 1),
     ("flat_after_tagged_move_pairs", [fact(), share(COVER, 25, "2023-07-01"), tag(4),
-                                      share(COVER, 25, "2024-01-01", accession="c")], 1),
+                                      share(COVER, 25, "2024-01-01", accession="c")], 0),
     ("flat_after_tagged_move_pairs", [fact(), share(COVER, 400, "2023-07-01"),
                                       tag(4, "2023-06-01", "2023-06-02"),
                                       share(COVER, 406, "2024-01-01", accession="c")], 0),
+    ("flat_after_tagged_move_pairs", RISE_THEN_FLAT + [tag(4, "2023-10-01")], 1),
+    ("flat_after_tagged_move_pairs", FALL_THEN_FLAT + [tag(4, "2023-10-01", reverse=True)], 1),
+    ("flat_after_tagged_move_pairs", RISE_THEN_FLAT + [
+        tag(4, "2023-08-01"), tag(4, "2023-11-01")], 2),
+    ("flat_after_tagged_move_pairs", [fact(), share(COVER, 300, "2023-07-01"),
+                                      share(COVER, 300, "2024-01-01", accession="c"),
+                                      tag(4, "2023-10-01")], 0),
+    ("flat_after_tagged_move_pairs", [fact(), share(COVER, 400, "2023-07-01"),
+                                      share(COVER, 406, "2024-01-01", accession="c"),
+                                      tag(4, "2023-10-01")], 0),
+    ("flat_after_tagged_move_pairs", [fact(COVER, 400), share(COVER, 400, "2023-07-01"),
+                                      tag(4, "2023-06-01"),
+                                      share(COVER, 800, "2024-01-01", accession="c")], 0),
+    ("flat_after_tagged_move_pairs", RISE_THEN_FLAT + [tag(4, "2023-10-01", "2024-06-01")], 0),
+    ("disjoint_period_issuers", RISE + [tag(4, "2023-02-10", "2023-02-11", start="2023-02-01"),
+                                        tag(7, "2023-02-28", "2023-03-01",
+                                            start="2023-02-20")], 0),
+    ("forward_fraction_intervals", [fact(), share(COVER, 200), tag(".5", reverse=True)], 0),
+    ("forward_fraction_intervals", [fact(), share(COVER, 400), tag(4), tag(0, "2023-08-01")], 0),
 ]
 
 
@@ -330,17 +356,25 @@ XML_404 = b"<?xml version='1.0'?><Error><Code>NoSuchKey</Code></Error>"
 AGENT, TIMEOUT = "EQI/test (contact: example@example.com)", 7
 
 
+def decoder_unit(concept):
+    """The unit eqi.share_facts.decode reads for a concept."""
+    return ("USD" if concept == FLOAT else
+            "pure" if concept in (FORWARD, REVERSE, RATIO2) else "shares")
+
+
 def companyconcept(facts):
-    """A companyconcept JSON document holding exactly these facts."""
+    """A companyconcept JSON document holding exactly these facts, each under the unit the
+    decoder reads for its concept."""
     taxonomy, name = facts[0].concept.split(":", 1)
-    entries = [{"end": f.period_end.isoformat(),
-                "val": int(f.value) if f.value == f.value.to_integral_value() else str(f.value),
-                "accn": f.accession, "fy": f.fiscal_year, "fp": f.fiscal_period,
-                "form": f.form, "filed": f.filed_date.isoformat(),
-                **({"start": f.period_start.isoformat()} if f.period_start else {})}
-               for f in facts]
-    return {"cik": int(facts[0].cik), "taxonomy": taxonomy, "tag": name,
-            "units": {facts[0].unit: entries}}
+    units = {}
+    for f in facts:
+        units.setdefault(decoder_unit(f.concept), []).append({
+            "end": f.period_end.isoformat(),
+            "val": int(f.value) if f.value == f.value.to_integral_value() else str(f.value),
+            "accn": f.accession, "fy": f.fiscal_year, "fp": f.fiscal_period,
+            "form": f.form, "filed": f.filed_date.isoformat(),
+            **({"start": f.period_start.isoformat()} if f.period_start else {})})
+    return {"cik": int(facts[0].cik), "taxonomy": taxonomy, "tag": name, "units": units}
 
 
 def ok(facts):
@@ -687,3 +721,69 @@ def test_bars_pass_at_the_minimum_and_are_null_on_an_empty_bucket():
         "computable": {"fraction": .8, "minimum": D(".8"), "pass": True}}
     assert [bar["pass"] for bar in bars(.89, .79).values()] == [False, False]
     assert [bar["pass"] for bar in bars(None, None).values()] == [None, None]
+
+
+@pytest.mark.parametrize("concept", [*CONCEPTS, RATIO2])
+def test_the_document_builder_speaks_the_decoders_unit_for_every_concept(concept):
+    built = fact(concept)
+    assert decode(ONE, concept, companyconcept([built])) == (built,)
+
+
+def nested(value):
+    """Every leaf inside a nested structure."""
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from nested(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from nested(item)
+    else:
+        yield value
+
+
+def test_measure_keeps_only_a_bounded_summary_of_each_issuer():
+    second = fact(RATIO2, 4, "2023-07-01", "2024-01-02", "split")
+    fetch, _ = recorded({ONE: WITH_TAG + [second], TWO: pair("2")})
+    report = measure(connect(reporters(ONE, TWO)), fetch, AS_OF)
+    assert [sorted(d) for d in report["details"]] == [
+        ["cik", "latest", "observations", "source_tag"]] * 2
+    assert not [leaf for leaf in nested(report) if isinstance(leaf, Fact)]
+    assert (report["shapes"]["second_ratio_pairs"], report["shapes"]["inverted_intervals"],
+            report["shapes"]["forward_tag_on_fall_intervals"]) == (1, 1, 1)
+
+
+def test_cli_counts_observations_and_takes_latest_up_to_as_of(tmp_path, monkeypatch, capsys):
+    source = source_file(tmp_path)
+    later = share(COVER, 300, "2024-01-01", "2024-02-02", "c")
+    send, _ = recorded_transport({ONE: pair("2") + [later], TWO: [replace(later, cik=TWO)]})
+    monkeypatch.setattr(httpx, "get", send)
+    argv = cli(source, "--capture", tmp_path / "captured", tmp_path / "cover.txt")
+    assert main(argv) == 0
+    issuers = {i["cik"]: i for i in json.loads(capsys.readouterr().out)["issuers"]}
+    assert (issuers[ONE]["observations"], issuers[ONE]["latest"]["shares_outstanding"],
+            issuers[ONE]["latest"]["filed_date"]) == (2, "200", "2024-01-03")
+    assert (issuers[TWO]["observations"], issuers[TWO]["latest"]) == (0, None)
+
+
+def test_cli_counts_a_second_ratio_beside_its_first_ratio_through_the_decoder(
+        tmp_path, capsys):
+    source = source_file(tmp_path)
+    recordings = tmp_path / "recordings"
+    second = fact(RATIO2, 4, "2023-07-01", "2024-01-02", "synthetic-split")
+    beside_four = pair("2", tag=4) + [second]
+    beside_one = [replace(f, cik=TWO) for f in pair("2", tag=1) + [second]]
+    for cik, facts in ((ONE, beside_four), (TWO, beside_one)):
+        for concept in (COVER, BALANCE, AUTH, FORWARD, REVERSE, RATIO2):
+            body = [f for f in facts if f.concept == concept]
+            Recordings(recordings).record(
+                concept_url(cik, concept), 200 if body else 404,
+                json.dumps(companyconcept(body)).encode() if body else XML_404)
+    symbols = tmp_path / "symbols.txt"
+    symbols.write_text("ONE\n")
+    argv = cli(source, "--recordings", recordings, tmp_path / "cover-ciks.txt")
+    assert main([*argv, "--symbols-file", str(symbols)]) == 0
+    assert json.loads(capsys.readouterr().out)["shapes"]["second_ratio_pairs"] == 1
+    assert main(argv) == 0
+    shapes = json.loads(capsys.readouterr().out)["shapes"]
+    assert (shapes["second_ratio_pairs"],
+            shapes["first_one_second_other_pairs"]) == (2, 1)
