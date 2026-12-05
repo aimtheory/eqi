@@ -625,3 +625,27 @@ def test_previous_never_returns_the_row_itself():
     (later,) = derive([fact(COVER, 150, "2023-07-01", "2023-07-02", "b")], COVER, {})
     assert previous([first], date.fromisoformat(first["period_end"]), known) is None
     assert previous([first, later], date.fromisoformat(later["period_end"]), known) == first
+
+
+def test_a_value_first_filed_later_on_the_same_key_leaves_the_earlier_row_known():
+    base = fact()
+    second = fact(COVER, 200, "2024-01-01", "2024-01-02", "x")
+    later = replace(second, value=D(400), filed_date=date(2024, 2, 1))
+    rows = [later, second, base]
+    full = derive(rows, COVER, {})
+    first, known = full
+    assert (first["shares_outstanding"], known["filed_date"],
+            known["shares_outstanding"]) == (100, "2024-01-02", 200)
+    assert "ambiguous_duplicate" not in known["quality_flags"]
+    assert known["ratio_12m"] == D(1)
+    for filed in sorted({f.filed_date for f in rows}):
+        assert derive([f for f in rows if f.filed_date <= filed], COVER, {}) == [
+            o for o in full if date.fromisoformat(o["filed_date"]) <= filed]
+
+
+def test_a_same_key_value_conflict_within_one_filing_date_stays_null_ambiguous():
+    first = fact(COVER, 120, "2024-01-01", "2024-01-02", "same")
+    second = replace(first, value=D(130))
+    (only,) = derive([second, first], COVER, {})
+    assert (only["shares_outstanding"], only["quality_flags"]) == (
+        None, sorted(LEVEL | {"ambiguous_duplicate"}))

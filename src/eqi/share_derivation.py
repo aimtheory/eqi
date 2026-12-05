@@ -116,11 +116,16 @@ def derive(facts, source_tag, tickers, conflicts=frozenset()):
     output = []
     # One observation per A1 key. Two series-tag facts of one accession and period_end with
     # different values are one unknown observation, whatever their period_start or unit (A1).
+    # The row is the group's earliest filing, and only values filed on or before that date
+    # collide: every input to an observation is selected as of its own filing date, so a value
+    # first filed later is unknown there and nulls nothing. A conflict within one filing date
+    # stays a null observation flagged ambiguous_duplicate.
     grouped = {}
     for f in sorted(facts,key=lambda x:(x.filed_date,x.accession,x.period_end,x.form)):
         if f.concept == source_tag:
             grouped.setdefault((f.cik,f.concept,f.accession,f.period_end),[]).append(f)
-    rows = sorted(((fs[0], len({g.value for g in fs}) > 1) for fs in grouped.values()),
+    rows = sorted(((fs[0], len({g.value for g in fs if g.filed_date <= fs[0].filed_date}) > 1)
+                   for fs in grouped.values()),
                   key=lambda r:(r[0].filed_date,r[0].accession,r[0].period_end))
     for f, collides in rows:
         prev = previous(output,f.period_end,f.filed_date)
