@@ -1,0 +1,22 @@
+{
+  "cik": 749647,
+  "taxonomy": "us-gaap",
+  "tag": "StockholdersEquityNoteStockSplitConversionRatio1",
+  "label": "Stockholders' Equity Note, Stock Split, Conversion Ratio",
+  "description": "Ratio applied to the conversion of stock split, for example but not limited to, one share converted to two or two shares converted to one.",
+  "entityName": "Imunon, Inc.",
+  "units": {
+    "pure": [
+      {
+        "start": "2013-10-26",
+        "end": "2013-10-28",
+        "val": 4.5,
+        "accn": "0001437749-14-004012",
+        "fy": 2013,
+        "fp": "FY",
+        "form": "10-K",
+        "filed": "2014-03-13"
+      }
+    ]
+  }
+}

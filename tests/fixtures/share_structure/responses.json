@@ -1,0 +1,48 @@
+{
+  "responses": [
+    {
+      "fixture": "apple-ratio2-404.xml",
+      "http_status": 404,
+      "cik": "0000320193",
+      "taxonomy": "us-gaap",
+      "tag": "StockholdersEquityNoteStockSplitConversionRatio2",
+      "body_sha256": "cafda26848c0b4270189cad1d2ea47b11fe1dcd3260d77023de60791983d0df5",
+      "body_bytes": 390,
+      "error_code": "NoSuchKey",
+      "key": "api/xbrl/companyconcept/CIK0000320193/us-gaap/StockholdersEquityNoteStockSplitConversionRatio2.json"
+    },
+    {
+      "fixture": "beasley-ratio1-404.xml",
+      "http_status": 404,
+      "cik": "0001099160",
+      "taxonomy": "us-gaap",
+      "tag": "StockholdersEquityNoteStockSplitConversionRatio1",
+      "body_sha256": "93c6fe3e7ba278ca229668c522400478711e9607bee19a820cc4df085342b0cb",
+      "body_bytes": 370,
+      "error_code": "NoSuchKey",
+      "key": "api/xbrl/companyconcept/CIK0001099160/us-gaap/StockholdersEquityNoteStockSplitConversionRatio1.json"
+    },
+    {
+      "fixture": "reverse1-404.xml",
+      "http_status": 404,
+      "cik": "0000040545",
+      "taxonomy": "us-gaap",
+      "tag": "StockholdersEquityNoteStockSplitConversionRatio1Reverse",
+      "body_sha256": "aae90d3877fcb4d2bf6e27569b953d591aec5ba02249b894b9a9b4d523d405e4",
+      "body_bytes": 397,
+      "error_code": "NoSuchKey",
+      "key": "api/xbrl/companyconcept/CIK0000040545/us-gaap/StockholdersEquityNoteStockSplitConversionRatio1Reverse.json"
+    },
+    {
+      "fixture": "reverse2-404.xml",
+      "http_status": 404,
+      "cik": "0000040545",
+      "taxonomy": "us-gaap",
+      "tag": "StockholdersEquityNoteStockSplitConversionRatio2Reverse",
+      "body_sha256": "6d750ea76b399368e0b92e02ff1b23ea5b5c987aa8c60f63c9854de9733d5195",
+      "body_bytes": 377,
+      "error_code": "NoSuchKey",
+      "key": "api/xbrl/companyconcept/CIK0000040545/us-gaap/StockholdersEquityNoteStockSplitConversionRatio2Reverse.json"
+    }
+  ]
+}

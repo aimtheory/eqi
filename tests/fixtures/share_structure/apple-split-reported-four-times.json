@@ -1,0 +1,49 @@
+{
+  "cik": 320193,
+  "taxonomy": "us-gaap",
+  "tag": "StockholdersEquityNoteStockSplitConversionRatio1",
+  "label": "Stockholders' Equity Note, Stock Split, Conversion Ratio",
+  "description": "Ratio applied to the conversion of stock split, for example but not limited to, one share converted to two or two shares converted to one.",
+  "entityName": "Apple Inc.",
+  "units": {
+    "pure": [
+      {
+        "end": "2020-08-28",
+        "val": 4,
+        "accn": "0000320193-20-000096",
+        "fy": 2020,
+        "fp": "FY",
+        "form": "10-K",
+        "filed": "2020-10-30"
+      },
+      {
+        "end": "2020-08-28",
+        "val": 4,
+        "accn": "0000320193-21-000010",
+        "fy": 2021,
+        "fp": "Q1",
+        "form": "10-Q",
+        "filed": "2021-01-28"
+      },
+      {
+        "end": "2020-08-28",
+        "val": 4,
+        "accn": "0000320193-21-000056",
+        "fy": 2021,
+        "fp": "Q2",
+        "form": "10-Q",
+        "filed": "2021-04-29"
+      },
+      {
+        "end": "2020-08-28",
+        "val": 4,
+        "accn": "0000320193-21-000065",
+        "fy": 2021,
+        "fp": "Q3",
+        "form": "10-Q",
+        "filed": "2021-07-28",
+        "frame": "CY2020Q3I"
+      }
+    ]
+  }
+}

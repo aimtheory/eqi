@@ -1,0 +1,187 @@
+{
+  "note": "Recorded SEC EDGAR evidence reduced for tests. A fact is identified by its CIK and by the SHA-256 hashes below; entityName in a recording is the issuer's current name, not evidence.",
+  "fixtures": [
+    {
+      "fixture": "apple-2020-cover.json",
+      "kind": "companyconcept",
+      "synthetic": false,
+      "source_filename": "CIK0000320193_dei_EntityCommonStockSharesOutstanding.json",
+      "original_sha256": "b9e94b876150fa492e74a856d9a091444eb41789a4637846c5f547869b4697c4",
+      "reduced_sha256": "bbefc78623329449e3baf3fe6d905f38e0e4f51908add31deacebf836b7584b9",
+      "cik": "0000320193",
+      "taxonomy": "dei",
+      "tag": "EntityCommonStockSharesOutstanding",
+      "unit": "shares",
+      "selected": [
+        {
+          "accn": "0000320193-20-000062",
+          "end": "2020-07-17"
+        },
+        {
+          "accn": "0000320193-20-000096",
+          "end": "2020-10-16"
+        }
+      ]
+    },
+    {
+      "fixture": "apple-split-reported-four-times.json",
+      "kind": "companyconcept",
+      "synthetic": false,
+      "source_filename": "CIK0000320193_us-gaap_StockholdersEquityNoteStockSplitConversionRatio1.json",
+      "original_sha256": "d4e130880b8ddc06038ab55cafac27a80a234a8d5ea8b5f6af217b6f77be483d",
+      "reduced_sha256": "1155f1769d1d840a7a02b6c5fa01b49f55bf36f00017a532a9146e4a44fdad7b",
+      "cik": "0000320193",
+      "taxonomy": "us-gaap",
+      "tag": "StockholdersEquityNoteStockSplitConversionRatio1",
+      "unit": "pure",
+      "selected": [
+        {
+          "accn": "0000320193-20-000096",
+          "end": "2020-08-28"
+        },
+        {
+          "accn": "0000320193-21-000010",
+          "end": "2020-08-28"
+        },
+        {
+          "accn": "0000320193-21-000056",
+          "end": "2020-08-28"
+        },
+        {
+          "accn": "0000320193-21-000065",
+          "end": "2020-08-28"
+        }
+      ]
+    },
+    {
+      "fixture": "imunon-2013-cover.json",
+      "kind": "companyconcept",
+      "synthetic": false,
+      "source_filename": "CIK0000749647_dei_EntityCommonStockSharesOutstanding.json",
+      "original_sha256": "343dc972b5459ced671f4821baaeea08e43f68159d2ce6ce2a553620fe6e28f6",
+      "reduced_sha256": "5e9665c0ffc004d31e6e5e6bf4f7c3a59f5e6421a719680491dd6161424f48df",
+      "cik": "0000749647",
+      "taxonomy": "dei",
+      "tag": "EntityCommonStockSharesOutstanding",
+      "unit": "shares",
+      "selected": [
+        {
+          "accn": "0001437749-13-010173",
+          "end": "2013-08-07"
+        },
+        {
+          "accn": "0001437749-13-014406",
+          "end": "2013-11-11"
+        },
+        {
+          "accn": "0001437749-14-004012",
+          "end": "2014-03-12"
+        }
+      ]
+    },
+    {
+      "fixture": "imunon-2013-inverted-late-tag.json",
+      "kind": "companyconcept",
+      "synthetic": false,
+      "source_filename": "CIK0000749647_us-gaap_StockholdersEquityNoteStockSplitConversionRatio1.json",
+      "original_sha256": "97a4af0adef26d281b07c4cd2589462f1a23dcc1318a174553aa29b155d5cf5c",
+      "reduced_sha256": "5cb6b95702aa8bba0372efe99f399d9dc0ccada7d9b8d510ef547c9b4b646d10",
+      "cik": "0000749647",
+      "taxonomy": "us-gaap",
+      "tag": "StockholdersEquityNoteStockSplitConversionRatio1",
+      "unit": "pure",
+      "selected": [
+        {
+          "accn": "0001437749-14-004012",
+          "end": "2013-10-28"
+        }
+      ]
+    },
+    {
+      "fixture": "imunon-implausible-one.json",
+      "kind": "companyconcept",
+      "synthetic": false,
+      "source_filename": "CIK0000749647_dei_EntityCommonStockSharesOutstanding.json",
+      "original_sha256": "343dc972b5459ced671f4821baaeea08e43f68159d2ce6ce2a553620fe6e28f6",
+      "reduced_sha256": "f294336f592aa815fd87104b2f9ef861a72657d642b04a99b6e50c273a9b07ed",
+      "cik": "0000749647",
+      "taxonomy": "dei",
+      "tag": "EntityCommonStockSharesOutstanding",
+      "unit": "shares",
+      "selected": [
+        {
+          "accn": "0000749647-11-000113",
+          "end": "2011-06-30"
+        },
+        {
+          "accn": "0000749647-11-000142",
+          "end": "2011-11-09"
+        }
+      ]
+    },
+    {
+      "fixture": "apple-ratio2-404.xml",
+      "kind": "http_404_body",
+      "synthetic": false,
+      "source_filename": "CIK0000320193_us-gaap_StockholdersEquityNoteStockSplitConversionRatio2.json",
+      "original_sha256": "cafda26848c0b4270189cad1d2ea47b11fe1dcd3260d77023de60791983d0df5",
+      "reduced_sha256": "cafda26848c0b4270189cad1d2ea47b11fe1dcd3260d77023de60791983d0df5",
+      "cik": "0000320193"
+    },
+    {
+      "fixture": "beasley-ratio1-404.xml",
+      "kind": "http_404_body",
+      "synthetic": false,
+      "source_filename": "CIK0001099160_us-gaap_StockholdersEquityNoteStockSplitConversionRatio1.json",
+      "original_sha256": "93c6fe3e7ba278ca229668c522400478711e9607bee19a820cc4df085342b0cb",
+      "reduced_sha256": "93c6fe3e7ba278ca229668c522400478711e9607bee19a820cc4df085342b0cb",
+      "cik": "0001099160"
+    },
+    {
+      "fixture": "reverse1-404.xml",
+      "kind": "http_404_body",
+      "synthetic": false,
+      "source_filename": "CIK0000040545_us-gaap_StockholdersEquityNoteStockSplitConversionRatio1Reverse.json",
+      "original_sha256": "aae90d3877fcb4d2bf6e27569b953d591aec5ba02249b894b9a9b4d523d405e4",
+      "reduced_sha256": "aae90d3877fcb4d2bf6e27569b953d591aec5ba02249b894b9a9b4d523d405e4",
+      "cik": "0000040545"
+    },
+    {
+      "fixture": "reverse2-404.xml",
+      "kind": "http_404_body",
+      "synthetic": false,
+      "source_filename": "CIK0000040545_us-gaap_StockholdersEquityNoteStockSplitConversionRatio2Reverse.json",
+      "original_sha256": "6d750ea76b399368e0b92e02ff1b23ea5b5c987aa8c60f63c9854de9733d5195",
+      "reduced_sha256": "6d750ea76b399368e0b92e02ff1b23ea5b5c987aa8c60f63c9854de9733d5195",
+      "cik": "0000040545"
+    },
+    {
+      "fixture": "member-fraction-R55.md",
+      "kind": "evidence_copy",
+      "synthetic": false,
+      "source_filename": "CIK0001099160_000095017024124042_R55.md",
+      "original_sha256": "9b5c9c4c707d3f6b922eb13fe2880cb1b6fcd9a1df483aa53eb557e5aa41814a",
+      "reduced_sha256": "9b5c9c4c707d3f6b922eb13fe2880cb1b6fcd9a1df483aa53eb557e5aa41814a",
+      "cik": "0001099160",
+      "accession": "0000950170-24-124042"
+    },
+    {
+      "fixture": "member-magnitude-R29.md",
+      "kind": "evidence_copy",
+      "synthetic": false,
+      "source_filename": "CIK0000749647_000143774917019215_R29.md",
+      "original_sha256": "e6e0e3b2ad5725cf52f88b92fa03ed63c462057ce8ac9b05db2ccc45e82ff2c1",
+      "reduced_sha256": "e6e0e3b2ad5725cf52f88b92fa03ed63c462057ce8ac9b05db2ccc45e82ff2c1",
+      "cik": "0000749647",
+      "accession": "0001437749-17-019215"
+    },
+    {
+      "fixture": "sec-edgar-apis.md",
+      "kind": "evidence_copy",
+      "synthetic": false,
+      "source_filename": "sec_edgar_application_programming_interfaces.md",
+      "original_sha256": "a91b009fd1ffb0a8bf964924adb6fd887c7fe6287be74fb27addbf6fc88d5c85",
+      "reduced_sha256": "a91b009fd1ffb0a8bf964924adb6fd887c7fe6287be74fb27addbf6fc88d5c85"
+    }
+  ]
+}

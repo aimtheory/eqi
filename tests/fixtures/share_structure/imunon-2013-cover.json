@@ -1,0 +1,42 @@
+{
+  "cik": 749647,
+  "taxonomy": "dei",
+  "tag": "EntityCommonStockSharesOutstanding",
+  "label": "Entity Common Stock, Shares Outstanding",
+  "description": "Indicate number of shares or other units outstanding of each of registrant's classes of capital or common stock or other ownership interests, if and as stated on cover of related periodic report. Where multiple classes or units exist define each class/interest by adding class of stock items such as Common Class A [Member], Common Class B [Member] or Partnership Interest [Member] onto the Instrument [Domain] of the Entity Listings, Instrument.",
+  "entityName": "Imunon, Inc.",
+  "units": {
+    "shares": [
+      {
+        "end": "2013-08-07",
+        "val": 61160961,
+        "accn": "0001437749-13-010173",
+        "fy": 2013,
+        "fp": "Q2",
+        "form": "10-Q",
+        "filed": "2013-08-08",
+        "frame": "CY2013Q2I"
+      },
+      {
+        "end": "2013-11-11",
+        "val": 13604975,
+        "accn": "0001437749-13-014406",
+        "fy": 2013,
+        "fp": "Q3",
+        "form": "10-Q",
+        "filed": "2013-11-12",
+        "frame": "CY2013Q3I"
+      },
+      {
+        "end": "2014-03-12",
+        "val": 17215475,
+        "accn": "0001437749-14-004012",
+        "fy": 2013,
+        "fp": "FY",
+        "form": "10-K",
+        "filed": "2014-03-13",
+        "frame": "CY2014Q1I"
+      }
+    ]
+  }
+}
