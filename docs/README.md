@@ -118,6 +118,7 @@ Backtesting/live consumers should fail closed for EQI-dependent checks when `/ap
 - [LLM extraction (two-tier) and scoring recompute design](llm-extraction.md)
 - [Issue 73 engine latency profile and observability plan](issue-73-engine-latency-plan.md)
 - [SEC EDGAR API specs + 10 rps retrieval strategy](edgar-api-specs.md)
+- [Share-structure coverage measurement](share-structure-coverage.md)
 - [Vendor notes: SEC filings alert APIs](vendors/filings-alert-providers.md)
 - Launch planning:
   - [Competitor feature matrix (DilutionTracker + AskEdgar)](launch/competitor-feature-matrix.md)
