@@ -1,16 +1,21 @@
 import hashlib
 import json
+import os
+from contextlib import closing
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal as D
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 
 import httpx
 import pytest
 
 import eqi.share_coverage
+import eqi.share_recordings
+from eqi.config import DEFAULT_USER_AGENT
 from eqi.share_coverage import SHAPES, evaluate_bars, main, measure, parse_args, read_symbols
 from eqi.share_facts import CONCEPTS, FLOAT, Fact, decode
 from eqi.share_recordings import (
@@ -252,6 +257,35 @@ def tag(value, end="2023-07-01", filed="2023-07-02", accession="split", start=No
 
 RISE = [fact(), share(COVER, 400)]
 FALL = [fact(), share(COVER, 50)]
+
+
+@pytest.mark.parametrize(("first", "second", "expected"), [
+    ((1, 2), (1, 4, 5), 1), ((1, 2), (1,), 0), ((2, 3), (4, 5), 0),
+])
+def test_a9_mixed_ratios_count_each_filing_period_once(first, second, expected):
+    facts = RISE + [tag(value) for value in first]
+    facts += [replace(tag(value), concept=RATIO2) for value in second]
+    fetch, _ = recorded({ONE: facts})
+    shapes = measure(connect(reporters(ONE)), fetch, AS_OF)["shapes"]
+    assert shapes["second_ratio_pairs"] == 1
+    assert shapes["first_one_second_other_pairs"] == expected
+
+
+@pytest.mark.parametrize(("earlier_accession", "later_accession", "expected"), [
+    ("a", "z", 1), ("z", "a", 0),
+])
+def test_a7_same_day_interval_matches_emitted_baseline(earlier_accession, later_accession, expected):
+    filed = date(2024, 1, 3)
+    earlier = replace(FALL[0], filed_date=filed, accession=earlier_accession)
+    later = replace(FALL[1], filed_date=filed, accession=later_accession)
+    facts = [later, tag(4), earlier]
+    observations = eqi.share_coverage.derive(facts, COVER, {})
+    current = next(row for row in observations if row["accession"] == later_accession)
+    assert current["baseline_accession_prev"] == (earlier_accession if expected else None)
+    shapes, _, _ = eqi.share_coverage.issuer_shapes(ONE, facts, [], observations)
+    assert shapes["inverted_intervals"] == expected
+
+
 FRACTION = [fact(), share(COVER, 50), tag(".5")]
 WITH_TAG = FALL + [tag(4)]
 RISE_THEN_FLAT = [fact(), share(COVER, 400, "2023-07-01"),
@@ -294,6 +328,7 @@ SHAPES_CASES = [
     ("latest_implausible_issuers", [fact(), share(COVER, 1)], 1),
     ("unresolved_large_moves", [fact(), share(COVER, 10, "2023-07-01")], 1),
     ("multi_period_tag_issuers", RISE + [tag(4)], 0),
+    ("multi_period_tag_issuers", RISE + [tag(4), tag(2, "2023-08-01", "2023-08-02")], 0),
     ("multi_value_tag_issuers", RISE + [tag(4), tag(4, "2023-08-01", "2023-08-02")], 0),
     ("disjoint_period_issuers", RISE + [tag(4)], 0),
     ("disjoint_period_issuers", RISE + [
@@ -448,7 +483,8 @@ def test_transport_http_and_decode_failures_raise_the_typed_error(tmp_path, repl
     assert isinstance(caught.value, ValueError) and caught.value.reason == reason
     assert caught.value.url == URL
     assert str(caught.value) == f"{reason} (HTTP {caught.value.status}) for {URL}"
-    assert len(Recordings(tmp_path)) == int(not isinstance(reply, Exception))
+    assert len(Recordings(tmp_path)) == int(
+        isinstance(reply, httpx.Response) and reply.status_code == 200)
     assert caught.value.status == (None if isinstance(reply, Exception) else reply.status_code)
 
 
@@ -492,10 +528,9 @@ def test_capture_fetches_each_url_once_with_sec_client_headers_and_timeout(tmp_p
 
 def test_build_responder_selects_replay_or_capture(tmp_path, monkeypatch):
     rates = []
-    settings = type("Settings", (), {"sec_user_agent": AGENT,
-                                     "sec_timeout_seconds": TIMEOUT})()
+    monkeypatch.setenv("EQI_SEC_USER_AGENT", AGENT)
+    monkeypatch.setenv("EQI_SEC_TIMEOUT_SECONDS", str(TIMEOUT))
     monkeypatch.setattr("eqi.share_recordings.TokenBucketRateLimiter", rates.append)
-    monkeypatch.setattr("eqi.share_recordings.load_settings", lambda: settings)
     send, calls = transport({URL: ok([fact()])})
     monkeypatch.setattr(httpx, "get", send)
     captured = tmp_path / "new"
@@ -512,6 +547,407 @@ def test_build_responder_selects_replay_or_capture(tmp_path, monkeypatch):
     with pytest.raises(CoverageFetchError, match="not recorded"):
         replay.response(concept_url(TWO, COVER))
     assert len(calls) == 1
+
+
+
+def scripted(*replies):
+    """A transport that answers each call with the next reply, repeating the last one, and
+    records every call."""
+    calls = []
+
+    def send(url, headers, timeout):
+        calls.append(url)
+        reply = replies[min(len(calls), len(replies)) - 1]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+    return send, calls
+
+
+def write_index(directory, document):
+    """An index.json holding exactly this document, whatever its shape."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "index.json"
+    path.write_text(document if isinstance(document, str) else json.dumps(document))
+    return path
+
+
+def index_entry(digest, status=200, body_file=None):
+    return {"status": status, "body_file": f"{digest}.body" if body_file is None else body_file,
+            "sha256": digest}
+
+
+ABSENT = concept_url(TWO, COVER)
+
+
+@pytest.mark.parametrize("document", ["[]", "null", '"text"', "12"])
+def test_an_index_that_is_not_an_object_is_refused_with_the_file_named(tmp_path, document):
+    path = write_index(tmp_path, document)
+    with pytest.raises(eqi.share_recordings.RecordingIndexError) as caught:
+        Recordings(tmp_path)
+    assert isinstance(caught.value, ValueError) and str(path) in str(caught.value)
+
+
+@pytest.mark.parametrize("body_file", [
+    "../other.body", "/fixture.body", "sub/" + "a" * 64 + ".body", f"{'a' * 64}.body/x",
+    f"{'b' * 64}.body"])
+def test_a_body_file_that_is_not_its_digest_name_is_refused_at_load(tmp_path, body_file):
+    path = write_index(tmp_path, {URL: index_entry("a" * 64, body_file=body_file)})
+    with pytest.raises(eqi.share_recordings.RecordingIndexError) as caught:
+        Recordings(tmp_path)
+    message = str(caught.value)
+    assert str(path) in message and URL in message and "body_file" in message
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("status", "200"), ("status", 200.5), ("status", True), ("status", None),
+    ("sha256", "A" * 64), ("sha256", "a" * 63), ("sha256", "g" * 64), ("sha256", 5),
+    ("body_file", 5), ("body_file", None)])
+def test_an_entry_with_a_mistyped_field_is_refused_at_load(tmp_path, field, value):
+    path = write_index(tmp_path, {URL: index_entry("a" * 64) | {field: value}})
+    with pytest.raises(eqi.share_recordings.RecordingIndexError) as caught:
+        Recordings(tmp_path)
+    message = str(caught.value)
+    assert str(path) in message and URL in message and field in message
+
+
+@pytest.mark.parametrize("entry", [
+    {"status": 200, "sha256": "a" * 64}, {"status": 200, "body_file": f"{'a' * 64}.body"},
+    index_entry("a" * 64) | {"extra": 1}, [200, f"{'a' * 64}.body", "a" * 64], "x", None])
+def test_an_entry_without_exactly_the_three_fields_is_refused_at_load(tmp_path, entry):
+    path = write_index(tmp_path, {URL: entry})
+    with pytest.raises(eqi.share_recordings.RecordingIndexError) as caught:
+        Recordings(tmp_path)
+    message = str(caught.value)
+    assert str(path) in message and URL in message
+
+
+def test_a_truncated_index_is_refused_with_the_file_named(tmp_path):
+    path = write_index(tmp_path, '{"' + URL + '": {"status": 200, "body')
+    with pytest.raises(eqi.share_recordings.RecordingIndexError) as caught:
+        Recordings(tmp_path)
+    message = str(caught.value)
+    assert str(path) in message and "JSON" in message
+
+
+def test_a_directory_written_by_the_first_version_loads_unchanged(tmp_path):
+    body = json.dumps(companyconcept([fact()])).encode()
+    absent = sha256(XML_404)
+    (tmp_path / f"{sha256(body)}.body").write_bytes(body)
+    (tmp_path / f"{absent}.body").write_bytes(XML_404)
+    write_index(tmp_path, {URL: index_entry(sha256(body)), ABSENT: index_entry(absent, 404)})
+    recordings = Recordings(tmp_path)
+    assert recordings.answer(URL) == (200, body)
+    assert recordings.answer(ABSENT) == (404, XML_404)
+    assert Replayer(tmp_path).response(URL) == (200, body)
+
+
+def test_a_symlinked_body_is_neither_read_nor_written_through(tmp_path):
+    body = json.dumps(companyconcept([fact()])).encode()
+    directory, outside = tmp_path / "recordings", tmp_path / "outside"
+    outside.mkdir()
+    Recordings(directory).record(URL, 200, body)
+    filed = directory / f"{sha256(body)}.body"
+    (outside / "copy.body").write_bytes(body)
+    filed.unlink()
+    filed.symlink_to(outside / "copy.body")
+    assert Recordings(directory).answer(URL) is None
+    with pytest.raises(CoverageFetchError, match="symlink"):
+        Replayer(directory).response(URL)
+    innocent = outside / "innocent.txt"
+    innocent.write_text("keep me")
+    filed.unlink()
+    filed.symlink_to(innocent)
+    Recordings(directory).record(URL, 200, body)
+    assert not os.path.islink(filed) and filed.read_bytes() == body
+    assert innocent.read_text() == "keep me"
+
+
+def test_an_oversized_recorded_body_is_refused_and_requested_again(tmp_path, monkeypatch):
+    final = ok([fact()])
+    monkeypatch.setattr(eqi.share_recordings, "MAX_BODY_BYTES", len(final.content))
+    oversized = b"x" * (len(final.content) + 1)
+    (tmp_path / f"{sha256(oversized)}.body").write_bytes(oversized)
+    write_index(tmp_path, {URL: index_entry(sha256(oversized))})
+    assert Recordings(tmp_path).answer(URL) is None
+    with pytest.raises(CoverageFetchError, match=f"more than the {len(final.content)}"):
+        Replayer(tmp_path).response(URL)
+    send, calls = scripted(final)
+    with closing(captor(tmp_path, send)) as capture:
+        assert capture.response(URL) == (200, final.content)
+    assert calls == [URL] and Replayer(tmp_path).response(URL) == (200, final.content)
+
+
+def test_a_body_over_the_cap_is_not_recorded(tmp_path, monkeypatch):
+    final = ok([fact()])
+    monkeypatch.setattr(eqi.share_recordings, "MAX_BODY_BYTES", len(final.content) - 1)
+    send, calls = scripted(final)
+    with closing(captor(tmp_path, send)) as capture:
+        with pytest.raises(CoverageFetchError) as caught:
+            capture.response(URL)
+    assert (caught.value.status, caught.value.reason) == (
+        200, f"body over the {len(final.content) - 1} byte cap")
+    assert calls == [URL] and len(Recordings(tmp_path)) == 0
+    assert not list(tmp_path.glob("*.body"))
+
+
+@pytest.mark.parametrize("size_at_open", [8, 20], ids=["grew-after-stat", "oversized-at-stat"])
+def test_an_oversized_body_is_refused_with_bounded_io(tmp_path, monkeypatch, size_at_open):
+    oversized = b"x" * 20
+    (tmp_path / f"{sha256(oversized)}.body").write_bytes(oversized)
+    write_index(tmp_path, {URL: index_entry(sha256(oversized))})
+    monkeypatch.setattr(eqi.share_recordings, "MAX_BODY_BYTES", 8)
+    replay = Replayer(tmp_path)
+    reads = []
+    real_fdopen = os.fdopen
+    real_fstat = os.fstat
+
+    def reported_size(fd):
+        return type("FileInfo", (), {"st_mode": real_fstat(fd).st_mode,
+                                     "st_size": size_at_open})()
+
+    class Spied:
+        """A file handle that records how many bytes each read asks for."""
+
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.handle.close()
+
+        def fileno(self):
+            return self.handle.fileno()
+
+        def read(self, size=-1):
+            reads.append(size)
+            return self.handle.read(size)
+    monkeypatch.setattr(os, "fdopen",
+                        lambda fd, *args, **kwargs: Spied(real_fdopen(fd, *args, **kwargs)))
+    monkeypatch.setattr(os, "fstat", reported_size)
+    with pytest.raises(CoverageFetchError, match="more than the 8"):
+        replay.response(URL)
+    assert reads == ([9] if size_at_open == 8 else [])
+
+
+def test_a_dangling_index_symlink_is_refused_without_creating_files(tmp_path):
+    index = tmp_path / "index.json"
+    index.symlink_to(tmp_path / "missing.json")
+    with pytest.raises(eqi.share_recordings.RecordingIndexError, match="index.json.*symlink"):
+        Replayer(tmp_path)
+    assert list(tmp_path.iterdir()) == [index]
+
+
+def test_a_body_that_is_not_a_regular_file_is_refused(tmp_path):
+    body = b"body"
+    (tmp_path / f"{sha256(body)}.body").mkdir()
+    write_index(tmp_path, {URL: index_entry(sha256(body))})
+    assert Recordings(tmp_path).answer(URL) is None
+    with pytest.raises(CoverageFetchError, match="not a regular file"):
+        Replayer(tmp_path).response(URL)
+
+
+def test_an_interrupted_index_write_leaves_the_old_index_and_no_partial_file(
+        tmp_path, monkeypatch):
+    recordings = Recordings(tmp_path)
+    recordings.record(URL, 200, b"first")
+    index = tmp_path / "index.json"
+    before = index.read_bytes()
+    real_replace = os.replace
+
+    def no_space_for_the_index(source, destination):
+        if destination == index:
+            raise OSError(28, "No space left on device")
+        return real_replace(source, destination)
+    monkeypatch.setattr(eqi.share_recordings.os, "replace", no_space_for_the_index)
+    with pytest.raises(OSError, match="No space left"):
+        recordings.record(ABSENT, 200, b"second")
+    monkeypatch.undo()
+    assert index.read_bytes() == before and recordings.entry(ABSENT) is None
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+        ["index.json", f"{sha256(b'first')}.body", f"{sha256(b'second')}.body"])
+
+
+def test_an_interrupted_body_write_leaves_no_body_and_no_entry(tmp_path, monkeypatch):
+    recordings = Recordings(tmp_path)
+    real_replace = os.replace
+
+    def no_space_for_a_body(source, destination):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(eqi.share_recordings.os, "replace", no_space_for_a_body)
+    with pytest.raises(OSError, match="No space left"):
+        recordings.record(URL, 200, b"body")
+    monkeypatch.undo()
+    assert recordings.entry(URL) is None
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_capture_cannot_replace_the_index_with_one_it_cannot_reload(tmp_path, monkeypatch):
+    recordings = Recordings(tmp_path)
+    recordings.record(URL, 200, b"first")
+    index = tmp_path / "index.json"
+    before = index.read_bytes()
+    monkeypatch.setattr(eqi.share_recordings, "MAX_INDEX_BYTES", len(before))
+    with pytest.raises(eqi.share_recordings.RecordingIndexError, match="index.json"):
+        recordings.record(ABSENT, 200, b"second")
+    assert index.read_bytes() == before
+    assert Replayer(tmp_path).response(URL) == (200, b"first")
+    assert not (tmp_path / f"{sha256(b'second')}.body").exists()
+
+
+@pytest.mark.parametrize("status", [403, 429, 500, 503])
+def test_a_status_other_than_200_or_404_records_nothing_and_a_later_capture_asks_again(
+        tmp_path, status):
+    final = ok([fact()])
+    failing, failing_calls = scripted(httpx.Response(status, text="later"))
+    with closing(captor(tmp_path, failing)) as first:
+        with pytest.raises(CoverageFetchError) as caught:
+            first.response(URL)
+    assert (caught.value.status, caught.value.reason) == (status, "unexpected status")
+    assert failing_calls == [URL] and len(Recordings(tmp_path)) == 0
+    assert not list(tmp_path.glob("*.body"))
+    again, again_calls = scripted(final)
+    with closing(captor(tmp_path, again)) as second:
+        assert second.response(URL) == (200, final.content)
+    assert again_calls == [URL] and len(Recordings(tmp_path)) == 1
+
+
+def test_a_transport_error_records_nothing_and_a_later_capture_asks_again(tmp_path):
+    failing, failing_calls = scripted(httpx.ConnectError("socket closed"))
+    with closing(captor(tmp_path, failing)) as first:
+        with pytest.raises(CoverageFetchError) as caught:
+            first.response(URL)
+    assert caught.value.status is None and caught.value.reason.startswith("transport")
+    assert failing_calls == [URL] and len(Recordings(tmp_path)) == 0
+    final = ok([fact()])
+    again, again_calls = scripted(final)
+    with closing(captor(tmp_path, again)) as second:
+        assert second.response(URL) == (200, final.content)
+    assert again_calls == [URL] and len(Recordings(tmp_path)) == 1
+
+
+def test_a_frozen_transient_answer_from_an_older_directory_is_asked_again_by_a_capture(
+        tmp_path):
+    refused = b"<Error><Code>AccessDenied</Code></Error>"
+    (tmp_path / f"{sha256(refused)}.body").write_bytes(refused)
+    write_index(tmp_path, {URL: index_entry(sha256(refused), status=503)})
+    assert Replayer(tmp_path).response(URL) == (503, refused)
+    final = ok([fact()])
+    send, calls = scripted(final)
+    with closing(captor(tmp_path, send)) as capture:
+        assert capture.response(URL) == (200, final.content)
+    assert calls == [URL] and Recordings(tmp_path).answer(URL) == (200, final.content)
+
+
+def test_a_capture_asks_again_for_a_recorded_body_that_is_missing_or_altered(tmp_path):
+    final = ok([fact()])
+    Recordings(tmp_path).record(URL, 200, b"gone")
+    (tmp_path / f"{sha256(b'gone')}.body").unlink()
+    send, calls = scripted(final)
+    with closing(captor(tmp_path, send)) as capture:
+        assert capture.response(URL) == (200, final.content)
+    assert calls == [URL] and Recordings(tmp_path).answer(URL) == (200, final.content)
+    (tmp_path / f"{sha256(final.content)}.body").write_bytes(b"altered")
+    send, calls = scripted(final)
+    with closing(captor(tmp_path, send)) as capture:
+        assert capture.response(URL) == (200, final.content)
+    assert calls == [URL] and Replayer(tmp_path).response(URL) == (200, final.content)
+
+
+def test_a_replay_refuses_a_recorded_body_that_is_missing_or_altered(tmp_path):
+    Recordings(tmp_path).record(URL, 200, b"body")
+    filed = tmp_path / f"{sha256(b'body')}.body"
+    filed.unlink()
+    with pytest.raises(CoverageFetchError, match="unusable") as caught:
+        Replayer(tmp_path).response(URL)
+    assert caught.value.status == 200
+    filed.write_bytes(b"altered")
+    with pytest.raises(CoverageFetchError, match="hash"):
+        Replayer(tmp_path).response(URL)
+    with pytest.raises(CoverageFetchError, match="not recorded"):
+        Replayer(tmp_path).response(ABSENT)
+
+
+def test_a_second_capture_on_a_locked_directory_fails_fast_and_replay_needs_no_lock(tmp_path):
+    final = ok([fact()])
+    send, _ = transport({URL: final})
+    with closing(captor(tmp_path, send)) as first:
+        assert first.response(URL) == (200, final.content)
+        with pytest.raises(eqi.share_recordings.CaptureLockedError) as caught:
+            captor(tmp_path, send)
+        message = str(caught.value)
+        assert isinstance(caught.value, ValueError) and "capture.lock" in message
+        assert Replayer(tmp_path).response(URL) == (200, final.content)
+    assert captor(tmp_path, send).response(URL) == (200, final.content)
+
+
+def test_a_failed_index_load_releases_the_capture_lock(tmp_path):
+    write_index(tmp_path, "{")
+    send, _ = scripted(ok([fact()]))
+    with pytest.raises(eqi.share_recordings.RecordingIndexError) as caught:
+        captor(tmp_path, send)
+    write_index(tmp_path, {})
+    # Retain the exception traceback (and thus the failed constructor's frame).
+    with closing(captor(tmp_path, send)):
+        assert caught.value.__traceback__ is not None
+
+
+def test_a_closed_capture_cannot_write_during_a_later_capture(tmp_path):
+    send, calls = scripted(ok([fact()]))
+    first = captor(tmp_path, send)
+    first.close()
+    with closing(captor(tmp_path, send)):
+        with pytest.raises(CoverageFetchError) as caught:
+            first.response(URL)
+    assert caught.value.reason == "capture is closed"
+    assert calls == []
+
+
+def test_capture_reads_only_its_two_settings_from_the_environment(tmp_path, monkeypatch):
+    read = []
+
+    class Environ(dict):
+        """An environment that records every key a capture asks for."""
+        def get(self, key, default=None):
+            read.append(key)
+            return super().get(key, default)
+    monkeypatch.setattr("eqi.share_recordings.TokenBucketRateLimiter", lambda rate: None)
+    send, calls = transport({URL: ok([fact()])})
+    monkeypatch.setattr(httpx, "get", send)
+    monkeypatch.setattr(os, "environ", Environ(EQI_SEC_USER_AGENT=AGENT,
+                                                EQI_SEC_TIMEOUT_SECONDS="3.5"))
+    build_responder(None, tmp_path / "capture").response(URL)
+    monkeypatch.setattr(os, "environ", Environ())
+    build_responder(None, tmp_path / "defaults").response(URL)
+    assert [(headers["User-Agent"], timeout) for _, headers, timeout in calls] == [
+        (AGENT, 3.5), (DEFAULT_USER_AGENT, 20.0)]
+    assert sorted(set(read)) == ["EQI_SEC_TIMEOUT_SECONDS", "EQI_SEC_USER_AGENT"]
+    assert not hasattr(eqi.share_recordings, "load_settings")
+
+
+def test_capture_needs_no_auth_secret_and_creates_no_eqi_data_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EQI_AUTH_ENABLED", "true")
+    monkeypatch.delenv("EQI_AUTH_SECRET", raising=False)
+    monkeypatch.setattr("eqi.share_recordings.TokenBucketRateLimiter", lambda rate: None)
+    send, _ = transport({URL: ok([fact()])})
+    monkeypatch.setattr(httpx, "get", send)
+    assert build_responder(None, tmp_path / "capture").response(URL)[0] == 200
+    assert not (tmp_path / ".eqi-data").exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["capture"]
+
+
+@pytest.mark.parametrize("raw", ["abc", "", "0", "-1", "inf", "nan"])
+def test_a_timeout_that_is_not_a_finite_positive_number_is_a_typed_error(
+        tmp_path, monkeypatch, raw):
+    monkeypatch.setenv("EQI_SEC_TIMEOUT_SECONDS", raw)
+    with pytest.raises(eqi.share_recordings.CaptureSettingsError) as caught:
+        build_responder(None, tmp_path / "capture")
+    message = str(caught.value)
+    assert isinstance(caught.value, ValueError) and "EQI_SEC_TIMEOUT_SECONDS" in message
+    assert not (tmp_path / "capture").exists()
 
 
 FILING_EVENTS = """CREATE TABLE filing_events (
@@ -605,6 +1041,302 @@ def test_cli_never_creates_or_rewrites_the_source_store(tmp_path, capsys):
     missing = tmp_path / "missing.sqlite"
     assert main(cli(missing, "--recordings", tmp_path / "r", tmp_path / "cover-ciks.txt")) == 1
     assert "missing.sqlite" in capsys.readouterr().err and not missing.exists()
+
+
+@pytest.mark.parametrize("input_name", ["db", "symbols", "wal"])
+@pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink"])
+def test_cli_rejects_cover_output_aliases_before_capture(tmp_path, capsys, monkeypatch,
+                                                        input_name, alias):
+    source = source_file(tmp_path)
+    symbols = tmp_path / "symbols.txt"
+    symbols.write_text("ONE\n")
+    sidecar = source.with_name(source.name + "-wal")
+    if input_name == "wal":
+        sidecar.touch()
+    target = {"db": source, "symbols": symbols, "wal": sidecar}[input_name]
+    output = tmp_path / "cover.txt"
+    if alias == "direct":
+        output = target
+    elif alias == "symlink":
+        output.symlink_to(target)
+    else:
+        output.hardlink_to(target)
+    before = target.read_bytes()
+    capture = tmp_path / "capture"
+    send, calls = recorded_transport({})
+    monkeypatch.setattr(httpx, "get", send)
+    assert main(cli(source, "--capture", capture, "--symbols-file", symbols, output)) == 1
+    assert "--cover-ciks" in capsys.readouterr().err
+    assert target.read_bytes() == before and not capture.exists() and not calls
+
+
+@pytest.mark.parametrize("input_flag", ["--db", "--symbols-file"])
+@pytest.mark.parametrize("layout", ["nested", "input-alias", "capture-alias", "link-entry"])
+def test_cli_rejects_inputs_in_capture_tree_before_setup(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        input_flag: str, layout: str) -> None:
+    capture = tmp_path / "recordings"
+    nested = capture / "inputs"
+    nested.mkdir(parents=True)
+    input_dir = tmp_path if layout == "link-entry" else nested
+    source = source_file(input_dir if input_flag == "--db" else tmp_path)
+    symbols = (input_dir if input_flag == "--symbols-file" else tmp_path) / "symbols.txt"
+    symbols.write_text("ONE\n")
+    supplied = target = source if input_flag == "--db" else symbols
+    if layout in ("input-alias", "link-entry"):
+        supplied = (tmp_path if layout == "input-alias" else nested) / "input-alias"
+        supplied.symlink_to(target)
+    if layout == "capture-alias":
+        alias = tmp_path / "recordings-alias"
+        alias.symlink_to(capture, target_is_directory=True)
+        capture = alias
+    if input_flag == "--db":
+        source = supplied
+    else:
+        symbols = supplied
+
+    def unexpected(*_args: str, **_kwargs: str) -> None:
+        pytest.fail("preflight reached responder setup or SQLite open")
+
+    before = set(tmp_path.rglob("*")), source.read_bytes(), symbols.read_bytes()
+    monkeypatch.setattr(eqi.share_coverage, "build_responder", unexpected)
+    monkeypatch.setattr(sqlite3, "connect", unexpected)
+    assert main(cli(source, "--capture", capture, "--symbols-file", symbols,
+                    tmp_path / "cover.txt")) == 1
+    error = capsys.readouterr().err
+    assert input_flag in error and "--capture" in error
+    assert (set(tmp_path.rglob("*")), source.read_bytes(), symbols.read_bytes()) == before
+
+
+def test_cli_replay_still_accepts_inputs_in_recordings(tmp_path: Path) -> None:
+    directory = tmp_path / "recordings"
+    directory.mkdir()
+    source = source_file(directory, [ROWS[0]])
+    symbols = directory / "symbols.txt"
+    symbols.write_text("ONE\n")
+    recordings = Recordings(directory)
+    for tag_name in (COVER, BALANCE, AUTH):
+        recordings.record(concept_url(ONE, tag_name), 404, b"")
+    report = tmp_path / "cover.txt"
+    assert main(cli(source, "--recordings", directory, "--symbols-file", symbols, report)) == 0
+    assert report.read_bytes() == b""
+
+
+@pytest.mark.parametrize("mode", ["--recordings", "--capture"])
+@pytest.mark.parametrize("location", ["inside", "linked-parent", "linked-output", "hardlink"])
+def test_cli_rejects_cover_output_in_recordings(tmp_path, capsys, monkeypatch, mode, location):
+    source = source_file(tmp_path)
+    directory = tmp_path / "recordings"
+    directory.mkdir()
+    output = directory / "cover.txt"
+    if location == "linked-parent":
+        link = tmp_path / "alias"
+        link.symlink_to(directory, target_is_directory=True)
+        output = link / "cover.txt"
+    elif location == "linked-output":
+        output = tmp_path / "cover.txt"
+        output.symlink_to(directory / "cover.txt")
+    elif location == "hardlink":
+        (directory / "cover.txt").write_bytes(b"original")
+        output = tmp_path / "alias.txt"
+        output.hardlink_to(directory / "cover.txt")
+    before = {p.name: p.read_bytes() for p in directory.iterdir()}
+    send, calls = recorded_transport({})
+    monkeypatch.setattr(httpx, "get", send)
+    assert main(cli(source, mode, directory, output)) == 1
+    assert "--cover-ciks" in capsys.readouterr().err
+    assert {p.name: p.read_bytes() for p in directory.iterdir()} == before and not calls
+
+
+@pytest.mark.parametrize("bad_cik", ["invalid", "123", "", "１２３４５６７８９０", b"1234567890"])
+def test_cli_counts_invalid_cik_without_requesting_it(tmp_path, capsys, monkeypatch, bad_cik):
+    source = source_file(tmp_path, [ROWS[0]])
+    with closing(sqlite3.connect(source)) as conn:
+        conn.execute("INSERT INTO filing_events(accession,cik,ticker,form_type,filed_date,"
+                     "discovered_at,effective_from) VALUES(?,?,?,?,?,0,0)",
+                     ("bad", bad_cik, "BAD", "10-Q", "2024-01-03"))
+        conn.commit()
+    send, calls = recorded_transport({ONE: [fact()]})
+    monkeypatch.setattr(httpx, "get", send)
+    assert main(cli(source, "--capture", tmp_path / "capture", tmp_path / "cover.txt")) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert (report["all"]["ciks"], report["all"]["failed"]) == (2, 1)
+    assert report["errors"] == [{"cik": str(bad_cik), "error_type": "InvalidCIKError"}]
+    assert [issuer["cik"] for issuer in report["issuers"]] == [ONE]
+    assert calls == [concept_url(ONE, tag) for tag in (COVER, BALANCE, AUTH)]
+
+
+@pytest.mark.parametrize("broken", ["units-null", "entries-object", "accession-list", "form-null",
+                                    "fiscal-year-text", "deep-document"])
+def test_cli_counts_malformed_200_identically_in_capture_and_replay(
+        tmp_path, capsys, monkeypatch, broken):
+    source = source_file(tmp_path)
+    payload = companyconcept([replace(fact(), cik=TWO)])
+    if broken == "units-null":
+        payload["units"] = None
+    elif broken == "entries-object":
+        payload["units"] = {"shares": {}}
+    else:
+        field, value = {"accession-list": ("accn", []), "form-null": ("form", None),
+                        "fiscal-year-text": ("fy", "2024"), "deep-document": ("fy", 2024)}[broken]
+        payload["units"]["shares"][0][field] = value
+    body = (b"[" * 2000 + b"0" + b"]" * 2000 if broken == "deep-document"
+            else json.dumps(payload).encode())
+    bad_url = concept_url(TWO, COVER)
+    good_url = concept_url(ONE, COVER)
+    send, calls = transport({bad_url: httpx.Response(200, content=body), good_url: ok([fact()]),
+                             **{concept_url(cik, tag): httpx.Response(404)
+                                for cik in (ONE, TWO) for tag in (BALANCE, AUTH)}})
+    monkeypatch.setattr(httpx, "get", send)
+    directory = tmp_path / "capture"
+    assert main(cli(source, "--capture", directory, tmp_path / "cover.txt")) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert (first["all"]["failed"], first["errors"]) == (
+        1, [{"cik": TWO, "error_type": "CoverageFetchError"}])
+    assert [issuer["cik"] for issuer in first["issuers"]] == [ONE]
+    assert Replayer(directory).response(bad_url) == (200, body)
+    assert main(cli(source, "--recordings", directory, tmp_path / "replay.txt")) == 0
+    assert without_run_specifics(first) == without_run_specifics(json.loads(capsys.readouterr().out))
+    assert len(calls) == 4
+
+
+def test_cli_continues_to_next_issuer_after_invalid_decimal(tmp_path, capsys, monkeypatch):
+    source = source_file(tmp_path)
+    payload = companyconcept([fact()])
+    payload["units"]["shares"][0]["val"] = "number-placeholder"
+    body = json.dumps(payload).encode().replace(b'"number-placeholder"', b"1e999999999999999999999")
+    bad_url, good_url = concept_url(ONE, COVER), concept_url(TWO, COVER)
+    send, calls = transport({bad_url: httpx.Response(200, content=body),
+                             good_url: ok([replace(fact(), cik=TWO)]),
+                             **{concept_url(TWO, tag): httpx.Response(404) for tag in (BALANCE, AUTH)}})
+    monkeypatch.setattr(httpx, "get", send)
+    directory = tmp_path / "capture"
+    assert main(cli(source, "--capture", directory, tmp_path / "cover.txt")) == 0
+    captured = json.loads(capsys.readouterr().out)
+    assert captured["errors"] == [{"cik": ONE, "error_type": "CoverageFetchError"}]
+    assert [issuer["cik"] for issuer in captured["issuers"]] == [TWO]
+    assert calls[0][0] == bad_url and calls[1][0] == good_url
+    assert Replayer(directory).response(bad_url) == (200, body)
+    assert main(cli(source, "--recordings", directory, tmp_path / "replay.txt")) == 0
+    assert without_run_specifics(captured) == without_run_specifics(json.loads(capsys.readouterr().out))
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize("kind", ["wal-header", "-wal", "-shm", "-journal", "dangling-sidecar"])
+def test_cli_refuses_nonstandalone_snapshot_before_connect_or_capture(tmp_path, monkeypatch,
+                                                                  capsys, kind):
+    source = source_file(tmp_path)
+    if kind == "wal-header":
+        with closing(sqlite3.connect(source)) as conn:
+            assert conn.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        assert set(tmp_path.iterdir()) == {source}
+    elif kind == "dangling-sidecar":
+        source.with_name(source.name + "-wal").symlink_to(tmp_path / "absent")
+    else:
+        source.with_name(source.name + kind).write_bytes(b"fixture sidecar")
+    before = {p.name: p.readlink() if p.is_symlink() else p.read_bytes()
+              for p in tmp_path.iterdir()}
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: pytest.fail("opened refused DB"))
+    assert main(cli(source, "--capture", tmp_path / "capture", tmp_path / "cover.txt")) == 1
+    assert "SnapshotError" in capsys.readouterr().err
+    assert {p.name: p.readlink() if p.is_symlink() else p.read_bytes()
+            for p in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
+@pytest.mark.parametrize("location", ["equal", "nested", "linked-parent", "parent-segment"])
+def test_cli_refuses_reserved_capture_paths_before_setup(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        suffix: str, location: str) -> None:
+    source = source_file(tmp_path)
+    sidecar = source.with_name(source.name + suffix)
+    parent_alias = tmp_path / "snapshot-directory"
+    parent_alias.symlink_to(tmp_path, target_is_directory=True)
+    capture = {
+        "equal": sidecar,
+        "nested": sidecar / "capture",
+        "linked-parent": parent_alias / sidecar.name / "capture",
+        "parent-segment": parent_alias / sidecar.name / ".." / "capture",
+    }[location]
+    before = set(tmp_path.iterdir()), source.read_bytes(), parent_alias.readlink()
+
+    def unexpected(*_args: str, **_kwargs: str) -> None:
+        pytest.fail("preflight allowed capture setup or SQLite open")
+
+    monkeypatch.setattr(eqi.share_coverage, "build_responder", unexpected)
+    monkeypatch.setattr(sqlite3, "connect", unexpected)
+    assert main(cli(source, "--capture", capture, tmp_path / "cover.txt")) == 1
+    error = capsys.readouterr().err
+    assert "--capture" in error and str(sidecar) in error
+    assert (set(tmp_path.iterdir()), source.read_bytes(), parent_alias.readlink()) == before
+
+
+def test_cli_reads_standalone_snapshot_at_reserved_character_path(tmp_path):
+    snapshot_dir = tmp_path / "snapshot"
+    snapshot_dir.mkdir()
+    source = source_file(snapshot_dir).rename(snapshot_dir / "source #?%.sqlite")
+    before_bytes = source.read_bytes()
+    directory = tmp_path / "recordings"
+    recordings = Recordings(directory)
+    for cik in (ONE, TWO):
+        for tag in (COVER, BALANCE, AUTH):
+            recordings.record(concept_url(cik, tag), 404, b"")
+    result = subprocess.run([sys.executable, "-m", "eqi.share_coverage",
+                             *cli(source, "--recordings", directory, tmp_path / "cover.txt")],
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert (report["all"]["ciks"], report["all"]["failed"]) == (2, 0)
+    assert report["source"]["sha256"] == hashlib.sha256(before_bytes).hexdigest()
+    assert source.read_bytes() == before_bytes
+    assert set(snapshot_dir.iterdir()) == {source}
+    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as conn:
+        assert conn.execute("SELECT cik,ticker,form_type,filed_date FROM filing_events "
+                            "ORDER BY cik").fetchall() == ROWS
+
+
+def test_cli_reports_reproducible_a7_breakdowns_for_equal_pair_totals(tmp_path):
+    source = source_file(tmp_path, [ROWS[0]])
+    first = [tag(4, "2023-07-01", accession="a", start="2023-06-01"),
+             tag(4, "2023-07-15", accession="b", start="2023-06-15"),
+             tag(4, "2023-09-01", accession="c"),
+             tag(2, "2023-09-01", accession="d")]
+
+    def replay(directory):
+        result = subprocess.run([sys.executable, "-m", "eqi.share_coverage",
+                                 *cli(source, "--recordings", directory, tmp_path / "cover.txt")],
+                                capture_output=True, text=True, check=False)
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+    reports = []
+    for label, second in (("one", "1.234567890123456789012345678901"), ("two", "3")):
+        directory = tmp_path / label
+        recordings = Recordings(directory)
+        paired = [replace(f, concept=RATIO2, value=D(second)) for f in first[:2]]
+        unmatched = replace(paired[0], accession="c", value=D(9))
+        for concept, facts in ((COVER, RISE), (BALANCE, []), (AUTH, []),
+                               (FORWARD, list(reversed(first))), (REVERSE, []),
+                               (RATIO2, [unmatched, *paired, paired[0]])):
+            recordings.record(concept_url(ONE, concept), 200 if facts else 404,
+                              json.dumps(companyconcept(facts), default=str).encode() if facts else b"")
+        report = replay(directory)
+        assert report["shapes"]["second_ratio_pairs"] == 2
+        assert report["shape_breakdowns"] == replay(directory)["shape_breakdowns"]
+        assert report["shape_breakdowns"]["second_ratio_pairs"] == [
+            {"first_ratio": "4", "second_ratio": second, "occurrences": 2}]
+        reports.append(report)
+    assert reports[0]["shape_breakdowns"]["split_periods"] == [
+        {"cik": ONE, "tag": FORWARD, "value": "2", "distinct_periods": 1, "non_overlapping_groups": 1},
+        {"cik": ONE, "tag": FORWARD, "value": "4", "distinct_periods": 3, "non_overlapping_groups": 2}]
+    assert reports[0]["shapes"] == reports[1]["shapes"]
+    assert reports[0]["shape_breakdowns"] != reports[1]["shape_breakdowns"]
+
+
+def test_recordings_normalizes_excessive_index_nesting(tmp_path):
+    write_index(tmp_path, "[" * 2000 + "0" + "]" * 2000)
+    with pytest.raises(eqi.share_recordings.RecordingIndexError, match="index.json"):
+        Replayer(tmp_path)
 
 
 def test_cli_captures_then_replays_one_report_and_leaves_the_source_unchanged(
@@ -703,7 +1435,7 @@ def test_cli_opens_the_source_read_only_and_closes_it(monkeypatch, tmp_path):
     monkeypatch.setattr(eqi.share_coverage, "sqlite3", SpyingSqlite3)
     assert main(cli(source, "--recordings", recordings, tmp_path / "cover.txt")) == 0
     (conn,) = opened
-    assert (conn.database, conn.kwargs) == (f"file:{source.resolve()}?mode=ro", {"uri": True})
+    assert (conn.database, conn.kwargs) == (source.resolve().as_uri() + "?mode=ro", {"uri": True})
     assert conn.statements[0] == "PRAGMA query_only=1"
     assert conn.flags == [1]
     assert all(sql.lstrip().upper().startswith("SELECT") for sql in conn.statements[1:])
@@ -787,3 +1519,31 @@ def test_cli_counts_a_second_ratio_beside_its_first_ratio_through_the_decoder(
     shapes = json.loads(capsys.readouterr().out)["shapes"]
     assert (shapes["second_ratio_pairs"],
             shapes["first_one_second_other_pairs"]) == (2, 1)
+
+
+def test_the_cli_reports_a_locked_capture_directory_in_one_line_and_exits_1(
+        tmp_path, monkeypatch, capsys):
+    source = source_file(tmp_path)
+    send, _ = recorded_transport({ONE: pair("2")})
+    monkeypatch.setattr(httpx, "get", send)
+    directory, cover = tmp_path / "captured", tmp_path / "cover.txt"
+    holder = captor(directory, send)
+    try:
+        assert main(cli(source, "--capture", directory, cover)) == 1
+    finally:
+        holder.close()
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "capture.lock" in err and not cover.exists()
+    assert main(cli(source, "--capture", directory, cover)) == 0
+    assert json.loads(capsys.readouterr().out)["all"]["failed"] == 0
+
+
+def test_the_capture_lock_dies_with_its_captor_even_when_it_is_not_closed(tmp_path):
+    import gc
+    final = ok([fact()])
+    send, _ = transport({URL: final})
+    capture = captor(tmp_path, send)
+    assert capture.response(URL) == (200, final.content)
+    del capture
+    gc.collect()
+    assert captor(tmp_path, send).response(URL) == (200, final.content)

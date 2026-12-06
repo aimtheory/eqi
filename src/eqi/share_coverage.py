@@ -6,7 +6,8 @@ import json
 import sqlite3
 import subprocess
 import sys
-from dataclasses import fields, is_dataclass
+from collections import Counter
+from dataclasses import dataclass, fields, is_dataclass
 from datetime import date
 from decimal import Decimal as D
 from pathlib import Path
@@ -25,6 +26,7 @@ BUCKETS = ("all", "recent_reporters", "other_issuers")
 METRICS = ("cover", "fallback", "authorized", "computable")
 BARS = {"cover": D(".9"), "computable": D(".8")}
 LARGE_MOVE = D(".2")
+SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 SHAPES = (
     "duration_tag_facts", "multi_period_tag_issuers", "multi_value_tag_issuers",
     "disjoint_period_issuers", "second_ratio_pairs", "first_one_second_other_pairs",
@@ -34,6 +36,27 @@ SHAPES = (
     "inverted_rows", "remainder_rows", "flat_after_tagged_move_pairs",
     "withheld_reverse_candidates", "implausible_series_facts", "latest_implausible_issuers",
     "unresolved_large_moves")
+
+
+class InvalidCIKError(ValueError):
+    """The source issuer key is not a canonical CIK."""
+
+
+class OutputPathError(ValueError):
+    """The cover list would overwrite an input or recording."""
+
+
+class SnapshotError(ValueError):
+    """The source is not a standalone rollback-journal SQLite snapshot."""
+
+
+@dataclass(frozen=True, slots=True)
+class SplitPeriods:
+    cik: str
+    tag: str
+    value: D
+    distinct_periods: int
+    non_overlapping_groups: int
 
 
 def recent_cutoff(as_of: date) -> date:
@@ -48,18 +71,22 @@ def measure(conn, fetch, as_of, symbols=None) -> dict:
     """Cover and computable-twelve-month fractions per CIK, read-only, on the real derivation."""
     rows = conn.execute(
         "SELECT DISTINCT cik,ticker,form_type,filed_date FROM filing_events").fetchall()
-    ciks = sorted({r[0] for r in rows if r[0] and (symbols is None or r[1] in symbols)})
+    ciks = sorted({r[0] for r in rows if symbols is None or r[1] in symbols}, key=repr)
     lower = recent_cutoff(as_of)
     reporters = {r[0] for r in rows if r[2] in REPORTER_FORMS
                  and r[3] and lower.isoformat() <= r[3] <= as_of.isoformat()}
     counts = {key: {name: 0 for name in ("ciks", *METRICS, "failed")} for key in BUCKETS}
     shapes = {name: 0 for name in SHAPES}
+    split_breakdown: list[SplitPeriods] = []
+    pair_counts: Counter[tuple[D, D]] = Counter()
     cover_ciks, details = [], []
     for cik in ciks:
         keys = ("all", "recent_reporters" if cik in reporters else "other_issuers")
         for key in keys:
             counts[key]["ciks"] += 1
         try:
+            if not isinstance(cik, str) or len(cik) != 10 or not cik.isascii() or not cik.isdecimal():
+                raise InvalidCIKError("expected ten ASCII digits")
             facts = [f for tag in BASE_TAGS for f in fetch(cik, tag)]
             source = COVER if any(f.concept == COVER for f in facts) else BALANCE
             probe = derive(facts, source, {})
@@ -72,31 +99,41 @@ def measure(conn, fetch, as_of, symbols=None) -> dict:
             derived = derive(facts, source, {})
             current = [o for o in derived if o["filed_date"] <= as_of.isoformat()]
             cover = any(f.concept == COVER and lower <= f.filed_date <= as_of for f in facts)
-            if any(f.concept == COVER for f in facts):
-                cover_ciks.append(cik)
             values = dict(cover=int(cover),
                           fallback=int(source == BALANCE and bool(current)),
                           authorized=int(any(f.concept == AUTH and f.filed_date <= as_of
                                             for f in facts)),
                           computable=int(bool(current) and current[-1]["ratio_12m"] is not None))
+            shape_counts, split_periods, paired_filings = issuer_shapes(cik, facts, extra, derived)
+            if any(f.concept == COVER for f in facts):
+                cover_ciks.append(cik)
             for key in keys:
                 for metric, value in values.items():
                     counts[key][metric] += value
-            for name, value in issuer_shapes(facts, extra, derived).items():
+            for name, value in shape_counts.items():
                 shapes[name] += value
+            split_breakdown.extend(split_periods)
+            pair_counts.update((first, second) for pair in paired_filings
+                               for first in pair[FORWARD] for second in pair[RATIO2])
             details.append({"cik": cik, "source_tag": source, "observations": len(current),
                             "latest": current[-1] if current else None})
         except (ValueError, OSError) as exc:
             for key in keys:
                 counts[key]["failed"] += 1
-            details.append({"cik": cik, "error_type": type(exc).__name__})
+            details.append({"cik": str(cik), "error_type": type(exc).__name__})
     buckets = {}
     for key, count in counts.items():
         share = count["ciks"]
         buckets[key] = {**count, **{m + "_fraction": count[m] / share if share else None
                                     for m in METRICS}}
     return dict(buckets, cover_ciks=sorted(cover_ciks), details=details,
-                shapes=shapes, as_of=as_of.isoformat(),
+                shapes=shapes, shape_breakdowns={
+                    "split_periods": split_breakdown,
+                    "second_ratio_pairs": [
+                        {"first_ratio": canonical_decimal(first), "second_ratio": canonical_decimal(second),
+                         "occurrences": count}
+                        for (first, second), count in sorted(pair_counts.items())]},
+                as_of=as_of.isoformat(),
                 recent_since=lower.isoformat(),
                 symbols=sorted(symbols) if symbols is not None else None)
 
@@ -127,10 +164,33 @@ def tag_events(facts, known):
             for group, end in tag_groups(facts, concept, known)]
 
 
-def split_periods(facts, value):
-    """The period groups of one forward split value over every filing date."""
-    same_value = [f for f in facts if f.value == value]
-    return [end for _, end in tag_groups(same_value, FORWARD, date.max)]
+def canonical_decimal(value: D) -> D:
+    """Strip trailing zeros without applying the Decimal context's rounding."""
+    if not value:
+        return D(0)
+    sign, digits, exponent = value.as_tuple()
+    assert isinstance(exponent, int)  # Companyconcept decoding rejects nonfinite values.
+    end = len(digits)
+    while digits[end - 1] == 0:
+        end -= 1
+    return D((sign, digits[:end], exponent + len(digits) - end))
+
+
+def split_period_summary(cik: str, tags: list[Fact]) -> list[SplitPeriods]:
+    periods_by_value: dict[tuple[str, D], set[tuple[date | None, date]]] = {}
+    for f in tags:
+        if f.concept in (FORWARD, REVERSE):
+            periods_by_value.setdefault((f.concept, f.value), set()).add((f.period_start, f.period_end))
+    summary = []
+    for (tag, value), periods in sorted(periods_by_value.items()):
+        groups = 0
+        high = date.min
+        for low, end in sorted((start or end, end) for start, end in periods):
+            if groups == 0 or low > high:
+                groups += 1
+            high = max(high, end)
+        summary.append(SplitPeriods(cik, tag, canonical_decimal(value), len(periods), groups))
+    return summary
 
 
 def ratio_pairs(facts):
@@ -152,11 +212,13 @@ def tagged_multiplier(facts, earlier, later, known):
     return None
 
 
-def issuer_shapes(facts, probe, observations):
+def issuer_shapes(cik, facts, probe, observations):
     """One issuer's contribution to every A7 shape: its fetched tag facts, its series tag, and
     each known observation's own previous interval as known on that observation's filing date."""
     tags = [f for f in dict.fromkeys(facts + probe) if f.concept in SPLIT_TAGS]
     forward = [f for f in tags if f.concept == FORWARD]
+    split_periods = split_period_summary(cik, tags)
+    forward_periods = [p for p in split_periods if p.tag == FORWARD]
     reverse = [f for f in tags if f.concept == REVERSE]
     both = [v for v in ratio_pairs(tags).values() if FORWARD in v and RATIO2 in v]
     series_tag = COVER if any(f.concept == COVER for f in facts) else BALANCE
@@ -165,13 +227,13 @@ def issuer_shapes(facts, probe, observations):
     counts: dict[str, int] = {name: 0 for name in SHAPES}
     counts.update(
         duration_tag_facts=sum(f.period_start is not None for f in forward + reverse),
-        multi_period_tag_issuers=len({(f.period_start, f.period_end) for f in forward}) > 1,
-        multi_value_tag_issuers=len({f.value for f in forward}) > 1,
-        disjoint_period_issuers=any(len(split_periods(forward, value)) > 1
-                                    for value in {f.value for f in forward}),
+        multi_period_tag_issuers=any(p.distinct_periods > 1 for p in forward_periods),
+        multi_value_tag_issuers=len(forward_periods) > 1,
+        disjoint_period_issuers=any(p.value > 0 and p.value != 1 and p.non_overlapping_groups > 1
+                                    for p in forward_periods),
         second_ratio_pairs=len(both),
         first_one_second_other_pairs=sum(
-            v[FORWARD] == {D(1)} and v[RATIO2] != {D(1)} for v in both),
+            D(1) in v[FORWARD] and any(second != 1 for second in v[RATIO2]) for v in both),
         reverse_tag_facts=len(reverse),
         reverse_tag_issuers=bool(reverse),
         forward_fraction_facts=sum(f.value < 1 for f in forward),
@@ -179,19 +241,20 @@ def issuer_shapes(facts, probe, observations):
         latest_implausible_issuers=latest is not None and latest.value <= 1,
     )
     withheld = set()
-    for row in observations:
+    for index, row in enumerate(observations):
         if row["shares_outstanding"] is None:
             continue
         known = date.fromisoformat(row["filed_date"])
-        links = chain_for(observations, row)
-        withheld |= withheld_reverse_intervals(facts, observations, row, links, known)
-        for name, value in row_shapes(facts, observations, row, links, known).items():
+        prefix = observations[:index]
+        links = chain_for(prefix, row)
+        withheld |= withheld_reverse_intervals(facts, prefix, row, links, known)
+        for name, value in row_shapes(facts, row, links, known).items():
             counts[name] += value
     counts["withheld_reverse_candidates"] = len(withheld)
-    return counts
+    return counts, split_periods, both
 
 
-def row_shapes(facts, observations, row, links, known):
+def row_shapes(facts, row, links, known):
     """Shapes of one known observation: its row flags and its own previous interval."""
     inverted = [o for _, o in chain_outcomes(facts, row, links, known)
                 if "split_tag_inverted" in o.flags]
@@ -290,14 +353,73 @@ def evaluate_bars(measured: dict) -> dict[str, dict[str, object]]:
     return bars
 
 
+def validate_cover_output(args: argparse.Namespace, source: Path) -> None:
+    """Check output aliases before SQLite or capture can create files."""
+    output: Path = args.cover_ciks
+    directory: Path = args.recordings if args.recordings is not None else args.capture
+    try:
+        resolved = output.resolve()
+        root = directory.resolve()
+        sidecars = tuple(source.with_name(source.name + suffix) for suffix in SQLITE_SIDECARS)
+        if args.capture is not None:
+            inputs: tuple[tuple[str, Path | None], ...] = (
+                ("--db", args.db), ("--symbols-file", args.symbols_file))
+            for option, path in inputs:
+                if path is not None and (path.resolve().is_relative_to(root)
+                                         or path.parent.resolve().is_relative_to(root)):
+                    raise OutputPathError(f"{option} must be outside the --capture directory: {path}")
+            # Recursive mkdir can create a prefix that disappears when resolving `..`.
+            capture_paths = (root, *(parent.resolve() for parent in directory.absolute().parents))
+            for sidecar in sidecars:
+                if any(path.is_relative_to(sidecar) for path in capture_paths):
+                    raise OutputPathError(f"--capture uses reserved SQLite sidecar path: {sidecar}")
+        if resolved.is_relative_to(root) or output.parent.resolve().is_relative_to(root):
+            raise OutputPathError(f"--cover-ciks must be outside the recordings directory: {output}")
+        protected = [source, *sidecars]
+        if args.symbols_file is not None:
+            protected.append(args.symbols_file)
+        for path in protected:
+            try:
+                aliases_input = resolved == path.resolve() or resolved.samefile(path)
+            except FileNotFoundError:
+                continue
+            if aliases_input:
+                raise OutputPathError(f"--cover-ciks aliases input {path}: {output}")
+        if resolved.exists() and resolved.stat().st_nlink > 1:
+            for path in root.rglob("*"):
+                if not path.is_symlink() and path.is_file() and resolved.samefile(path):
+                    raise OutputPathError(f"--cover-ciks aliases recording {path}: {output}")
+    except RuntimeError as exc:
+        raise OutputPathError(f"cannot resolve --cover-ciks or its inputs: {exc}") from exc
+
+
+def require_standalone_snapshot(source: Path) -> None:
+    for suffix in SQLITE_SIDECARS:
+        sidecar = source.with_name(source.name + suffix)
+        try:
+            sidecar.lstat()
+        except FileNotFoundError:
+            continue
+        raise SnapshotError(f"SQLite sidecar exists: {sidecar}; prepare a standalone copy")
+    with source.open("rb") as handle:
+        header = handle.read(100)
+    if len(header) != 100 or not header.startswith(b"SQLite format 3\x00"):
+        raise SnapshotError(f"not a SQLite snapshot: {source}")
+    # SQLite file format offsets 18 and 19 are the write and read versions.
+    if header[18:20] != b"\x01\x01":
+        raise SnapshotError(f"not a rollback-journal snapshot: {source}; prepare a standalone copy")
+
+
 def run(args: argparse.Namespace, command: list[str]) -> dict:
     """Measure one read-only source snapshot and assemble the report."""
-    responder = build_responder(args.recordings, args.capture)
+    source = Path(args.db).resolve()
+    validate_cover_output(args, source)
     symbols = read_symbols(args.symbols_file)
+    require_standalone_snapshot(source)
     report: dict = {"as_of": args.as_of, "code_commit": code_commit(), "command": command,
-                    "source": {"path": str(Path(args.db).resolve()),
-                               "sha256": file_sha256(Path(args.db))}}
-    conn = sqlite3.connect(f"file:{Path(args.db).resolve()}?mode=ro", uri=True)
+                    "source": {"path": str(source), "sha256": file_sha256(source)}}
+    responder = build_responder(args.recordings, args.capture)
+    conn = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)
     try:
         conn.execute("PRAGMA query_only=1")
         measured = measure(
