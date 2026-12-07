@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
 
+from eqi import extraction_llm
+from eqi.ai_openai import OpenAIConfig
 from eqi.config import load_settings
-
+from eqi.extraction import extraction_pipeline_for_settings
 
 LLM_ENV = (
     "EQI_EXTRACTION_LLM_ENABLED",
@@ -30,6 +32,51 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 def test_llm_extraction_is_disabled_unless_enabled(clean_env: Callable[[], None]) -> None:
     assert load_settings().extraction_llm_enabled is False
+
+
+@pytest.mark.usefixtures("clean_env")
+def test_settings_repr_omits_the_llm_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EQI_EXTRACTION_LLM_API_KEY", "secret-key")
+
+    settings = load_settings()
+
+    assert settings.extraction_llm_api_key == "secret-key"
+    assert "secret-key" not in repr(settings)
+
+
+@pytest.mark.usefixtures("clean_env")
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("The underwriters have an option to purchase additional shares. Gross proceeds will fund clinical trials.", {}),
+        (
+            (
+                "This prospectus relates to the offering of up to 1,000,000 shares of common stock. "
+                "The offering price is $5.00 per share. The aggregate offering price is $5,000,000. "
+                "Gross proceeds before expenses are approximately $5,000,000."
+            ),
+            {"offering_shares": 1_000_000.0, "offering_price": 5.0, "gross_proceeds": 5_000_000.0},
+        ),
+    ],
+    ids=["low-confidence", "high-confidence"],
+)
+def test_disabled_factory_does_not_call_the_model(
+    monkeypatch: pytest.MonkeyPatch, text: str, expected: Mapping[str, float],
+) -> None:
+    def unexpected_call(
+        *, cfg: OpenAIConfig, messages: list[dict[str, str]], json_mode: bool = False,
+    ) -> str:
+        raise AssertionError(
+            f"Disabled model was invoked: {cfg.model}, {len(messages)} messages, json_mode={json_mode}"
+        )
+
+    monkeypatch.setenv("EQI_EXTRACTION_LLM_API_KEY", "secret-key")
+    monkeypatch.setattr(extraction_llm, "create_chat_completion", unexpected_call)
+    pipeline = extraction_pipeline_for_settings(load_settings())
+
+    result = pipeline.extract(accession="0000000000-26-000101", form_type="424B5", text=text)
+
+    assert {fact.field: fact.value for fact in result.facts} == expected
 
 
 def test_env_round_trips_into_settings(monkeypatch: pytest.MonkeyPatch, clean_env: Callable[[], None]) -> None:

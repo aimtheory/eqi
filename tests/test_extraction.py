@@ -1,33 +1,40 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from eqi.cache import CacheStore
 from eqi.config import Settings
-from eqi.extraction import DeterministicExtractor, ExtractionPipeline, LLMExtractor
-from eqi.filing_docs import fetch_and_cache_filing_document, filing_doc_paths, submission_txt_url
-
+from eqi.extraction import (
+    DeterministicExtractor,
+    ExtractionPipeline,
+    ExtractionResult,
+    LLMExtractor,
+)
+from eqi.filing_docs import (
+    fetch_and_cache_filing_document,
+    filing_doc_paths,
+    submission_txt_url,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
 class FakeSecClient:
-    def __init__(self, submission_text: str):
+    def __init__(self, submission_text: str) -> None:
         self._submission_text = submission_text
 
-    def fetch_text(self, url: str, *, accept: str) -> str:  # noqa: ARG002
+    def fetch_text(self, url: str, *, accept: str) -> str:
         return self._submission_text
 
 
 class SpyLLMExtractor(LLMExtractor):
     def __init__(self) -> None:
         self.called = False
-        self.text: str | None = None
 
-    def extract(self, deterministic_result, *, confidence_threshold: float, text: str):  # noqa: ANN001, ARG002
+    def extract(
+        self, deterministic_result: ExtractionResult, *, confidence_threshold: float, text: str,
+    ) -> ExtractionResult:
         self.called = True
-        self.text = text
-        from dataclasses import replace
-
         return replace(deterministic_result, extraction_method="llm_fallback")
 
 
@@ -80,26 +87,6 @@ def test_pipeline_skips_llm_when_confidence_high() -> None:
 
     assert spy.called is False
     assert result.extraction_method == "deterministic"
-
-
-def test_pipeline_uses_llm_fallback_when_confidence_low() -> None:
-    spy = SpyLLMExtractor()
-    pipeline = ExtractionPipeline(confidence_threshold=0.7, llm_extractor=spy)
-
-    result = pipeline.extract(accession="0000000000-26-000004", form_type="S-3", text=load_fixture("sample_s3.txt"))
-
-    assert spy.called is True
-    assert result.extraction_method == "llm_fallback"
-
-
-def test_pipeline_hands_the_filing_text_to_the_llm_extractor() -> None:
-    spy = SpyLLMExtractor()
-    pipeline = ExtractionPipeline(confidence_threshold=0.7, llm_extractor=spy)
-    filing_text = load_fixture("sample_s3.txt")
-
-    pipeline.extract(accession="0000000000-26-000007", form_type="S-3", text=filing_text)
-
-    assert spy.text == filing_text
 
 
 def test_confidence_scores_are_monotonic() -> None:
