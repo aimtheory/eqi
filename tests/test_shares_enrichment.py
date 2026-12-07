@@ -1,4 +1,3 @@
-import re
 from pathlib import Path
 
 from eqi.cache import CacheStore
@@ -93,12 +92,9 @@ class FakeSecClient:
         self._facts_by_cik = facts_by_cik
         self.fetch_json_calls: list[str] = []
 
-    def fetch_json(self, url: str) -> dict:
-        self.fetch_json_calls.append(url)
-        m = re.search(r"CIK(\d+)\.json$", url)
-        assert m, f"unexpected url: {url}"
-        cik = m.group(1)
-        return self._facts_by_cik[cik]
+    def fetch_companyfacts(self, cik: str):
+        self.fetch_json_calls.append(cik)
+        return {**self._facts_by_cik[cik], "cik": cik}
 
 
 def test_shares_enrichment_fills_missing_shares(tmp_path: Path) -> None:
