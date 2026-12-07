@@ -60,6 +60,11 @@ def _canonical(value: JsonValue) -> str:
             assert_never(unreachable)
 
 
+def canonical_json(value: JsonValue) -> str:
+    """Serialize supported JSON values with deterministic decimal identity."""
+    return _canonical(value)
+
+
 def _object(text: str) -> dict[str, JsonValue]:
     value: JsonValue = json.loads(
         text, parse_int=Decimal, parse_float=Decimal, parse_constant=_reject_constant,

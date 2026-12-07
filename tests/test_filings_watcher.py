@@ -21,7 +21,7 @@ class FakeSecClient:
     def get_company_tickers(self):
         return [{"cik": "0000123456", "ticker": "ACME", "name": "ACME CORP"}]
 
-    def fetch_json(self, url: str):  # noqa: ARG002
+    def fetch_companyfacts(self, cik: str):  # noqa: ARG002
         return self._companyfacts
 
 
@@ -55,3 +55,5 @@ def test_filings_watcher_poll_once_inserts_relevant_events(tmp_path: Path):
     events = cache.list_filing_events(since_epoch=0, limit=10)
     assert {e["form_type"] for e in events} == {"S-3", "8-K"}
     assert all(e["shares_authorized"] is not None for e in events if e["ticker"] == "ACME")
+    history = cache.fact_history(generation="sec-companyfacts-v1")
+    assert history.checkpoint().sequence == 5

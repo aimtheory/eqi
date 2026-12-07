@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 import httpx
 from typing import Any, Callable
 
@@ -23,6 +24,21 @@ AUTHORIZED_TAGS = [
     "us-gaap:CommonStockSharesAuthorized",
     "us-gaap:CommonStockSharesAuthorizedUnlimited",
 ]
+
+
+class DuplicateCompanyFactsMember(ValueError):
+    def __init__(self, member: str) -> None:
+        self.member = member
+        super().__init__(f"Duplicate companyfacts object member: {member}")
+
+
+def _unique_companyfacts_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise DuplicateCompanyFactsMember(key)
+        result[key] = value
+    return result
 
 
 @dataclass(frozen=True)
@@ -70,7 +86,7 @@ class SecClient:
             "Accept-Encoding": "gzip, deflate",
         }
 
-    def fetch_json(self, url: str) -> Any:
+    def _fetch_response(self, url: str) -> httpx.Response:
         if self._rate_limiter is not None:
             self._rate_limiter.acquire()
         response = self._fetcher(
@@ -79,7 +95,24 @@ class SecClient:
             timeout=self._settings.sec_timeout_seconds,
         )
         response.raise_for_status()
-        return response.json()
+        return response
+
+    def fetch_json(self, url: str) -> Any:
+        return self._fetch_response(url).json()
+
+    def fetch_companyfacts(self, cik: str) -> Any:
+        response = self._fetch_response(SEC_FACTS_URL.format(cik=cik))
+        if response.status_code != 200 or "Content-Range" in response.headers:
+            raise httpx.HTTPStatusError(
+                "Companyfacts requires a complete, non-ranged HTTP 200 response",
+                request=response.request,
+                response=response,
+            )
+        return response.json(
+            parse_float=Decimal,
+            parse_int=Decimal,
+            object_pairs_hook=_unique_companyfacts_object,
+        )
 
     def fetch_text(self, url: str, *, accept: str) -> str:
         if self._rate_limiter is not None:
@@ -231,7 +264,7 @@ def select_latest_fact(facts: dict[str, Any], tags: list[str]) -> ShareFact | No
         )
         for entry in tag_node:
             value = entry.get("val")
-            if not isinstance(value, (int, float)):
+            if not isinstance(value, (int, float, Decimal)):
                 continue
             candidates.append(
                 {

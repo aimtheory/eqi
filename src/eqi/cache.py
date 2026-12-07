@@ -11,6 +11,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 
+from eqi.sec_fact_history import FactHistory
+
 
 _STATE_SUFFIX_RE = re.compile(r"\s*[\\/]{1}([A-Z]{2})[\\/]{1}\s*$")
 _SQLITE_BUSY_TIMEOUT_MS = 1500
@@ -205,6 +207,9 @@ class CacheStore:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
         self._conn.execute("PRAGMA synchronous=NORMAL")
+
+    def fact_history(self, *, generation: str) -> FactHistory:
+        return FactHistory(self._conn, generation=generation)
 
     def _company_ticker_map(self) -> dict[str, str] | None:
         """CIK->ticker mapping, or None when no mapping source is available."""

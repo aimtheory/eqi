@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+import json
+from datetime import date, datetime, timedelta, timezone
+from decimal import InvalidOperation
 import logging
 import threading
 import time
@@ -15,10 +17,12 @@ from eqi.edgar_feed import parse_latest_filings_atom
 from eqi.dilution_schema import DilutionSchema
 from eqi.price_feed import PriceFeed, create_price_feed
 from eqi.rate_limiter import TokenBucketRateLimiter
+from eqi.sec_fact_ingestion import COMPANYFACTS_GENERATION, InvalidCompanyFacts, ingest_companyfacts
+from eqi.sec_facts import InvalidFact
 from eqi.sec_client import (
     AUTHORIZED_TAGS,
     OUTSTANDING_TAGS,
-    SEC_FACTS_URL,
+    DuplicateCompanyFactsMember,
     SecClient,
     select_latest_fact,
 )
@@ -28,7 +32,27 @@ LOGGER = logging.getLogger(__name__)
 
 
 class _JsonFetcher(Protocol):
-    def fetch_json(self, url: str) -> Any: ...
+    def fetch_companyfacts(self, cik: str) -> Any: ...
+
+
+def _fetch_companyfacts(*, sec: _JsonFetcher, cache: CacheStore, cik: str) -> Any:
+    try:
+        facts = sec.fetch_companyfacts(cik)
+        ingest_companyfacts(
+            history=cache.fact_history(generation=COMPANYFACTS_GENERATION),
+            cik=cik,
+            payload=facts,
+            observed_at=datetime.now(timezone.utc),
+        )
+        return facts
+    except (
+        json.JSONDecodeError,
+        UnicodeDecodeError,
+        InvalidFact,
+        DuplicateCompanyFactsMember,
+        InvalidOperation,
+    ) as error:
+        raise InvalidCompanyFacts("source response") from error
 
 
 SEC_LATEST_FILINGS_ATOM_URL = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&output=atom&count={count}"
@@ -112,7 +136,7 @@ class FilingsWatcher:
         processed_ciks = 0
         for cik in ciks:
             try:
-                facts = sec.fetch_json(SEC_FACTS_URL.format(cik=cik))
+                facts = _fetch_companyfacts(sec=sec, cache=cache, cik=cik)
                 outstanding = select_latest_fact(facts, OUTSTANDING_TAGS)
                 authorized = select_latest_fact(facts, AUTHORIZED_TAGS)
                 if outstanding is None and authorized is None:
@@ -133,7 +157,7 @@ class FilingsWatcher:
                     tag_used_authorized=(f"{authorized.namespace}:{authorized.tag}" if authorized else None),
                 )
                 processed_ciks += 1
-            except httpx.HTTPError:
+            except (httpx.HTTPError, InvalidCompanyFacts):
                 LOGGER.warning("Shares enrichment failed for CIK %s", cik, exc_info=True)
 
         cache.set_state("enrich.shares.in_progress", False)
@@ -302,7 +326,7 @@ class FilingsWatcher:
                 try:
                     facts = facts_by_cik.get(filing.cik)
                     if facts is None:
-                        facts = sec.fetch_json(SEC_FACTS_URL.format(cik=filing.cik))
+                        facts = _fetch_companyfacts(sec=sec, cache=cache, cik=filing.cik)
                         facts_by_cik[filing.cik] = facts
                     outstanding = select_latest_fact(facts, OUTSTANDING_TAGS)
                     authorized = select_latest_fact(facts, AUTHORIZED_TAGS)
@@ -319,7 +343,7 @@ class FilingsWatcher:
                         tag_used_outstanding=(f"{outstanding.namespace}:{outstanding.tag}" if outstanding else None),
                         tag_used_authorized=(f"{authorized.namespace}:{authorized.tag}" if authorized else None),
                     )
-                except httpx.HTTPError:
+                except (httpx.HTTPError, InvalidCompanyFacts):
                     LOGGER.warning(
                         "Failed to enrich shares for %s (%s)",
                         ticker,
