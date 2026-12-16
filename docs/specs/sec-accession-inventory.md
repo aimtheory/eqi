@@ -39,7 +39,9 @@ These are safety ceilings, not SEC partition size guarantees.
 ## Storage and receipts
 
 `AccessionInventory` takes an existing SQLite connection with no active outer
-transaction and initializes four additive tables only upon explicit use:
+transaction. The caller must not use the connection concurrently with an
+inventory operation. The inventory initializes four additive tables in `main`
+only upon explicit use:
 
 - `sec_inventory_objects`: `(scope, sha256)`, exact byte size, locator,
   parser version and row/member counts; SHA-256 pins the original bytes.
@@ -55,10 +57,15 @@ transaction and initializes four additive tables only upon explicit use:
 
 Fully validate a bounded input before writing membership. In one owned
 transaction, serialize progress reads and atomically append the next slice of
-members, its cursor and attempt. Require the expected write count for the
-revision object, member batch, progress and attempt receipt before commit.
-A skipped write or database exception rolls that transaction back, including
-its receipt; it is not a successful attempt. `complete` is
+members, its cursor and attempt. The inventory owns these tables: before
+writing, it rejects triggers whose target has an inventory table name in
+either the `main` or connection-local `temp` schema catalog. TEMP triggers
+can target `main`; unrelated triggers are allowed. Explicit `main` references
+prevent temporary tables from shadowing the inventory. This check reads
+schema metadata, not previously committed members. Require the expected write
+count for the revision object, member batch, progress and attempt receipt.
+A disallowed trigger, skipped write or database exception rolls the
+transaction back; it is not a successful attempt. `complete` is
 per revision and requires every distinct member to be committed, including
 zero for a validated empty envelope. Replay the same verified bytes to resume;
 after completion replay appends an attempt but no members. Reusing the same
@@ -78,11 +85,13 @@ would add a competing owner. None is part of this slice.
 Use the unchanged tracked fixture and isolated on-disk SQLite. Independently
 read back one committed member before closing, exactly three after resume
 and replay, zero from a changed malformed revision, and unchanged legacy
-filing/fact data. Inject both an explicit SQLite failure and silently skipped
-writes, and prove no member, cursor or receipt advances and retry completes.
-Cover changed revision independence, parser
-version mismatch, duplicate and conflicting members, input and commit limits,
-and valid empty versus incomplete or malformed input. Run unchanged legacy
+filing/fact data. Inject an explicit late SQLite failure and triggers that
+skip writes or delete an inserted member in `main` and `temp`. Prove no member,
+cursor or receipt advances and retry completes. Verify unrelated triggers
+and a same-named TEMP table do not interfere. Cover changed revision
+independence, parser version mismatch, duplicate and conflicting members,
+input and commit limits, and valid empty versus incomplete or malformed
+input. Run unchanged legacy
 regressions, the locked full EQI test suite and local staging-manifest render.
 
 A receipt makes no claim about structured facts, all EDGAR coverage,

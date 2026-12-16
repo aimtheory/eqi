@@ -24,25 +24,25 @@ from eqi.sec_fact_history import ActiveTransaction
 MAX_MEMBERS_PER_COMMIT: Final = 5_000
 
 _SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS sec_inventory_objects (
+    """CREATE TABLE IF NOT EXISTS main.sec_inventory_objects (
         scope TEXT NOT NULL, sha256 TEXT NOT NULL, byte_count INTEGER NOT NULL,
         locator TEXT NOT NULL, parser_version TEXT NOT NULL, parsed INTEGER NOT NULL,
         member_count INTEGER NOT NULL, PRIMARY KEY (scope, sha256)
     )""",
-    """CREATE TABLE IF NOT EXISTS sec_inventory_members (
+    """CREATE TABLE IF NOT EXISTS main.sec_inventory_members (
         scope TEXT NOT NULL, sha256 TEXT NOT NULL, cik TEXT NOT NULL, accession TEXT NOT NULL,
         ordinal INTEGER NOT NULL, role TEXT NOT NULL, company_name TEXT NOT NULL,
         form_type TEXT NOT NULL, filed_date TEXT NOT NULL, archive_path TEXT NOT NULL,
         PRIMARY KEY (scope, sha256, cik, accession), UNIQUE (scope, sha256, ordinal),
         FOREIGN KEY (scope, sha256) REFERENCES sec_inventory_objects (scope, sha256)
     )""",
-    """CREATE TABLE IF NOT EXISTS sec_inventory_progress (
+    """CREATE TABLE IF NOT EXISTS main.sec_inventory_progress (
         scope TEXT NOT NULL, sha256 TEXT NOT NULL, committed INTEGER NOT NULL,
         state TEXT NOT NULL CHECK (state IN ('partial', 'complete')),
         PRIMARY KEY (scope, sha256),
         FOREIGN KEY (scope, sha256) REFERENCES sec_inventory_objects (scope, sha256)
     )""",
-    """CREATE TABLE IF NOT EXISTS sec_inventory_attempts (
+    """CREATE TABLE IF NOT EXISTS main.sec_inventory_attempts (
         id INTEGER PRIMARY KEY, scope TEXT NOT NULL, locator TEXT NOT NULL, received_at TEXT NOT NULL,
         transport TEXT NOT NULL, declared_size INTEGER, byte_count INTEGER NOT NULL,
         sha256 TEXT, parser_version TEXT NOT NULL, status TEXT NOT NULL,
@@ -91,12 +91,28 @@ class AccessionInventory:
             raise ActiveTransaction()
         self._conn.execute("BEGIN IMMEDIATE")
         try:
+            self._reject_inventory_triggers()
             yield
             self._conn.execute("COMMIT")
         except BaseException:
             if self._conn.in_transaction:
                 self._conn.execute("ROLLBACK")
             raise
+
+    def _reject_inventory_triggers(self) -> None:
+        # Check under the write transaction. TEMP triggers can also target main tables.
+        trigger = self._conn.execute(
+            """SELECT name FROM (
+                SELECT name, tbl_name FROM main.sqlite_master WHERE type='trigger'
+                UNION ALL
+                SELECT name, tbl_name FROM temp.sqlite_master WHERE type='trigger'
+            ) WHERE tbl_name COLLATE NOCASE IN (
+                'sec_inventory_objects', 'sec_inventory_members',
+                'sec_inventory_progress', 'sec_inventory_attempts'
+            ) LIMIT 1""",
+        ).fetchone()
+        if trigger is not None:
+            raise sqlite3.DatabaseError(f"Unsupported trigger on inventory table: {trigger[0]}")
 
     def ingest_master_index(
         self, raw: bytes, *, scope: str, locator: str, received_at: datetime,
@@ -130,15 +146,15 @@ class AccessionInventory:
     ) -> InventoryReceipt:
         key = (source.scope, digest)
         saved = self._conn.execute(
-            """SELECT o.parser_version, p.committed FROM sec_inventory_objects o
-            LEFT JOIN sec_inventory_progress p USING (scope, sha256)
+            """SELECT o.parser_version, p.committed FROM main.sec_inventory_objects o
+            LEFT JOIN main.sec_inventory_progress p USING (scope, sha256)
             WHERE o.scope=? AND o.sha256=?""", key,
         ).fetchone()
         expected = len(members)
         if saved is None:
             start = 0
             written = self._conn.execute(
-                """INSERT INTO sec_inventory_objects
+                """INSERT INTO main.sec_inventory_objects
                 (scope, sha256, byte_count, locator, parser_version, parsed, member_count)
                 VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (*key, source.byte_count, source.locator, STRICT_MASTER_INDEX_VERSION, parsed, expected),
@@ -154,7 +170,7 @@ class AccessionInventory:
         state: Literal["partial", "complete"] = "complete" if end == expected else "partial"
         if end > start:
             written = self._conn.executemany(
-                """INSERT INTO sec_inventory_members
+                """INSERT INTO main.sec_inventory_members
                 (scope, sha256, cik, accession, ordinal, role, company_name, form_type, filed_date, archive_path)
                 VALUES (?, ?, ?, ?, ?, 'index_filer', ?, ?, ?, ?)""",
                 (
@@ -166,7 +182,7 @@ class AccessionInventory:
             _require_write_count(written, end - start, "members")
         if saved is None or end > start:
             written = self._conn.execute(
-                """INSERT INTO sec_inventory_progress (scope, sha256, committed, state) VALUES (?, ?, ?, ?)
+                """INSERT INTO main.sec_inventory_progress (scope, sha256, committed, state) VALUES (?, ?, ?, ?)
                 ON CONFLICT (scope, sha256) DO UPDATE SET committed=excluded.committed, state=excluded.state""",
                 (*key, end, state),
             )
@@ -175,7 +191,7 @@ class AccessionInventory:
 
     def _record(self, source: _Input, receipt: InventoryReceipt) -> InventoryReceipt:
         written = self._conn.execute(
-            """INSERT INTO sec_inventory_attempts
+            """INSERT INTO main.sec_inventory_attempts
             (scope, locator, received_at, transport, declared_size, byte_count, sha256,
              parser_version, status, committed, expected, parsed, duplicates, reason)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -189,7 +205,6 @@ class AccessionInventory:
 
 
 def _require_write_count(cursor: sqlite3.Cursor, expected: int, operation: str) -> None:
-    # A trigger can skip a write without raising; the cursor must describe the stored batch.
     if cursor.rowcount != expected:
         raise sqlite3.DatabaseError(
             f"Inventory {operation}: expected {expected} row(s) written, got {cursor.rowcount}",

@@ -149,11 +149,18 @@ def test_sqlite_abort_rolls_back_members_and_cursor(
 ) -> None:
     db, inventory = writer
     assert _ingest(inventory, payload, max_rows=1).committed == 1
-    db.execute(
-        """CREATE TRIGGER fail_inventory_receipt BEFORE INSERT ON sec_inventory_attempts
-        BEGIN SELECT RAISE(ABORT, 'injected late failure'); END""",
-    )
-    with pytest.raises(sqlite3.IntegrityError, match="injected late failure"):
+    deny_receipt = True
+
+    def authorize(
+        action: int, table: str | None, _column: str | None, _schema: str | None, _trigger: str | None,
+    ) -> int:
+        if deny_receipt and action == sqlite3.SQLITE_INSERT and table == "sec_inventory_attempts":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    # Fail at the receipt statement after the batch writes, not at the trigger-ownership check.
+    db.set_authorizer(authorize)
+    with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
         _ingest(inventory, payload)
     assert not db.in_transaction
     with closing(sqlite3.connect(tmp_path / "inventory.sqlite")) as reader:
@@ -161,7 +168,7 @@ def test_sqlite_abort_rolls_back_members_and_cursor(
         progress = reader.execute("SELECT committed, state FROM sec_inventory_progress").fetchone()
         attempts = reader.execute("SELECT status FROM sec_inventory_attempts").fetchall()
         assert (ordinals, progress, attempts) == ([(1,)], (1, "partial"), [("partial",)])
-    db.execute("DROP TRIGGER fail_inventory_receipt")
+    deny_receipt = False
     assert _ingest(inventory, payload).committed == 3
     print("inventory rollback SQL readback:", json.dumps({
         "member_ordinals": ordinals, "progress": progress, "attempts": attempts, "retry_committed": 3,
@@ -180,6 +187,75 @@ def _read_inventory_state(path: Path) -> tuple[list[tuple[object, ...]], ...]:
                 "SELECT sha256, committed, status FROM sec_inventory_attempts ORDER BY id",
             ).fetchall(),
         )
+
+
+@pytest.mark.parametrize("temporary", [False, True], ids=["main", "temp"])
+def test_after_delete_cannot_certify_a_gapped_prefix(tmp_path: Path, payload: bytes, temporary: bool) -> None:
+    path = tmp_path / "after-delete.sqlite"
+    digest = hashlib.sha256(payload).hexdigest()
+    schema = "temp" if temporary else "main"
+    with closing(sqlite3.connect(path)) as db:
+        inventory = AccessionInventory(db)
+        assert _ingest(inventory, payload, max_rows=1).committed == 1
+        db.execute(
+            f"""CREATE {'TEMP ' if temporary else ''}TRIGGER drop_second
+            AFTER INSERT ON main.SEC_INVENTORY_MEMBERS WHEN NEW.ordinal=2
+            BEGIN
+                DELETE FROM sec_inventory_members
+                WHERE scope=NEW.scope AND sha256=NEW.sha256 AND ordinal=NEW.ordinal;
+            END""",
+        )
+        with pytest.raises(sqlite3.DatabaseError):
+            _ingest(inventory, payload)
+        assert not db.in_transaction
+        after_failure = _read_inventory_state(path)
+        assert after_failure == ([(digest,)], [(digest, 1)], [(digest, 1, "partial")], [(digest, 1, "partial")])
+        db.execute(f"DROP TRIGGER {schema}.drop_second")
+
+    with closing(sqlite3.connect(path)) as db:
+        inventory = AccessionInventory(db)
+        retry = _ingest(inventory, payload)
+        assert (retry.status, retry.committed, retry.expected) == ("complete", 3, 3)
+        assert _ingest(inventory, payload) == retry
+
+    after_retry = _read_inventory_state(path)
+    assert after_retry == (
+        [(digest,)], [(digest, ordinal) for ordinal in (1, 2, 3)], [(digest, 3, "complete")],
+        [(digest, 1, "partial"), (digest, 3, "complete"), (digest, 3, "complete")],
+    )
+    print(f"inventory {schema} AFTER DELETE SQL readback:", json.dumps({
+        "after_failure": after_failure, "after_retry_and_replay": after_retry,
+    }))
+
+
+def test_inventory_uses_main_with_unrelated_triggers_and_temp_homonym(tmp_path: Path, payload: bytes) -> None:
+    path = tmp_path / "namespace.sqlite"
+    digest = hashlib.sha256(payload).hexdigest()
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript("""
+            CREATE TABLE unrelated (value TEXT);
+            CREATE TABLE unrelated_log (value TEXT);
+            CREATE TRIGGER log_main AFTER INSERT ON main.unrelated BEGIN
+                INSERT INTO unrelated_log VALUES (NEW.value || '-main');
+            END;
+            CREATE TEMP TRIGGER log_temp AFTER INSERT ON main.unrelated BEGIN
+                INSERT INTO unrelated_log VALUES (NEW.value || '-temp');
+            END;
+            CREATE TEMP TABLE sec_inventory_members (ignored TEXT);
+            INSERT INTO unrelated VALUES ('before');
+        """)
+        assert _ingest(AccessionInventory(db), payload).committed == 3
+        db.execute("INSERT INTO unrelated VALUES ('after')")
+        assert db.execute("SELECT value FROM unrelated_log ORDER BY value").fetchall() == [
+            ("after-main",), ("after-temp",), ("before-main",), ("before-temp",),
+        ]
+        assert db.execute("SELECT * FROM temp.sec_inventory_members").fetchall() == []
+
+    assert _read_inventory_state(path) == (
+        [(digest,)], [(digest, ordinal) for ordinal in (1, 2, 3)], [(digest, 3, "complete")],
+        [(digest, 3, "complete")],
+    )
 
 
 @pytest.mark.parametrize(
