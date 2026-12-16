@@ -55,8 +55,10 @@ transaction and initializes four additive tables only upon explicit use:
 
 Fully validate a bounded input before writing membership. In one owned
 transaction, serialize progress reads and atomically append the next slice of
-members, its cursor and attempt. A database exception rolls that transaction
-back, including its receipt; it is not a successful attempt. `complete` is
+members, its cursor and attempt. Require the expected write count for the
+revision object, member batch, progress and attempt receipt before commit.
+A skipped write or database exception rolls that transaction back, including
+its receipt; it is not a successful attempt. `complete` is
 per revision and requires every distinct member to be committed, including
 zero for a validated empty envelope. Replay the same verified bytes to resume;
 after completion replay appends an attempt but no members. Reusing the same
@@ -76,8 +78,9 @@ would add a competing owner. None is part of this slice.
 Use the unchanged tracked fixture and isolated on-disk SQLite. Independently
 read back one committed member before closing, exactly three after resume
 and replay, zero from a changed malformed revision, and unchanged legacy
-filing/fact data. Inject a late SQLite write failure and prove no member,
-cursor or receipt advances. Cover changed revision independence, parser
+filing/fact data. Inject both an explicit SQLite failure and silently skipped
+writes, and prove no member, cursor or receipt advances and retry completes.
+Cover changed revision independence, parser
 version mismatch, duplicate and conflicting members, input and commit limits,
 and valid empty versus incomplete or malformed input. Run unchanged legacy
 regressions, the locked full EQI test suite and local staging-manifest render.

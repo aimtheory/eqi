@@ -168,6 +168,65 @@ def test_sqlite_abort_rolls_back_members_and_cursor(
     }))
 
 
+def _read_inventory_state(path: Path) -> tuple[list[tuple[object, ...]], ...]:
+    with closing(sqlite3.connect(path)) as reader:
+        return (
+            reader.execute("SELECT sha256 FROM sec_inventory_objects ORDER BY sha256").fetchall(),
+            reader.execute("SELECT sha256, ordinal FROM sec_inventory_members ORDER BY sha256, ordinal").fetchall(),
+            reader.execute(
+                "SELECT sha256, committed, state FROM sec_inventory_progress ORDER BY sha256",
+            ).fetchall(),
+            reader.execute(
+                "SELECT sha256, committed, status FROM sec_inventory_attempts ORDER BY id",
+            ).fetchall(),
+        )
+
+
+@pytest.mark.parametrize(
+    ("fault", "target", "new_revision"),
+    [
+        ("member", "INSERT ON sec_inventory_members WHEN NEW.ordinal=2", False),
+        ("progress_update", "UPDATE ON sec_inventory_progress", False),
+        ("attempt", "INSERT ON sec_inventory_attempts", False),
+        ("object", "INSERT ON sec_inventory_objects", True),
+        ("progress_insert", "INSERT ON sec_inventory_progress", True),
+    ],
+    ids=["member", "progress-update", "attempt", "object", "progress-insert"],
+)
+def test_sqlite_ignored_write_rolls_back_and_retry_persists_every_member(
+    tmp_path: Path, payload: bytes, fault: str, target: str, new_revision: bool,
+) -> None:
+    path = tmp_path / "ignored-write.sqlite"
+    prior = hashlib.sha256(payload).hexdigest()
+    attempted = payload.replace(b"424B2", b"424B3", 1) if new_revision else payload
+    digest = hashlib.sha256(attempted).hexdigest()
+    with closing(sqlite3.connect(path)) as db:
+        inventory = AccessionInventory(db)
+        first = _ingest(inventory, payload, max_rows=1)
+        assert (first.status, first.committed, first.expected) == ("partial", 1, 3)
+        db.execute(f"CREATE TRIGGER skip_write BEFORE {target} BEGIN SELECT RAISE(IGNORE); END")
+        with pytest.raises(sqlite3.DatabaseError):
+            _ingest(inventory, attempted)
+        assert not db.in_transaction
+        after_failure = _read_inventory_state(path)
+        assert after_failure == ([(prior,)], [(prior, 1)], [(prior, 1, "partial")], [(prior, 1, "partial")])
+        db.execute("DROP TRIGGER skip_write")
+
+    with closing(sqlite3.connect(path)) as db:
+        retry = _ingest(AccessionInventory(db), attempted)
+        assert (retry.status, retry.committed, retry.expected) == ("complete", 3, 3)
+
+    after_retry = _read_inventory_state(path)
+    objects, members, progress, attempts = after_retry
+    assert objects == sorted({(prior,), (digest,)})
+    assert members == sorted([(digest, n) for n in (1, 2, 3)] + ([(prior, 1)] if new_revision else []))
+    assert progress == sorted([(digest, 3, "complete")] + ([(prior, 1, "partial")] if new_revision else []))
+    assert attempts == [(prior, 1, "partial"), (digest, 3, "complete")]
+    print(f"inventory ignored {fault} SQL readback:", json.dumps({
+        "after_failure": after_failure, "after_retry": after_retry,
+    }))
+
+
 def test_changed_bytes_start_a_new_prefix_and_version_mismatch_does_not_resume(
     writer: tuple[sqlite3.Connection, AccessionInventory], payload: bytes,
 ) -> None:

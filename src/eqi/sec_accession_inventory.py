@@ -137,12 +137,13 @@ class AccessionInventory:
         expected = len(members)
         if saved is None:
             start = 0
-            self._conn.execute(
+            written = self._conn.execute(
                 """INSERT INTO sec_inventory_objects
                 (scope, sha256, byte_count, locator, parser_version, parsed, member_count)
                 VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (*key, source.byte_count, source.locator, STRICT_MASTER_INDEX_VERSION, parsed, expected),
             )
+            _require_write_count(written, 1, "revision object")
         else:
             version, start = saved
             if version != STRICT_MASTER_INDEX_VERSION:
@@ -152,7 +153,7 @@ class AccessionInventory:
         end = min(expected, start + limit)
         state: Literal["partial", "complete"] = "complete" if end == expected else "partial"
         if end > start:
-            self._conn.executemany(
+            written = self._conn.executemany(
                 """INSERT INTO sec_inventory_members
                 (scope, sha256, cik, accession, ordinal, role, company_name, form_type, filed_date, archive_path)
                 VALUES (?, ?, ?, ?, ?, 'index_filer', ?, ?, ?, ?)""",
@@ -162,16 +163,18 @@ class AccessionInventory:
                     for ordinal, member in enumerate(members[start:end], start=start + 1)
                 ),
             )
+            _require_write_count(written, end - start, "members")
         if saved is None or end > start:
-            self._conn.execute(
+            written = self._conn.execute(
                 """INSERT INTO sec_inventory_progress (scope, sha256, committed, state) VALUES (?, ?, ?, ?)
                 ON CONFLICT (scope, sha256) DO UPDATE SET committed=excluded.committed, state=excluded.state""",
                 (*key, end, state),
             )
+            _require_write_count(written, 1, "progress")
         return InventoryReceipt(digest, state, end, expected, parsed, parsed - expected)
 
     def _record(self, source: _Input, receipt: InventoryReceipt) -> InventoryReceipt:
-        self._conn.execute(
+        written = self._conn.execute(
             """INSERT INTO sec_inventory_attempts
             (scope, locator, received_at, transport, declared_size, byte_count, sha256,
              parser_version, status, committed, expected, parsed, duplicates, reason)
@@ -181,7 +184,16 @@ class AccessionInventory:
              receipt.status, receipt.committed, receipt.expected, receipt.parsed, receipt.duplicates,
              receipt.reason),
         )
+        _require_write_count(written, 1, "attempt receipt")
         return receipt
+
+
+def _require_write_count(cursor: sqlite3.Cursor, expected: int, operation: str) -> None:
+    # A trigger can skip a write without raising; the cursor must describe the stored batch.
+    if cursor.rowcount != expected:
+        raise sqlite3.DatabaseError(
+            f"Inventory {operation}: expected {expected} row(s) written, got {cursor.rowcount}",
+        )
 
 
 def _validate_input(source: _Input, limit: int) -> None:
