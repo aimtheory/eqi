@@ -170,10 +170,13 @@ def _hold_ns(outcome: Outcome) -> int:
     utc = outcome.utc
     if utc is None or utc.utcoffset() != timedelta(0):
         utc = None
-    retry = _http_date(value, utc)
+    # RFC 9110 §5.6.7 allows 23:59:60, which datetime cannot represent.
+    # Substitute only for syntax/calendar validation, never for scheduling.
+    leap_second = " 23:59:60 " in value
+    retry = _http_date(value.replace(" 23:59:60 ", " 23:59:59 "), utc)
     if retry is None:
         return local
-    if utc is None:
+    if utc is None or leap_second:
         return _MAX_NS + 1
     delta = retry - utc
     delay = (delta.days * 86_400 + delta.seconds) * _SECOND + delta.microseconds * 1000

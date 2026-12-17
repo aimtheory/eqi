@@ -18,6 +18,7 @@ from eqi.sec_dispatch_policy import (
 S = 1_000_000_000
 GAP = 130_000_000
 UTC = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
+LEAP_UTC = datetime(2016, 12, 31, 23, 59, 30, tzinfo=timezone.utc)
 
 
 def request(
@@ -134,17 +135,8 @@ def test_lent_turns_do_not_build_debt_and_ineligible_heads_stay_fifo() -> None:
     assert policy.start(5 * S) == future
     assert policy.finish(future.key, 5 * S, Outcome(200)) is State.FINISHED
     assert policy.start(5 * S + GAP) == behind
-    report(
-        {
-            "lent_then_eligible": [
-                demand.key,
-                demand2.key,
-                risk.key,
-                future.key,
-                behind.key,
-            ]
-        }
-    )
+    order = [demand, demand2, risk, future, behind]
+    report({"lent_then_eligible": [item.key for item in order]})
 
 
 @pytest.mark.parametrize(
@@ -161,6 +153,14 @@ def test_lent_turns_do_not_build_debt_and_ineligible_heads_stay_fifo() -> None:
         (503, "3", UTC, 8, 8),
         (429, "0", UTC, 1, 5),
         (503, None, UTC, 10, 0),
+        (429, "Sat, 31 Dec 2016 23:59:59 GMT", LEAP_UTC, 5, 29),
+        (429, "Sat, 31 Dec 2016 23:59:61 GMT", LEAP_UTC, 5, 5),
+        (503, "Saturday, 31-Dec-16 23:59:59 GMT", LEAP_UTC, 5, 29),
+        (503, "Saturday, 31-Dec-16 23:59:61 GMT", LEAP_UTC, 5, 5),
+        (503, "Sat Dec 31 23:59:59 2016", LEAP_UTC, 5, 29),
+        (503, "Sat Dec 31 23:59:61 2016", LEAP_UTC, 5, 5),
+        (429, "Sun, 31 Dec 2016 23:59:60 GMT", LEAP_UTC, 5, 5),
+        (429, "Sat, 31 Dec 2016 23:58:60 GMT", LEAP_UTC, 5, 5),
     ],
 )
 def test_shared_retry_after_is_fixed_on_elapsed_despite_wall_steps(
@@ -191,8 +191,13 @@ def test_shared_retry_after_is_fixed_on_elapsed_despite_wall_steps(
         Outcome(503, "Thu, 17 Dec 2026 12:00:29 GMT"),
         Outcome(429, "Thu, 17 Dec 2026 12:00:29 GMT", datetime(2026, 12, 17)),
         Outcome(429, "9223372036"),
+        Outcome(429, "Sat, 31 Dec 2016 23:59:60 GMT", LEAP_UTC),
+        Outcome(503, "Saturday, 31-Dec-16 23:59:60 GMT", LEAP_UTC),
+        Outcome(503, "Sat Dec 31 23:59:60 2016", LEAP_UTC),
+        Outcome(429, "Fri, 31 Dec 9999 23:59:59 GMT", UTC),
     ],
-    ids=["forbidden", "oversized-delay", "no-utc", "naive-utc", "overflow"],
+    ids=["forbidden", "oversized-delay", "no-utc", "naive-utc", "overflow"]
+    + ["leap-imf", "leap-rfc850", "leap-asctime", "date-overflow"],
 )
 def test_operator_hold_cannot_be_bypassed_by_wall_shift(outcome: Outcome) -> None:
     policy = DispatchPolicy()
@@ -201,9 +206,11 @@ def test_operator_hold_cannot_be_bypassed_by_wall_shift(outcome: Outcome) -> Non
     assert policy.admit(b, 0) is State.QUEUED
     assert policy.start(0) == a
     assert policy.finish(a.key, 2 * S, outcome) is State.FINISHED
+    assert policy.start(7 * S, outcome.utc) is None
     assert policy.start(20 * S, UTC + timedelta(days=365)) is None
-    assert policy.admit(b, 20 * S) is State.QUEUED
-    report({"operator_hold": outcome.status, "refused_at_ns": 20 * S})
+    assert policy.start(60 * S) is None
+    assert policy.admit(b, 60 * S) is State.QUEUED
+    report({"operator_hold": outcome.status, "refused_at_ns": 60 * S})
 
 
 def test_missing_utc_cannot_treat_an_obsolete_date_as_malformed() -> None:
