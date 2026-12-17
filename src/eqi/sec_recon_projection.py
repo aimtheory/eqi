@@ -7,10 +7,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from eqi.sec_accession_inventory import _require_write_count
-from eqi.sec_recon_inputs import MAX_BATCH, POLICY, Decoded, Member
-from eqi.sec_recon_receipts import Fields, Ledger, Outcome, SourceRef, Step, canonical
+from eqi.sec_recon_inputs import MAX_BATCH, POLICY, Decoded, Member, MemberSeal, Role, comparable_metadata, readback_digest
+from eqi.sec_recon_receipts import SOURCE_COPIES, Fields, Ledger, Outcome, SourceRef, Step, canonical, projection_seal
 
-_ELIGIBLE = """
+_ELIGIBLE = f"""
 SELECT m.accession,r.id,r.received_at,m.family,m.scope,m.raw_sha
 FROM main.sec_recon_members m
 JOIN main.sec_recon_work w ON w.accession=m.accession AND w.work_kind='accession_discovery_v1'
@@ -26,7 +26,9 @@ WHERE ((m.family='daily' AND r.result='verified' AND r.observation LIKE 'A:%')
        AND r.result=CASE WHEN m.family='atom' THEN 'window_verified' ELSE 'verified' END
        AND EXISTS (SELECT 1 FROM main.sec_recon_observations s
           WHERE (s.observation_id,s.family,s.scope,s.raw_sha,s.received_at)=
-                (r.observation,r.family,r.scope,r.raw_sha,r.received_at) AND s.accepted=1)))
+                (r.observation,r.family,r.scope,r.raw_sha,r.received_at) AND s.accepted=1
+          AND json_extract(s.attestation,'$.received_at') IS s.received_at)))
+  AND ({SOURCE_COPIES}) AND json_extract(r.payload,'$.membership_sha') IS NOT NULL
   AND (m.family!='recent' OR EXISTS (SELECT 1 FROM main.sec_recon_runs s
       WHERE s.run_id=json_extract(r.payload,'$.sweep_id') AND s.kind='sweep'
         AND (s.raw_sha,s.observation)=(r.raw_sha,r.observation)))
@@ -76,7 +78,21 @@ def pending_work(db: sqlite3.Connection) -> tuple[Pending, ...]:
     return tuple(Pending(*row) for row in rows)
 
 
-def _inherited(db: sqlite3.Cursor, projection: Projection) -> int:
+_STORED = """SELECT m.ordinal,m.cik,m.accession,m.role,m.metadata,w.status
+             FROM main.sec_recon_members m LEFT JOIN main.sec_recon_work w
+               ON w.accession=m.accession AND w.work_kind='accession_discovery_v1'
+             WHERE m.family=? AND m.scope=? AND m.raw_sha=?"""
+
+
+def durable_digest(
+    db: sqlite3.Cursor, source: SourceRef, count: int, role: Role,
+    *, window: tuple[str, str] | None = None, reference: tuple[Member, ...] | None = None,
+) -> str | None:
+    return readback_digest(db.execute(_STORED + " ORDER BY m.ordinal", source.object_key),
+                           count=count, role=role, window=window, reference=reference)
+
+
+def _inherited(db: sqlite3.Cursor, projection: Projection, seal: MemberSeal | None = None) -> int:
     key = projection.source.object_key
     count, low, high = db.execute(
         """SELECT COUNT(*),MIN(ordinal),MAX(ordinal) FROM main.sec_recon_members
@@ -86,26 +102,25 @@ def _inherited(db: sqlite3.Cursor, projection: Projection) -> int:
         raise sqlite3.DatabaseError("Damaged projection prefix")
     for start in range(0, count, MAX_BATCH):
         end = min(count, start + MAX_BATCH)
-        actual = db.execute(
-            """SELECT m.ordinal,m.cik,m.accession,m.role,m.metadata,w.status
-               FROM main.sec_recon_members m LEFT JOIN main.sec_recon_work w ON w.accession=m.accession
-                 AND w.work_kind='accession_discovery_v1'
-               WHERE m.family=? AND m.scope=? AND m.raw_sha=? AND m.ordinal>? AND m.ordinal<=?
-               ORDER BY m.ordinal""", (*key, start, end),
-        ).fetchall()
+        actual = db.execute(_STORED + " AND m.ordinal>? AND m.ordinal<=? ORDER BY m.ordinal",
+                            (*key, start, end)).fetchall()
+        members = projection.read(start, end)
         expected = [
             (ordinal, *m.key, _metadata(projection, m), "pending")
-            for ordinal, m in enumerate(projection.read(start, end), start + 1)
+            for ordinal, m in enumerate(members, start + 1)
         ]
         if actual != expected:
             raise sqlite3.DatabaseError("Damaged projection prefix member or work")
+        if seal is not None:
+            for ordinal, m in enumerate(members, start + 1):
+                seal.add((ordinal, *m.key, comparable_metadata(m)))
     return count
 
 
 def _metadata(projection: Projection, member: Member) -> str | None:
     if projection.source.family == "daily":
         return None
-    return canonical((member.form, member.filed, member.name, member.document, member.path, member.updated))
+    return comparable_metadata(member)
 
 
 def _pin(db: sqlite3.Cursor, projection: Projection) -> None:
@@ -187,19 +202,28 @@ def project(
         if existing[7] != step.frontier:
             return Outcome("blocked", existing[7], "frontier_mismatch")
     _pin(db, projection)
+    if existing is not None and existing[8] == "verified":
+        final = ledger.read_final(step.run_id, check_pins=True)
+        if final is None or final.frontier != projection.count:
+            raise sqlite3.DatabaseError("Projection missing final receipt")
+        digest = projection_seal(final.data, source, step.run_id, (projection.parsed, projection.count), projection.context)
+        if digest is None:
+            raise sqlite3.DatabaseError("Invalid projection receipt pins")
+        proof = ("membership", *source.object_key, digest)
+        if ledger.proofs.get(proof) != projection.count:
+            seal = MemberSeal()
+            if _inherited(db, projection, seal) != projection.count or seal.digest() != digest:
+                raise sqlite3.DatabaseError("Damaged verified membership")
+            ledger.remember(proof, projection.count)
+        if advance_slot is not None:
+            advance_slot(final.frontier, "verified")
+        return Outcome(final.result, final.frontier, data={**final.data, "final_receipt": final.id})
     proof = ("members", *source.object_key)
     inherited = ledger.proofs.get(proof)
     if inherited is None:
         inherited = _inherited(db, projection)
     if inherited < step.frontier or step.frontier > projection.count:
         raise sqlite3.DatabaseError("Damaged projection prefix frontier")
-    if existing is not None and existing[8] == "verified":
-        final = ledger.read_final(step.run_id)
-        if final is None or final.frontier != projection.count:
-            raise sqlite3.DatabaseError("Projection missing final receipt")
-        if advance_slot is not None:
-            advance_slot(final.frontier, "verified")
-        return Outcome(final.result, final.frontier, data={**final.data, "final_receipt": final.id})
     end = min(step.frontier + step.limit, projection.count)
     staged = _stage(db, projection, inherited, end) + (existing[9] if existing else 0)
     ledger.remember(proof, max(inherited, end))
@@ -227,10 +251,14 @@ def project(
     }
     if not complete:
         return Outcome("partial", end, data=data)
-    if _inherited(db, projection) != end:
+    seal = MemberSeal()
+    if _inherited(db, projection, seal) != end:
         raise sqlite3.DatabaseError("Incomplete verified projection prefix")
     distinct, prior, overlap = _visibility_counts(db, source)
-    data.update(distinct_accessions=distinct, cross_source_overlaps=overlap, newly_eligible=distinct - prior)
+    digest = seal.digest()
+    ledger.remember(("membership", *source.object_key, digest), end)
+    data.update(membership_sha=digest, distinct_accessions=distinct,
+                cross_source_overlaps=overlap, newly_eligible=distinct - prior)
     result = "window_verified" if source.family == "atom" else "verified"
     final = ledger.final(step, Outcome(result, end, data=data), "projection", source)
     return Outcome(result, end, data={**data, "final_receipt": final.id})

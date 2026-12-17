@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 from dataclasses import dataclass, replace
+from datetime import datetime
 
 from eqi.sec_accession_inventory import _require_write_count
-from eqi.sec_recon_inputs import POLICY, Delivery, Rejected, admit, cik10
-from eqi.sec_recon_projection import from_decoded, project
+from eqi.sec_recon_inputs import POLICY, Delivery, Member, Rejected, admit, cik10
+from eqi.sec_recon_projection import durable_digest, from_decoded, project
 from eqi.sec_recon_receipts import Fields, Ledger, Outcome, Step, Value, canonical
 from eqi.sec_submissions_inventory import MAX_BYTES, ORIGIN, VERSION, Descriptor, decode_page, decode_root
 
@@ -112,12 +113,8 @@ def start(ledger: Ledger, step: Step, cik: str, delivery: Delivery, evidence: Fi
         return Outcome("blocked", reason="root_pin_conflict")
     elif previous.state == "superseded":
         return Outcome("blocked", reason="new_sweep_required")
-    actual = db.execute(
-        """SELECT descriptor_name,filing_count,filing_from,filing_to FROM main.sec_recon_pages
-           WHERE sweep_id=? AND root_sha=? ORDER BY descriptor_name""", (run, pin.sha),
-    ).fetchall()
-    if tuple(actual) != descriptors:
-        raise sqlite3.DatabaseError("Damaged submissions descriptor set")
+    if previous is None and _sweep(db, run) is None:
+        raise sqlite3.DatabaseError("Missing new submissions sweep")
     context = {"sweep_id": run, "declaring_root": pin.sha}
     result = project(ledger, replace(step, run_id=_child(run, "recent")), replace(source, context=context))
     if result.result == "verified" and (previous is None or previous.state == "pending"):
@@ -209,14 +206,11 @@ def close(ledger: Ledger, step: Step, delivery: Delivery, evidence: Fields) -> O
     if reread.sha != sweep.sha:
         _supersede(db, run, sweep)
         return Outcome("blocked", reason="root_changed", data={**counts, "declaring_root": sweep.sha, "received_sha": reread.sha})
-    previous = ledger.read_final(run)
-    if previous is not None:
-        return Outcome(previous.result, previous.frontier, data={**previous.data, "final_receipt": previous.id})
     if step.frontier != 0:
         return Outcome("blocked", reason="frontier_mismatch", data=counts)
     recent = _child(run, "recent")
     manifest = db.execute(
-        """SELECT p.descriptor_name,p.filing_from,p.filing_to,p.filing_count,p.raw_sha,r.id,r.received_at,
+        """SELECT p.descriptor_name,p.filing_from,p.filing_to,p.filing_count,p.raw_sha,r.id,
                   p.projection_run,p.observation
            FROM main.sec_recon_pages p JOIN main.sec_recon_receipts r
              ON r.run_id=p.projection_run AND r.final=1 AND r.kind='projection' AND r.family='page'
@@ -228,22 +222,28 @@ def close(ledger: Ledger, step: Step, delivery: Delivery, evidence: Fields) -> O
     if recent_final is None or len(manifest) != sweep.expected or counts["expected_pages"] != sweep.expected:
         return Outcome("blocked", reason="sweep_gap", data=counts)
     context: Fields = {"sweep_id": run, "declaring_root": sweep.sha}
-    if not ledger.child_covered(
-        recent_final.id, recent, ("recent", sweep.scope + ":recent", sweep.sha, sweep.observation),
-        context, parser=VERSION, raw_count=reread.parsed,
-    ) or not all(
-        ledger.child_covered(
-            receipt, child, ("page", f"{sweep.scope}:page:{name}", sha, observation),
-            {**context, "descriptor": name, "descriptor_count": count, "descriptor_from": first, "descriptor_to": last},
-            parser=VERSION, raw_count=count,
-        )
-        for name, first, last, count, sha, receipt, _, child, observation in manifest
-    ):
-        return Outcome("blocked", reason="child_coverage_damaged", data=counts)
-    received = recent_final.data["received_at"]
-    if (not isinstance(received, str) or reread.pin.received_at <= received
-            or any(reread.pin.received_at <= row[6] for row in manifest)):
-        return Outcome("blocked", reason="reread_not_later", data=counts)
+    children: list[tuple[int, str, tuple[str, str, str, str], Fields, int, tuple[str, str] | None,
+                         tuple[Member, ...] | None]] = [
+        (recent_final.id, recent, ("recent", sweep.scope + ":recent", sweep.sha, sweep.observation),
+         context, reread.parsed, None, reread.members)]
+    children.extend(
+        (receipt, child, ("page", f"{sweep.scope}:page:{name}", sha, observation),
+         {**context, "descriptor": name, "descriptor_count": count, "descriptor_from": first, "descriptor_to": last},
+         count, (first, last), None)
+        for name, first, last, count, sha, receipt, child, observation in manifest
+    )
+    for receipt, child, pin, bounds, count, window, reference in children:
+        proof = ledger.qualified_projection(receipt)
+        if (proof is None or (*proof.source.object_key, proof.source.observation) != pin
+                or (proof.run, proof.source.version, proof.parsed, proof.context) != (child, VERSION, count, bounds)
+                or durable_digest(db, proof.source, proof.count, "submissions_subject",
+                                  window=window, reference=reference) != proof.digest):
+            return Outcome("blocked", reason="child_coverage_damaged", data=counts)
+        if datetime.fromisoformat(reread.pin.received_at) <= proof.source.clock:
+            return Outcome("blocked", reason="reread_not_later", data=counts)
+    previous = ledger.read_final(run)
+    if previous is not None:
+        return Outcome(previous.result, previous.frontier, data={**previous.data, "final_receipt": previous.id})
     receipts = (recent_final.id, *(row[5] for row in manifest))
     distinct, conflict = db.execute(
         """WITH members AS (

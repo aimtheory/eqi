@@ -247,3 +247,17 @@ def test_external_commit_invalidates_warm_prefix_proof(tmp_path: Path, target: s
             resume()
         assert db.execute("SELECT frontier FROM main.sec_recon_runs WHERE run_id='run'").fetchone() == (2,)
         assert db.execute("SELECT id FROM main.sec_recon_receipts WHERE attempt_id='p2'").fetchall() == []
+
+
+def test_pac_refuses_same_count_reordering_of_source_ordinals(tmp_path: Path) -> None:
+    path = tmp_path / "pac-ordinal-fault"
+    with connection(path) as db:
+        pin = _pin(Reconciliation(db, Clock()), "source", (KEEP, REMOVE), NOW)
+        for old, new in ((1, 3), (2, 1), (3, 2)):
+            db.execute("UPDATE main.sec_recon_members SET ordinal=? WHERE raw_sha=? AND ordinal=?", (new, pin.sha, old))
+        db.commit()
+    with connection(path) as db:
+        with pytest.raises(sqlite3.DatabaseError, match="membership"):
+            Reconciliation(db, Clock()).compare_quarter(Step("seed", "seed"), pin, None)
+        assert quarter_head(db, Q_SCOPE) is None
+        assert db.execute("SELECT id FROM main.sec_recon_receipts WHERE kind='pac'").fetchall() == []

@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import timedelta
 import json
 from pathlib import Path
 import sqlite3
@@ -8,7 +9,10 @@ import pytest
 from eqi.sec_recon_inputs import Rejected
 from eqi.sec_recon_receipts import Step
 from eqi.sec_source_reconciliation import Reconciliation, pending_work
-from sec_recon_support import CIK, PAGE, PAGE_TWO, X, Y, Clock, FixtureTransport, connection, forbid_egress
+from sec_recon_support import (
+    CHILD_FAULTS, CIK, PAGE, PAGE_TWO, X, Y, Z, Clock, FixtureTransport, connection, forbid_egress,
+    forge_membership_copy, other_subject,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -182,24 +186,31 @@ def test_different_subject_cannot_supersede_a_pinned_root(tmp_path: Path) -> Non
         assert closed.result == "verified" and closed.data["distinct_accessions"] == 2
 
 
-@pytest.mark.parametrize("damage", ["page", "recent", "observation"])
+@pytest.mark.parametrize("damage", tuple(CHILD_FAULTS))
 def test_root_cannot_certify_damaged_durable_child(tmp_path: Path, damage: str) -> None:
     fixture = FixtureTransport()
     root, page, reread = (fixture.take(key, key) for key in ("root", "page", "reread"))
+    if damage in ("backdated-clock", "typed-clock"):
+        root = replace(root, received_at=reread.received_at + timedelta(minutes=2))
     path = tmp_path / "damaged-child.sqlite"
     with connection(path) as db:
         recon = Reconciliation(db, Clock())
         recon.submissions_root(Step("run", "root"), CIK, root)
         recon.submissions_page(Step("run", "page"), PAGE, page)
-        if damage == "observation":
-            db.execute("UPDATE main.sec_recon_observations SET accepted=0 WHERE observation_id='page-one'")
-        else:
-            db.execute("DELETE FROM main.sec_recon_members WHERE family=?", (damage,))
+        if damage == "page-identity":
+            cik, other = other_subject(root)
+            assert recon.submissions_root(Step("other", "other-root"), cik, other).result == "root_validated"
+            assert Z in {item.accession for item in pending_work(db)}
+        db.execute(CHILD_FAULTS[damage])
+        if damage in ("page-window", "recent-reread"):
+            forge_membership_copy(db, damage.partition("-")[0])
         db.commit()
     with connection(path) as db:
         result = Reconciliation(db, Clock()).submissions_reread(Step("run", "reread"), reread)
-        print("damaged_child", damage, result.result, result.reason, result.data.get("distinct_accessions"))
-        assert result.result == "blocked" and result.reason == "child_coverage_damaged"
+        print("damaged_child", damage, root.received_at.isoformat(), reread.received_at.isoformat(),
+              result.result, result.reason, result.data.get("distinct_accessions"))
+        reason = "reread_not_later" if damage == "typed-clock" else "child_coverage_damaged"
+        assert (result.result, result.reason) == ("blocked", reason)
         assert db.execute("SELECT id FROM main.sec_recon_receipts WHERE kind='sweep'").fetchall() == []
         assert db.execute("SELECT state FROM main.sec_recon_runs WHERE run_id='run'").fetchone() == ("blocked",)
 

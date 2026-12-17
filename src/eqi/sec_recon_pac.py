@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from eqi.sec_accession_inventory import _require_write_count
 from eqi.sec_recon_inputs import POLICY
 from eqi.sec_recon_quarter_index import VERSION
-from eqi.sec_recon_receipts import Fields, Ledger, Outcome, SourceRef, Step, canonical, member_coverage
+from eqi.sec_recon_projection import durable_digest
+from eqi.sec_recon_receipts import SOURCE_COPIES, Fields, Ledger, Outcome, SourceRef, Step, canonical
 
 _MEMBERS = """SELECT cik,accession,role,raw_sha,metadata FROM main.sec_recon_members
    WHERE family='quarterly' AND scope=? AND raw_sha=?"""
@@ -67,10 +68,11 @@ def request(candidate: QuarterPin, baseline: QuarterHead | None) -> Fields:
 
 def quarter_head(db: sqlite3.Connection | sqlite3.Cursor, scope: str) -> QuarterHead | None:
     row = db.execute(
-        """SELECT h.raw_sha,h.projection_receipt,h.comparison_receipt,h.received_at,r.id
+        f"""SELECT h.raw_sha,h.projection_receipt,h.comparison_receipt,h.received_at,r.id
            FROM main.sec_recon_quarter_head h LEFT JOIN main.sec_recon_receipts r
              ON r.id=h.comparison_receipt AND r.final=1 AND r.kind='pac' AND r.result='verified'
              AND (r.scope,r.raw_sha,r.received_at)=(h.quarter_scope,h.raw_sha,h.received_at)
+             AND ({SOURCE_COPIES})
              AND json_extract(r.payload,'$.candidate_projection')=h.projection_receipt
            WHERE h.quarter_scope=?""", (scope,),
     ).fetchone()
@@ -84,33 +86,23 @@ def quarter_head(db: sqlite3.Connection | sqlite3.Cursor, scope: str) -> Quarter
 
 def quarter_deltas(db: sqlite3.Connection, run_id: str) -> tuple[Delta, ...]:
     return tuple(Delta(*row) for row in db.execute(
-        """SELECT d.cik,d.accession,d.role,d.change,d.old_sha,d.new_sha
+        f"""SELECT d.cik,d.accession,d.role,d.change,d.old_sha,d.new_sha
            FROM main.sec_recon_quarter_delta d JOIN main.sec_recon_receipts r ON r.run_id=d.comparison_id
            WHERE d.comparison_id=? AND r.final=1 AND r.kind='pac' AND r.result='verified'
-             AND d.ordinal<=r.frontier ORDER BY d.ordinal""", (run_id,),
+             AND ({SOURCE_COPIES}) AND d.ordinal<=r.frontier ORDER BY d.ordinal""", (run_id,),
     ))
 
 
 def _verified(ledger: Ledger, pin: QuarterPin) -> tuple[SourceRef, int] | None:
-    row = ledger.db.execute(
-        """SELECT r.observation,r.received_at,o.locator,o.byte_count,o.member_count
-           FROM main.sec_recon_receipts r JOIN main.sec_recon_objects o USING (family,scope,raw_sha)
-           JOIN main.sec_recon_runs p ON p.run_id=r.run_id AND p.kind='projection'
-             AND (p.family,p.scope,p.raw_sha,p.observation)=(r.family,r.scope,r.raw_sha,r.observation)
-           JOIN main.sec_recon_observations s ON s.observation_id=r.observation AND s.accepted=1
-             AND (s.family,s.scope,s.raw_sha,s.received_at)=(r.family,r.scope,r.raw_sha,r.received_at)
-           WHERE r.id=? AND r.family='quarterly' AND r.scope=? AND r.raw_sha=? AND r.final=1
-             AND r.kind='projection' AND r.result='verified' AND r.frontier=o.member_count
-             AND p.expected=r.frontier AND p.policy=? AND o.parser=?""",
-        (pin.projection_receipt, pin.scope, pin.sha, POLICY, VERSION),
-    ).fetchone()
-    if row is None:
+    qualified = ledger.qualified_projection(pin.projection_receipt)
+    if qualified is None:
         return None
-    observation, received, locator, size, count = row
-    source = SourceRef("quarterly", pin.scope, pin.sha, observation, received, locator, size, VERSION)
-    proof = ("members", *source.object_key)
+    source, count = qualified.source, qualified.count
+    if (*source.object_key, source.version) != ("quarterly", pin.scope, pin.sha, VERSION):
+        return None
+    proof = ("membership", *source.object_key, qualified.digest)
     if ledger.proofs.get(proof) != count:
-        if not member_coverage(ledger.db, source.object_key, count, "index_filer"):
+        if durable_digest(ledger.db, source, count, "index_filer") != qualified.digest:
             raise sqlite3.DatabaseError("Damaged quarterly membership prefix")
         ledger.remember(proof, count)
     return source, count
@@ -197,7 +189,7 @@ def compare(ledger: Ledger, step: Step, candidate: QuarterPin, baseline: Quarter
     frontier = stored[3] if stored is not None else 0
     if stored is not None and stored[:3] != ("pac", intent, POLICY):
         return Outcome("blocked", frontier, "run_conflict")
-    completed = ledger.read_final(run)
+    completed = ledger.read_final(run, check_pins=True)
     if completed is not None:
         return Outcome(completed.result, completed.frontier, data={**completed.data, "final_receipt": completed.id})
     if step.frontier != frontier:
@@ -217,7 +209,7 @@ def compare(ledger: Ledger, step: Step, candidate: QuarterPin, baseline: Quarter
         if old is None or old[0].received_at != baseline.received_at:
             return Outcome("blocked", frontier, "baseline_unverified")
         old_sha, old_count = baseline.pin.sha, old[1]
-        if source.received_at < baseline.received_at:
+        if source.clock < old[0].clock:
             return Outcome("blocked", frontier, "candidate_older")
         if old_sha == candidate.sha:
             return Outcome("unchanged", data={**pins, "unchanged": new_count, "head_receipt": baseline.receipt_id})

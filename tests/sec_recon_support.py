@@ -1,8 +1,9 @@
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
+import hashlib
 import json
 from pathlib import Path
 import socket
@@ -134,6 +135,49 @@ class FixtureTransport:
             value = self._values[key]
         self.trace.append((request, value.observation_id))
         return value
+
+
+# Deliberate, scoped on-disk corruption for closure's fail-closed readback tests.
+CHILD_FAULTS = {
+    "page": "DELETE FROM main.sec_recon_members WHERE family='page'",
+    "recent": "DELETE FROM main.sec_recon_members WHERE family='recent'",
+    "observation": "UPDATE main.sec_recon_observations SET accepted=0 WHERE observation_id='page-one'",
+    "page-date": "UPDATE main.sec_recon_members SET metadata=json_set(metadata,'$[1]','2025-06-03') WHERE family='page'",
+    "page-window": "UPDATE main.sec_recon_members SET metadata=json_set(metadata,'$[1]','2025-06-03') WHERE family='page'",
+    "page-form": "UPDATE main.sec_recon_members SET metadata=json_set(metadata,'$[0]','N-PX/A') WHERE family='page'",
+    "page-identity": f"UPDATE main.sec_recon_members SET accession='{Z}' WHERE family='page'",
+    "recent-date": "UPDATE main.sec_recon_members SET metadata=json_set(metadata,'$[1]','2026-01-31') WHERE family='recent'",
+    "recent-reread": "UPDATE main.sec_recon_members SET metadata=json_set(metadata,'$[1]','2026-01-31') WHERE family='recent'",
+    "typed-clock": "SELECT 1",
+    "backdated-clock": """UPDATE main.sec_recon_receipts
+        SET payload=json_set(payload,'$.received_at','2026-04-02T12:00:00+00:00')
+        WHERE final=1 AND family='recent'""",
+    "page-attestation-clock": """UPDATE main.sec_recon_observations
+        SET attestation=json_set(attestation,'$.received_at','2026-04-02T12:00:00+00:00')
+        WHERE observation_id='page-one'""",
+}
+
+
+def other_subject(root: Delivery) -> tuple[str, Delivery]:
+    cik = "0002222222"
+    assert root.raw is not None
+    raw = root.raw.replace(CIK.encode(), cik.encode()).replace(X.encode(), Z.encode())
+    return cik, replace(root, observation_id="different-cik", locator=root.locator.replace(CIK, cik),
+                        raw=raw, declared_size=len(raw))
+
+
+def forge_membership_copy(db: sqlite3.Connection, family: str) -> None:
+    """Make the digest agree with drift, to test the independent window/reread checks."""
+    rows = db.execute(
+        "SELECT ordinal,cik,accession,role,metadata FROM main.sec_recon_members WHERE family=? ORDER BY ordinal",
+        (family,),
+    )
+    lines = "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
+    digest = hashlib.sha256(b"sec-recon-ordered-members-v1\n" + lines.encode()).hexdigest()
+    db.execute(
+        "UPDATE main.sec_recon_receipts SET payload=json_set(payload,'$.membership_sha',?) WHERE final=1 AND family=?",
+        (digest, family),
+    )
 
 
 def forbid_egress(patch: pytest.MonkeyPatch) -> None:

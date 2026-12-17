@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
+import re
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import TypeAlias
 
 from eqi.sec_accession_inventory import _require_write_count
-from eqi.sec_recon_inputs import MAX_BATCH, POLICY, Delivery, Rejected, utc
+from eqi.sec_recon_inputs import MAX_BATCH, POLICY, Fields as Fields, Rejected, Value as Value, utc
 
-Value: TypeAlias = "str | int | bool | None | tuple[Value, ...] | list[Value] | dict[str, Value]"
-Fields: TypeAlias = dict[str, Value]
+SOURCE_COPIES = " AND ".join(
+    f"json_extract(r.payload,'$.{key}') IS r.{column}" for key, column in (
+        ("family", "family"), ("scope", "scope"), ("sha", "raw_sha"),
+        ("observation", "observation"), ("received_at", "received_at"),
+    )
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +42,10 @@ class SourceRef:
     @property
     def object_key(self) -> tuple[str, str, str]:
         return self.family, self.scope, self.sha
+
+    @property
+    def clock(self) -> datetime:
+        return datetime.fromisoformat(self.received_at)
 
     def evidence(self) -> Fields:
         return {
@@ -68,21 +75,30 @@ class Receipt:
     data: Fields
 
 
+@dataclass(frozen=True, slots=True)
+class ProjectionPin:
+    source: SourceRef
+    run: str
+    parsed: int
+    count: int
+    context: Fields
+    digest: str
+
+
 def canonical(value: Value) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
-def delivery_evidence(delivery: Delivery, cap: int) -> Fields:
-    raw = delivery.raw
-    return {
-        "observation": delivery.observation_id, "locator": delivery.locator,
-        "received_at": delivery.received_at.isoformat() if delivery.received_at.utcoffset() is None
-        else utc(delivery.received_at),
-        "status": delivery.status, "complete": delivery.complete, "ranged": delivery.ranged,
-        "redirected": delivery.redirected, "ambiguous": delivery.ambiguous, "failure": delivery.failure,
-        "declared": delivery.declared_size, "actual": len(raw) if raw is not None else None,
-        "sha": hashlib.sha256(raw).hexdigest() if raw is not None and len(raw) <= cap else None,
-    }
+def projection_seal(data: Fields, source: SourceRef, run: str, counts: tuple[int, int], context: Fields) -> str | None:
+    parsed, count = counts
+    expected = {**context, **source.evidence(), "operation": run, "kind": "projection", "policy": POLICY,
+                "parsed": parsed, "expected": count, "committed": count, "source_role_members": count,
+                "duplicates": parsed - count}
+    digest = data.get("membership_sha")
+    if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or canonical({k: data[k] for k in expected if k in data}) != canonical(expected)):
+        return None
+    return digest
 
 
 class Ledger:
@@ -151,40 +167,50 @@ class Ledger:
     def final(self, step: Step, outcome: Outcome, kind: str, source: SourceRef | None = None) -> Receipt:
         return self._insert(step, outcome, None, kind, source)
 
-    def read_final(self, run_id: str) -> Receipt | None:
+    def read_final(self, run_id: str, *, check_pins: bool = False) -> Receipt | None:
         row = self.db.execute(
-            """SELECT id,run_id,attempt_id,result,frontier,reason,processed_at,payload
-               FROM main.sec_recon_receipts WHERE run_id=? AND final=1""", (run_id,),
+            f"""SELECT id,run_id,attempt_id,result,frontier,reason,processed_at,payload,
+                       CASE WHEN ? AND family IS NOT NULL THEN ({SOURCE_COPIES}) ELSE 1 END
+                FROM main.sec_recon_receipts r WHERE run_id=? AND final=1""", (check_pins, run_id),
         ).fetchone()
-        return _receipt(row) if row is not None else None
+        if row is not None and not row[8]:
+            raise sqlite3.DatabaseError("Inconsistent final receipt source pins")
+        return _receipt(row[:8]) if row is not None else None
 
-    def child_covered(
-        self, receipt: int, run: str, pin: tuple[str, str, str, str], context: Fields,
-        *, parser: str, raw_count: int,
-    ) -> bool:
-        """Independently verify a pinned child's immutable receipt and durable ordinal coverage."""
+    def qualified_projection(self, receipt: int) -> ProjectionPin | None:
+        """Resolve original observation time and verify both copies of the evidence pins."""
         row = self.db.execute(
-            """SELECT r.frontier,r.payload FROM main.sec_recon_receipts r
+            """SELECT r.family,r.scope,r.raw_sha,r.observation,s.received_at,o.locator,o.byte_count,o.parser,
+                      r.run_id,o.parsed,o.member_count,p.intent,r.payload,s.attestation
+               FROM main.sec_recon_receipts r
                JOIN main.sec_recon_objects o USING (family,scope,raw_sha)
                JOIN main.sec_recon_runs p ON p.run_id=r.run_id AND p.kind='projection'
                  AND (p.family,p.scope,p.raw_sha,p.observation)=(r.family,r.scope,r.raw_sha,r.observation)
                JOIN main.sec_recon_observations s ON s.observation_id=r.observation AND s.accepted=1
                  AND (s.family,s.scope,s.raw_sha,s.received_at)=(r.family,r.scope,r.raw_sha,r.received_at)
-               WHERE r.id=? AND r.run_id=? AND (r.family,r.scope,r.raw_sha,r.observation)=(?,?,?,?)
-                 AND r.final=1 AND r.kind='projection' AND r.result='verified'
+               WHERE r.id=? AND r.final=1 AND r.kind='projection'
+                 AND r.result=CASE r.family WHEN 'atom' THEN 'window_verified' ELSE 'verified' END
                  AND r.frontier=o.member_count AND p.expected=r.frontier AND p.frontier=r.frontier
-                 AND p.state='verified' AND p.policy=? AND p.intent=? AND o.parser=? AND o.parsed=?
-                 AND o.locator=json_extract(s.attestation,'$.locator')
-                 AND o.byte_count=json_extract(s.attestation,'$.actual')""",
-            (receipt, run, *pin, POLICY, canonical(context), parser, raw_count),
+                 AND p.state='verified' AND p.policy=?""", (receipt, POLICY),
         ).fetchone()
         if row is None:
-            return False
-        count, payload = row
-        data: Fields = json.loads(payload)
-        return (all(data.get(key) == value for key, value in context.items())
-                and data.get("committed") == count and data.get("expected") == count
-                and member_coverage(self.db, pin[:3], count, "submissions_subject"))
+            return None
+        source = SourceRef(*row[:8])
+        run, parsed, count, intent, payload, attestation = row[8:]
+        try:
+            data: Fields = json.loads(payload)
+            context: Fields = json.loads(intent)
+            expected_attestation: Fields = {
+                "observation": source.observation, "locator": source.locator, "received_at": utc(source.clock),
+                "status": 200, "complete": True, "ranged": False, "redirected": False, "ambiguous": False,
+                "failure": None, "declared": source.size, "actual": source.size, "sha": source.sha,
+            }
+            if attestation != canonical(expected_attestation):
+                return None
+            digest = projection_seal(data, source, run, (parsed, count), context)
+        except (ValueError, TypeError, AttributeError):
+            return None
+        return ProjectionPin(source, run, parsed, count, context, digest) if digest is not None else None
 
     def page_attempts(self, run_id: str) -> tuple[int, int, int]:
         """Count page processing requests and failures, not descriptor slots."""
@@ -254,14 +280,3 @@ def _receipt(
     number, run_id, attempt_id, result, frontier, reason, processed, payload = row
     data: Fields = json.loads(payload)
     return Receipt(number, run_id, attempt_id, result, frontier, reason, processed, data)
-
-
-def member_coverage(db: sqlite3.Cursor, key: tuple[str, str, str], count: int, role: str) -> bool:
-    """Verify the unique ordinal index covers the exact range and work references."""
-    return db.execute(
-        """SELECT COUNT(*),MIN(m.ordinal),MAX(m.ordinal),
-                  COALESCE(SUM(m.role!=? OR m.metadata IS NULL OR w.status IS NOT 'pending'),0)
-           FROM main.sec_recon_members m LEFT JOIN main.sec_recon_work w
-             ON w.work_kind='accession_discovery_v1' AND w.accession=m.accession
-           WHERE m.family=? AND m.scope=? AND m.raw_sha=?""", (role, *key),
-    ).fetchone() == (count, 1 if count else None, count or None, 0)
