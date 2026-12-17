@@ -8,10 +8,11 @@ from dataclasses import replace
 from datetime import date, datetime
 from typing import Final
 
-from eqi import sec_recon_atom, sec_recon_quarter_index, sec_recon_sweep
+from eqi import sec_recon_atom, sec_recon_pac, sec_recon_quarter_index, sec_recon_sweep
 from eqi.sec_accession_inventory import _inventory_transaction
 from eqi.sec_recon_daily import DailyPin, read_daily
 from eqi.sec_recon_inputs import Decoded, Delivery, Rejected
+from eqi.sec_recon_pac import QuarterHead, QuarterPin
 from eqi.sec_recon_projection import Projection, from_decoded, project, pending_work as pending_work
 from eqi.sec_recon_receipts import Fields, Ledger, Outcome, Receipt, SourceRef, Step, delivery_evidence
 from eqi.sec_submissions_inventory import MAX_BYTES as SUBMISSIONS_MAX_BYTES
@@ -133,6 +134,16 @@ class Reconciliation:
             step, "root", cik, delivery,
             lambda evidence: sec_recon_sweep.start(self._ledger, step, cik, delivery, evidence),
         )
+
+    def compare_quarter(
+        self, step: Step, candidate: QuarterPin, baseline: QuarterHead | None,
+    ) -> Receipt:
+        ledger = self._ledger
+        with _inventory_transaction(ledger.db.connection, _TABLES):
+            return ledger.attempt(
+                step, sec_recon_pac.request(candidate, baseline),
+                lambda: sec_recon_pac.compare(ledger, step, candidate, baseline),
+            )
 
     def submissions_page(self, step: Step, name: str, delivery: Delivery) -> Receipt:
         return self._sweep_attempt(

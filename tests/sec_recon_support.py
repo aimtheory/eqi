@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from decimal import Decimal
 import json
 from pathlib import Path
 import socket
@@ -10,6 +11,10 @@ import sqlite3
 import httpx
 import pytest
 
+from eqi.cache import CacheStore
+from eqi.sec_accession_inventory import AccessionInventory, InventoryReceipt, TransportVerdict
+from eqi.sec_fact_history import FactHistory
+from eqi.sec_facts import FactCoordinates, Observation, StructuredFact
 from eqi.sec_recon_inputs import Delivery
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -58,6 +63,52 @@ def quarter_fixture(rows: tuple[bytes, ...], observation: str, received: datetim
         + b"".join(rows)
     )
     return Delivery(observation, Q_LOCATOR, received, raw, len(raw))
+
+
+def daily_fixture(owner: AccessionInventory, limit: int) -> InventoryReceipt:
+    raw = (FIXTURES / "master_idx_sample.txt").read_bytes()
+    return owner.ingest_master_index(
+        raw, scope=DAY, locator=DAILY_LOCATOR, received_at=NOW,
+        transport=TransportVerdict.VERIFIED, declared_size=len(raw), max_rows=limit,
+    )
+
+
+def overlap_atom() -> Delivery:
+    issuer = (
+        f'<entry><title>4 - Example ({CIK}) (Issuer)</title><category term="4"/>'
+        f'<id>urn:tag:sec.gov,2008:accession-number={X}</id>'
+        f'<summary>&lt;b&gt;Filed:&lt;/b&gt; 2026-01-30 &lt;b&gt;AccNo:&lt;/b&gt; {X}</summary>'
+        '<updated>2026-01-30T01:02:03Z</updated></entry>'
+    )
+    filed = issuer.replace(f"({CIK}) (Issuer)", "(0007654321) (Filed by)")
+    raw = ('<feed xmlns="http://www.w3.org/2005/Atom">' + issuer + filed + issuer + "</feed>").encode()
+    locator = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&output=atom&count=3"
+    return Delivery("overlap-atom", locator, NOW, raw, len(raw))
+
+
+def seed_legacy(path: Path, db: sqlite3.Connection) -> None:
+    cache = CacheStore(str(path), ticker_mapping={})
+    try:
+        cache.insert_filing_event_version({
+            "accession": "0000000000-26-000001", "cik": CIK, "ticker": "ACME", "form_type": "S-1",
+            "filed_date": "2026-01-30", "updated_at": NOW.isoformat(),
+            "index_url": "https://example.invalid/filing",
+        })
+    finally:
+        cache.close()
+    FactHistory(db, generation="offline-reconciliation").observe(
+        StructuredFact(FactCoordinates(
+            cik=CIK, accession="0000000000-26-000001", namespace="us-gaap",
+            concept="CommonStockSharesOutstanding", unit="shares", period_end=date(2026, 1, 30),
+        ), Decimal("100")),
+        Observation(scope=f"companyfacts:{CIK}", observed_at=NOW, response_digest="fixture", complete=True),
+    )
+
+
+def legacy_rows(db: sqlite3.Connection) -> tuple[tuple[tuple[object, ...], ...], ...]:
+    return tuple(tuple(tuple(row) for row in db.execute(f"SELECT * FROM main.{table} ORDER BY rowid"))
+                 for table in ("filing_events", "sec_fact_meta", "sec_fact_contents", "sec_fact_events",
+                               "sec_fact_heads", "sec_fact_refresh_heads"))
 
 
 class FixtureTransport:
