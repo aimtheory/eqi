@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+import json
 from pathlib import Path
 import socket
 import sqlite3
@@ -22,6 +23,8 @@ AS_OF = date(2026, 4, 2)
 NOW = datetime(2026, 4, 2, 12, tzinfo=timezone.utc)
 DAY = "daily:2026-01-30"
 DAILY_LOCATOR = "https://www.sec.gov/Archives/edgar/daily-index/2026/QTR1/master.20260130.idx"
+PAGE = f"CIK{CIK}-submissions-001.json"
+PAGE_TWO = f"CIK{CIK}-submissions-002.json"
 
 
 @dataclass(slots=True)
@@ -55,6 +58,31 @@ def quarter_fixture(rows: tuple[bytes, ...], observation: str, received: datetim
         + b"".join(rows)
     )
     return Delivery(observation, Q_LOCATOR, received, raw, len(raw))
+
+
+class FixtureTransport:
+    """Test-only deliveries; request/response IDs are recorded without egress."""
+
+    def __init__(self) -> None:
+        self.trace: list[tuple[str, str | None]] = []
+        envelope = json.loads((FIXTURES / "sec_submissions_old_page.json").read_text(encoding="utf-8"))
+        self._values = {
+            key: Delivery(
+                row["observation_id"], row["locator"], datetime.fromisoformat(row["received_at"]),
+                row["payload"].encode(), row["length"],
+            )
+            for key in ("root", "page", "reread")
+            for row in (envelope[key],)
+        }
+
+    def take(self, request: str, key: str) -> Delivery:
+        if key == "missing":
+            value = Delivery(None, self._values["page"].locator, NOW, None, None,
+                             status=404, complete=False, failure="missing")
+        else:
+            value = self._values[key]
+        self.trace.append((request, value.observation_id))
+        return value
 
 
 def forbid_egress(patch: pytest.MonkeyPatch) -> None:

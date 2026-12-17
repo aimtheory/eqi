@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date, datetime
 from typing import Final
 
-from eqi import sec_recon_atom, sec_recon_quarter_index
+from eqi import sec_recon_atom, sec_recon_quarter_index, sec_recon_sweep
 from eqi.sec_accession_inventory import _inventory_transaction
 from eqi.sec_recon_daily import DailyPin, read_daily
 from eqi.sec_recon_inputs import Decoded, Delivery, Rejected
 from eqi.sec_recon_projection import Projection, from_decoded, project, pending_work as pending_work
-from eqi.sec_recon_receipts import Ledger, Outcome, Receipt, SourceRef, Step, delivery_evidence
+from eqi.sec_recon_receipts import Fields, Ledger, Outcome, Receipt, SourceRef, Step, delivery_evidence
+from eqi.sec_submissions_inventory import MAX_BYTES as SUBMISSIONS_MAX_BYTES
 
 _TABLES: Final = (
     "sec_recon_objects", "sec_recon_members", "sec_recon_observations", "sec_recon_runs",
@@ -104,14 +106,14 @@ class Reconciliation:
 
         def operation() -> Outcome:
             try:
-                daily = read_daily(ledger.db, pin)
+                daily = read_daily(ledger.db.connection, pin)
             except Rejected as exc:
                 return Outcome("blocked", reason=exc.reason)
             source = SourceRef("daily", pin.scope, pin.sha, f"A:{pin.receipt_id}", daily.received_at,
                                daily.locator, daily.size, pin.version)
             return project(ledger, step, Projection(source, daily.parsed, daily.count, daily.read))
 
-        with _inventory_transaction(ledger.db, _TABLES):
+        with _inventory_transaction(ledger.db.connection, _TABLES):
             return ledger.attempt(
                 step, {"operation": "daily", "scope": pin.scope, "sha": pin.sha,
                        "version": pin.version, "a_receipt": pin.receipt_id}, operation,
@@ -125,6 +127,34 @@ class Reconciliation:
         return self._observe(step, "quarterly", scope, delivery, sec_recon_quarter_index.MAX_BYTES,
                              lambda: sec_recon_quarter_index.decode_quarter(scope, as_of, delivery),
                              as_of.isoformat())
+
+    def submissions_root(self, step: Step, cik: str, delivery: Delivery) -> Receipt:
+        return self._sweep_attempt(
+            step, "root", cik, delivery,
+            lambda evidence: sec_recon_sweep.start(self._ledger, step, cik, delivery, evidence),
+        )
+
+    def submissions_page(self, step: Step, name: str, delivery: Delivery) -> Receipt:
+        return self._sweep_attempt(
+            step, "page", name, delivery,
+            lambda evidence: sec_recon_sweep.page(self._ledger, step, name, delivery, evidence),
+        )
+
+    def submissions_reread(self, step: Step, delivery: Delivery) -> Receipt:
+        return self._sweep_attempt(
+            step, "reread", None, delivery,
+            lambda evidence: sec_recon_sweep.close(self._ledger, step, delivery, evidence),
+        )
+
+    def _sweep_attempt(
+        self, step: Step, operation: str, slot: str | None, delivery: Delivery,
+        callback: Callable[[Fields], Outcome],
+    ) -> Receipt:
+        ledger = self._ledger
+        evidence = delivery_evidence(delivery, SUBMISSIONS_MAX_BYTES)
+        with _inventory_transaction(ledger.db.connection, _TABLES):
+            return ledger.attempt(step, {"operation": operation, "slot": slot, "delivery": evidence},
+                                  lambda: callback(evidence))
 
     def _observe(
         self, step: Step, family: str, scope: str, delivery: Delivery, cap: int,
@@ -140,9 +170,10 @@ class Reconciliation:
                 ledger.record_observation(family, scope, evidence, accepted=False)
                 return Outcome("rejected", reason=exc.reason, data={"observation": evidence, "expected": None})
             ledger.record_observation(family, scope, evidence, accepted=True)
-            return project(ledger, step, from_decoded(family, scope, decoded))
+            candidate = from_decoded(family, scope, decoded)
+            return project(ledger, step, replace(candidate, context={"as_of": as_of}))
 
-        with _inventory_transaction(ledger.db, _TABLES):
+        with _inventory_transaction(ledger.db.connection, _TABLES):
             return ledger.attempt(
                 step, {"operation": family, "scope": scope, "as_of": as_of, "delivery": evidence}, operation,
             )

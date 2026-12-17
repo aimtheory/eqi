@@ -87,11 +87,12 @@ def delivery_evidence(delivery: Delivery, cap: int) -> Fields:
 
 class Ledger:
     def __init__(self, db: sqlite3.Connection, clock: Callable[[], datetime]) -> None:
-        self.db = db
+        self.db = db.cursor()
+        self.db.row_factory = None
         self._clock = clock
 
     def attempt(self, step: Step, request: Fields, operation: Callable[[], Outcome]) -> Receipt:
-        if not step.run_id or not step.attempt_id:
+        if not step.run_id or step.run_id.startswith("child:") or not step.attempt_id:
             raise Rejected("operation_id")
         expected = canonical({
             **request, "policy": POLICY, "frontier": step.frontier, "limit": step.limit,
@@ -144,6 +145,17 @@ class Ledger:
                FROM main.sec_recon_receipts WHERE run_id=? AND final=1""", (run_id,),
         ).fetchone()
         return _receipt(row) if row is not None else None
+
+    def page_attempts(self, run_id: str) -> tuple[int, int, int]:
+        """Count page processing requests and failures, not descriptor slots."""
+        attempts, transport, validation = self.db.execute(
+            """SELECT COUNT(*),
+                 COALESCE(SUM(json_extract(payload,'$.failure_class')='transport'),0),
+                 COALESCE(SUM(json_extract(payload,'$.failure_class')='validation'),0)
+               FROM main.sec_recon_receipts WHERE run_id=? AND attempt_id IS NOT NULL
+                 AND json_extract(request,'$.operation')='page'""", (run_id,),
+        ).fetchone()
+        return attempts, transport, validation
 
     def _insert(
         self, step: Step, outcome: Outcome, request: str | None, kind: str | None, source: SourceRef | None,

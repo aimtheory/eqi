@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from eqi.sec_accession_inventory import _require_write_count
 from eqi.sec_recon_inputs import MAX_BATCH, POLICY, Decoded, Member
-from eqi.sec_recon_receipts import Ledger, Outcome, SourceRef, Step, canonical
+from eqi.sec_recon_receipts import Fields, Ledger, Outcome, SourceRef, Step, canonical
 
 _ELIGIBLE = """
 SELECT m.accession,r.id,r.received_at,m.family,m.scope,m.raw_sha
@@ -21,12 +21,20 @@ JOIN main.sec_recon_receipts r ON (r.family,r.scope,r.raw_sha)=(m.family,m.scope
 JOIN main.sec_recon_runs p ON p.run_id=r.run_id AND p.kind='projection'
   AND (p.family,p.scope,p.raw_sha,p.observation)=(r.family,r.scope,r.raw_sha,r.observation)
   AND p.expected=r.frontier AND p.policy='sec-source-reconciliation-v1'
-WHERE (m.family='daily' AND r.result='verified' AND r.observation LIKE 'A:%')
+WHERE ((m.family='daily' AND r.result='verified' AND r.observation LIKE 'A:%')
    OR (m.family IN ('quarterly','recent','page','atom')
        AND r.result=CASE WHEN m.family='atom' THEN 'window_verified' ELSE 'verified' END
        AND EXISTS (SELECT 1 FROM main.sec_recon_observations s
           WHERE (s.observation_id,s.family,s.scope,s.raw_sha,s.received_at)=
-                (r.observation,r.family,r.scope,r.raw_sha,r.received_at) AND s.accepted=1))
+                (r.observation,r.family,r.scope,r.raw_sha,r.received_at) AND s.accepted=1)))
+  AND (m.family!='recent' OR EXISTS (SELECT 1 FROM main.sec_recon_runs s
+      WHERE s.run_id=json_extract(r.payload,'$.sweep_id') AND s.kind='sweep'
+        AND (s.raw_sha,s.observation)=(r.raw_sha,r.observation)))
+  AND (m.family!='page' OR EXISTS (SELECT 1 FROM main.sec_recon_pages p
+      WHERE p.sweep_id=json_extract(r.payload,'$.sweep_id')
+        AND p.descriptor_name=json_extract(r.payload,'$.descriptor')
+        AND p.root_sha=json_extract(r.payload,'$.declaring_root')
+        AND (p.projection_run,p.raw_sha,p.observation,p.frontier)=(r.run_id,r.raw_sha,r.observation,r.frontier)))
 """
 
 
@@ -44,6 +52,7 @@ class Projection:
     count: int
     read: Callable[[int, int], tuple[Member, ...]]
     requested: int | None = None
+    context: Fields = field(default_factory=dict)
 
 
 def from_decoded(family: str, scope: str, decoded: Decoded) -> Projection:
@@ -64,7 +73,7 @@ def pending_work(db: sqlite3.Connection) -> tuple[Pending, ...]:
     return tuple(Pending(*row) for row in rows)
 
 
-def _inherited(db: sqlite3.Connection, projection: Projection) -> int:
+def _inherited(db: sqlite3.Cursor, projection: Projection) -> int:
     key = projection.source.object_key
     count, low, high = db.execute(
         """SELECT COUNT(*),MIN(ordinal),MAX(ordinal) FROM main.sec_recon_members
@@ -96,7 +105,7 @@ def _metadata(projection: Projection, member: Member) -> str | None:
     return canonical((member.form, member.filed, member.name, member.document, member.path, member.updated))
 
 
-def _pin(db: sqlite3.Connection, projection: Projection) -> None:
+def _pin(db: sqlite3.Cursor, projection: Projection) -> None:
     source = projection.source
     expected = (source.locator, source.version, source.size, projection.parsed, projection.count)
     row = db.execute(
@@ -115,7 +124,7 @@ def _pin(db: sqlite3.Connection, projection: Projection) -> None:
         raise sqlite3.DatabaseError("Incompatible projection object pin")
 
 
-def _stage(db: sqlite3.Connection, projection: Projection, start: int, end: int) -> int:
+def _stage(db: sqlite3.Cursor, projection: Projection, start: int, end: int) -> int:
     if start >= end:
         return 0
     batch = projection.read(start, end)
@@ -144,7 +153,7 @@ def _stage(db: sqlite3.Connection, projection: Projection, start: int, end: int)
     return len(additions)
 
 
-def _visibility_counts(db: sqlite3.Connection, source: SourceRef) -> tuple[int, int, int]:
+def _visibility_counts(db: sqlite3.Cursor, source: SourceRef) -> tuple[int, int, int]:
     return db.execute(
         f"""WITH eligible AS ({_ELIGIBLE})
         SELECT COUNT(DISTINCT m.accession),COUNT(DISTINCT e.accession),
@@ -154,11 +163,14 @@ def _visibility_counts(db: sqlite3.Connection, source: SourceRef) -> tuple[int, 
     ).fetchone()
 
 
-def project(ledger: Ledger, step: Step, projection: Projection) -> Outcome:
+def project(
+    ledger: Ledger, step: Step, projection: Projection,
+    advance_slot: Callable[[int, str], None] | None = None,
+) -> Outcome:
     db, source = ledger.db, projection.source
-    intent = (*source.object_key, source.observation, projection.count, POLICY)
+    intent = (*source.object_key, source.observation, projection.count, POLICY, canonical(projection.context))
     existing = db.execute(
-        """SELECT family,scope,raw_sha,observation,expected,policy,frontier,state,staged
+        """SELECT family,scope,raw_sha,observation,expected,policy,intent,frontier,state,staged
            FROM main.sec_recon_runs WHERE run_id=? AND kind='projection'""", (step.run_id,),
     ).fetchone()
     if existing is None:
@@ -167,27 +179,29 @@ def project(ledger: Ledger, step: Step, projection: Projection) -> Outcome:
         if db.execute("SELECT 1 FROM main.sec_recon_runs WHERE run_id=?", (step.run_id,)).fetchone():
             return Outcome("blocked", reason="run_conflict")
     else:
-        if existing[:6] != intent:
-            return Outcome("blocked", existing[6], "run_conflict")
-        if existing[6] != step.frontier:
-            return Outcome("blocked", existing[6], "frontier_mismatch")
+        if existing[:7] != intent:
+            return Outcome("blocked", existing[7], "run_conflict")
+        if existing[7] != step.frontier:
+            return Outcome("blocked", existing[7], "frontier_mismatch")
     _pin(db, projection)
     inherited = _inherited(db, projection)
     if inherited < step.frontier or step.frontier > projection.count:
         raise sqlite3.DatabaseError("Damaged projection prefix frontier")
-    if existing is not None and existing[7] == "verified":
+    if existing is not None and existing[8] == "verified":
         final = ledger.read_final(step.run_id)
         if final is None or final.frontier != projection.count:
             raise sqlite3.DatabaseError("Projection missing final receipt")
+        if advance_slot is not None:
+            advance_slot(final.frontier, "verified")
         return Outcome(final.result, final.frontier, data={**final.data, "final_receipt": final.id})
     end = min(step.frontier + step.limit, projection.count)
-    staged = _stage(db, projection, inherited, end) + (existing[8] if existing else 0)
+    staged = _stage(db, projection, inherited, end) + (existing[9] if existing else 0)
     complete = end == projection.count
     state = "verified" if complete else "partial"
     write = db.execute(
         """INSERT INTO main.sec_recon_runs
-           (run_id,kind,family,scope,raw_sha,observation,expected,policy,frontier,state,staged)
-           VALUES (?,'projection',?,?,?,?,?,?,?,?,?)
+           (run_id,kind,family,scope,raw_sha,observation,expected,policy,intent,frontier,state,staged)
+           VALUES (?,'projection',?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(run_id) DO UPDATE SET frontier=excluded.frontier,state=excluded.state,staged=excluded.staged
            WHERE sec_recon_runs.frontier=? RETURNING frontier""",
         (step.run_id, *intent, end, state, staged, step.frontier),
@@ -195,8 +209,10 @@ def project(ledger: Ledger, step: Step, projection: Projection) -> Outcome:
     if write.fetchall() != [(end,)]:
         raise sqlite3.DatabaseError("Projection progress expected one row written")
     _require_write_count(write, 1, "projection progress")
-    data = {
-        **source.evidence(), "parsed": projection.parsed, "expected": projection.count,
+    if advance_slot is not None:
+        advance_slot(end, state)
+    data: Fields = {
+        **source.evidence(), **projection.context, "parsed": projection.parsed, "expected": projection.count,
         "source_role_members": projection.count, "duplicates": projection.parsed - projection.count,
         "committed": end, "staged_work": staged, "requested": projection.requested,
         "limited_or_saturated": projection.requested is not None and projection.parsed >= projection.requested,
