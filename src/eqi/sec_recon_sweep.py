@@ -7,10 +7,10 @@ import sqlite3
 from dataclasses import dataclass, replace
 
 from eqi.sec_accession_inventory import _require_write_count
-from eqi.sec_recon_inputs import POLICY, Delivery, Rejected, cik10
+from eqi.sec_recon_inputs import POLICY, Delivery, Rejected, admit, cik10
 from eqi.sec_recon_projection import from_decoded, project
 from eqi.sec_recon_receipts import Fields, Ledger, Outcome, Step, Value, canonical
-from eqi.sec_submissions_inventory import VERSION, Descriptor, decode_page, decode_root
+from eqi.sec_submissions_inventory import MAX_BYTES, ORIGIN, VERSION, Descriptor, decode_page, decode_root
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +59,13 @@ def _supersede(db: sqlite3.Cursor, run: str, sweep: Sweep) -> None:
         ))
 
 
+def _whole_replacement(delivery: Delivery, locator: str, old_sha: str) -> bool:
+    try:
+        return admit(delivery, locator, MAX_BYTES).sha != old_sha
+    except Rejected:
+        return False
+
+
 def start(ledger: Ledger, step: Step, cik: str, delivery: Delivery, evidence: Fields) -> Outcome:
     db, run = ledger.db, step.run_id
     try:
@@ -66,6 +73,12 @@ def start(ledger: Ledger, step: Step, cik: str, delivery: Delivery, evidence: Fi
         root = decode_root(cik, delivery)
     except Rejected as exc:
         ledger.record_observation("recent", f"submissions:{cik}:recent", evidence, accepted=False)
+        old = _sweep(db, run)
+        if old is not None and old.scope == f"submissions:{cik}" and _whole_replacement(
+            delivery, f"{ORIGIN}CIK{cik}.json", old.sha,
+        ):
+            _supersede(db, run, old)
+            return Outcome("blocked", reason="root_changed", data={"validation_reason": exc.reason})
         return Outcome("rejected", reason=exc.reason, data={"expected_pages": None})
     scope = f"submissions:{cik}"
     source = from_decoded("recent", scope + ":recent", root.recent)
@@ -150,6 +163,11 @@ def page(ledger: Ledger, step: Step, name: str, delivery: Delivery, evidence: Fi
         decoded = decode_page(sweep.scope.removeprefix("submissions:"), Descriptor(name, count, first, last), delivery)
     except Rejected as exc:
         ledger.record_observation("page", scope, evidence, accepted=False)
+        if sha is not None and _whole_replacement(delivery, ORIGIN + name, sha):
+            _supersede(db, run, sweep)
+            return Outcome("blocked", frontier, "page_changed", {
+                **_counts(ledger, run, "validation", current=True), "validation_reason": exc.reason,
+            })
         _write(db.execute(
             """UPDATE main.sec_recon_pages SET last_attempt=?,status=?
                WHERE sweep_id=? AND descriptor_name=? RETURNING descriptor_name""",
@@ -197,6 +215,9 @@ def close(ledger: Ledger, step: Step, delivery: Delivery, evidence: Fields) -> O
         reread = decode_root(sweep.scope.removeprefix("submissions:"), delivery).recent
     except Rejected as exc:
         ledger.record_observation("reread", scope, evidence, accepted=False)
+        if _whole_replacement(delivery, f"{ORIGIN}CIK{sweep.scope.removeprefix('submissions:')}.json", sweep.sha):
+            _supersede(db, run, sweep)
+            return Outcome("blocked", reason="root_changed", data={**counts, "validation_reason": exc.reason})
         return Outcome("blocked", reason=exc.reason, data=counts)
     ledger.record_observation("reread", scope, evidence, accepted=True)
     if reread.sha != sweep.sha:

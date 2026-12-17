@@ -144,3 +144,17 @@ def test_reread_never_closes_against_mutated_descriptor_storage(tmp_path: Path) 
         assert not db.execute("SELECT id FROM main.sec_recon_receipts WHERE attempt_id='reread'").fetchall()
         assert {item.accession for item in pending_work(db)} == {X}
         assert db.execute("SELECT accession FROM main.sec_recon_members WHERE family='page'").fetchall() == [(Y,)]
+
+
+def test_whole_changed_malformed_page_cannot_resume_old_sweep(tmp_path: Path) -> None:
+    fixture = FixtureTransport()
+    root, page, reread = (fixture.take(key, key) for key in ("root", "page", "reread"))
+    malformed = replace(page, observation_id="replaced", raw=b"{}", declared_size=2)
+    with connection(tmp_path / "changed-malformed.sqlite") as db:
+        recon = Reconciliation(db, Clock())
+        recon.submissions_root(Step("old", "root"), CIK, root)
+        assert recon.submissions_page(Step("old", "good"), PAGE, page).result == "verified"
+        failure = recon.submissions_page(Step("old", "changed", 1), PAGE, malformed)
+        assert failure.reason == "page_changed"
+        assert recon.submissions_reread(Step("old", "reread"), reread).reason == "new_sweep_required"
+        assert {item.accession for item in pending_work(db)} == {X, Y}
