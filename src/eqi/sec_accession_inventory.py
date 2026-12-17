@@ -22,6 +22,9 @@ from eqi.daily_index import (
 from eqi.sec_fact_history import ActiveTransaction
 
 MAX_MEMBERS_PER_COMMIT: Final = 5_000
+_A_TABLES: Final = (
+    "sec_inventory_objects", "sec_inventory_members", "sec_inventory_progress", "sec_inventory_attempts",
+)
 
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS main.sec_inventory_objects (
@@ -81,38 +84,9 @@ class _Input:
 class AccessionInventory:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._conn = connection
-        with self._transaction():
+        with _inventory_transaction(connection):
             for statement in _SCHEMA:
                 self._conn.execute(statement)
-
-    @contextmanager
-    def _transaction(self) -> Iterator[None]:
-        if self._conn.in_transaction:
-            raise ActiveTransaction()
-        self._conn.execute("BEGIN IMMEDIATE")
-        try:
-            self._reject_inventory_triggers()
-            yield
-            self._conn.execute("COMMIT")
-        except BaseException:
-            if self._conn.in_transaction:
-                self._conn.execute("ROLLBACK")
-            raise
-
-    def _reject_inventory_triggers(self) -> None:
-        # Check under the write transaction. TEMP triggers can also target main tables.
-        trigger = self._conn.execute(
-            """SELECT name FROM (
-                SELECT name, tbl_name FROM main.sqlite_master WHERE type='trigger'
-                UNION ALL
-                SELECT name, tbl_name FROM temp.sqlite_master WHERE type='trigger'
-            ) WHERE tbl_name COLLATE NOCASE IN (
-                'sec_inventory_objects', 'sec_inventory_members',
-                'sec_inventory_progress', 'sec_inventory_attempts'
-            ) LIMIT 1""",
-        ).fetchone()
-        if trigger is not None:
-            raise sqlite3.DatabaseError(f"Unsupported trigger on inventory table: {trigger[0]}")
 
     def ingest_master_index(
         self, raw: bytes, *, scope: str, locator: str, received_at: datetime,
@@ -135,9 +109,9 @@ class AccessionInventory:
             _validate_input(source, max_rows)
             members, parsed = _stage_members(raw)
         except InvalidMasterIndex as exc:
-            with self._transaction():
+            with _inventory_transaction(self._conn):
                 return self._record(source, InventoryReceipt(digest, "quarantined", reason=exc.reason))
-        with self._transaction():
+        with _inventory_transaction(self._conn):
             result = self._append_prefix(source, digest, members, parsed, max_rows)
             return self._record(source, result)
 
@@ -202,6 +176,36 @@ class AccessionInventory:
         )
         _require_write_count(written, 1, "attempt receipt")
         return receipt
+
+
+@contextmanager
+def _inventory_transaction(
+    connection: sqlite3.Connection, additional_tables: tuple[str, ...] = (),
+) -> Iterator[None]:
+    if connection.in_transaction:
+        raise ActiveTransaction()
+    connection.execute("BEGIN IMMEDIATE")
+    committed = False
+    try:
+        tables = (*_A_TABLES, *additional_tables)
+        slots = ",".join("?" for _ in tables)
+        # Acquisition of the write lock precedes inspection of main and TEMP triggers.
+        trigger = connection.execute(
+            f"""SELECT name FROM (
+                SELECT name, tbl_name FROM main.sqlite_master WHERE type='trigger'
+                UNION ALL
+                SELECT name, tbl_name FROM temp.sqlite_master WHERE type='trigger'
+            ) WHERE tbl_name COLLATE NOCASE IN ({slots}) LIMIT 1""",
+            tables,
+        ).fetchone()
+        if trigger is not None:
+            raise sqlite3.DatabaseError(f"Unsupported trigger on inventory table: {trigger[0]}")
+        yield
+        connection.execute("COMMIT")
+        committed = True
+    finally:
+        if not committed and connection.in_transaction:
+            connection.execute("ROLLBACK")
 
 
 def _require_write_count(cursor: sqlite3.Cursor, expected: int, operation: str) -> None:
