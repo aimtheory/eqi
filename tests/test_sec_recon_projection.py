@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 
 from eqi.sec_accession_inventory import AccessionInventory, TransportVerdict
-from eqi.sec_recon_daily import DailyPin
+from eqi.sec_recon_daily import DailyPin, read_daily
 from eqi.sec_recon_inputs import Rejected
 from eqi.sec_recon_receipts import Step
 from eqi.sec_source_reconciliation import Reconciliation, pending_work
@@ -221,3 +221,17 @@ def test_changed_source_and_policy_do_not_reuse_cursor(tmp_path: Path) -> None:
         assert db.execute(
             "SELECT raw_sha,COUNT(*) FROM main.sec_recon_members GROUP BY raw_sha ORDER BY COUNT(*)",
         ).fetchall() == [(hashlib.sha256(previous.raw).hexdigest(), 1), (hashlib.sha256(raw).hexdigest(), 4)]
+
+
+def test_daily_adapter_accepts_cache_store_row_factory(tmp_path: Path) -> None:
+    with connection(tmp_path / "cache-row.sqlite") as db:
+        db.row_factory = sqlite3.Row
+        raw = (FIXTURES / "master_idx_sample.txt").read_bytes()
+        receipt = AccessionInventory(db).ingest_master_index(
+            raw, scope=DAY, locator=DAILY_LOCATOR, received_at=NOW,
+            transport=TransportVerdict.VERIFIED, declared_size=len(raw),
+        )
+        assert receipt.sha256 is not None
+        revision = read_daily(db, DailyPin(DAY, receipt.sha256, "edgar-daily-master-v1", 1))
+        assert revision.read(2, 3)[0].accession == "0000000000-26-000002"
+        assert db.row_factory is sqlite3.Row

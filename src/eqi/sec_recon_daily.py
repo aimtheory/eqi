@@ -21,7 +21,7 @@ class DailyPin:
 
 @dataclass(frozen=True, slots=True)
 class DailyRevision:
-    db: sqlite3.Connection
+    cursor: sqlite3.Cursor
     pin: DailyPin
     locator: str
     size: int
@@ -31,7 +31,7 @@ class DailyRevision:
 
     def read(self, start: int, end: int) -> tuple[Member, ...]:
         """Read only a requested ordinal slice, carrying A metadata as a reference."""
-        rows = self.db.execute(
+        rows = self.cursor.execute(
             """SELECT ordinal,cik,accession,form_type,filed_date,company_name,archive_path
             FROM main.sec_inventory_members WHERE scope=? AND sha256=? AND ordinal>? AND ordinal<=?
             ORDER BY ordinal""",
@@ -50,14 +50,16 @@ def read_daily(db: sqlite3.Connection, pin: DailyPin) -> DailyRevision:
     day = iso_day(pin.scope.removeprefix("daily:"), "daily_pin")
     if pin.version != STRICT_MASTER_INDEX_VERSION:
         raise Rejected("daily_parser")
-    if db.execute(
+    cursor = db.cursor()
+    cursor.row_factory = None
+    if cursor.execute(
         """SELECT COUNT(*) FROM main.sqlite_master WHERE type='table' AND name IN (
           'sec_inventory_objects', 'sec_inventory_members', 'sec_inventory_progress', 'sec_inventory_attempts'
         )""",
     ).fetchone() != (4,):
         raise Rejected("daily_incomplete")
     key = (pin.scope, pin.sha)
-    revision = db.execute(
+    revision = cursor.execute(
         """SELECT o.locator,o.byte_count,o.parsed,o.member_count
         FROM main.sec_inventory_objects o JOIN main.sec_inventory_progress p USING (scope,sha256)
         WHERE o.scope=? AND o.sha256=? AND o.parser_version=?
@@ -70,7 +72,7 @@ def read_daily(db: sqlite3.Connection, pin: DailyPin) -> DailyRevision:
     if (not 0 <= size <= MASTER_INDEX_MAX_BYTES or not 0 <= count <= parsed <= MASTER_INDEX_MAX_ROWS
             or locator != master_idx_url(date.fromisoformat(day))):
         raise Rejected("daily_pin")
-    receipt = db.execute(
+    receipt = cursor.execute(
         """SELECT received_at FROM main.sec_inventory_attempts WHERE id=? AND scope=? AND sha256=?
         AND parser_version=? AND locator=? AND byte_count=? AND declared_size=? AND transport='verified'
         AND status='complete' AND committed=? AND expected=? AND parsed=? AND duplicates=? AND reason IS NULL""",
@@ -78,7 +80,7 @@ def read_daily(db: sqlite3.Connection, pin: DailyPin) -> DailyRevision:
     ).fetchone()
     if receipt is None:
         raise Rejected("daily_receipt")
-    prefix = db.execute(
+    prefix = cursor.execute(
         """SELECT COUNT(*),MIN(ordinal),MAX(ordinal),COUNT(DISTINCT ordinal),
           COALESCE(SUM(role!='index_filer'),0)
         FROM main.sec_inventory_members WHERE scope=? AND sha256=?""", key,
@@ -89,4 +91,4 @@ def read_daily(db: sqlite3.Connection, pin: DailyPin) -> DailyRevision:
         received = utc(datetime.fromisoformat(receipt[0]), "daily_receipt")
     except ValueError as exc:
         raise Rejected("daily_receipt") from exc
-    return DailyRevision(db, pin, locator, size, parsed, count, received)
+    return DailyRevision(cursor, pin, locator, size, parsed, count, received)
