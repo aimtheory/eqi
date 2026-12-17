@@ -187,7 +187,10 @@ def project(
         if existing[7] != step.frontier:
             return Outcome("blocked", existing[7], "frontier_mismatch")
     _pin(db, projection)
-    inherited = _inherited(db, projection)
+    proof = ("members", *source.object_key)
+    inherited = ledger.proofs.get(proof)
+    if inherited is None:
+        inherited = _inherited(db, projection)
     if inherited < step.frontier or step.frontier > projection.count:
         raise sqlite3.DatabaseError("Damaged projection prefix frontier")
     if existing is not None and existing[8] == "verified":
@@ -199,6 +202,7 @@ def project(
         return Outcome(final.result, final.frontier, data={**final.data, "final_receipt": final.id})
     end = min(step.frontier + step.limit, projection.count)
     staged = _stage(db, projection, inherited, end) + (existing[9] if existing else 0)
+    ledger.remember(proof, max(inherited, end))
     complete = end == projection.count
     state = "verified" if complete else "partial"
     write = db.execute(

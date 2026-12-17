@@ -9,6 +9,7 @@ from datetime import date, datetime
 
 from eqi.daily_index import MASTER_INDEX_MAX_BYTES, MASTER_INDEX_MAX_ROWS, STRICT_MASTER_INDEX_VERSION, master_idx_url
 from eqi.sec_recon_inputs import Member, Rejected, iso_day, utc
+from eqi.sec_recon_receipts import Ledger
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +44,7 @@ class DailyRevision:
                      for _, cik, acc, form, filed, name, path in rows)
 
 
-def read_daily(db: sqlite3.Connection, pin: DailyPin) -> DailyRevision:
+def read_daily(db: sqlite3.Connection, pin: DailyPin, *, ledger: Ledger | None = None) -> DailyRevision:
     if (not pin.scope.startswith("daily:") or not re.fullmatch(r"[a-f0-9]{64}", pin.sha)
             or type(pin.receipt_id) is not int or pin.receipt_id < 1):
         raise Rejected("daily_pin")
@@ -80,13 +81,16 @@ def read_daily(db: sqlite3.Connection, pin: DailyPin) -> DailyRevision:
     ).fetchone()
     if receipt is None:
         raise Rejected("daily_receipt")
-    prefix = cursor.execute(
-        """SELECT COUNT(*),MIN(ordinal),MAX(ordinal),COUNT(DISTINCT ordinal),
-          COALESCE(SUM(role!='index_filer'),0)
-        FROM main.sec_inventory_members WHERE scope=? AND sha256=?""", key,
-    ).fetchone()
-    if prefix != (count, 1 if count else None, count or None, count, 0):
-        raise Rejected("daily_prefix")
+    proof = ("A", *key)
+    if ledger is None or ledger.proofs.get(proof) != count:
+        prefix = cursor.execute(
+            """SELECT COUNT(*),MIN(ordinal),MAX(ordinal),COALESCE(SUM(role!='index_filer'),0)
+               FROM main.sec_inventory_members WHERE scope=? AND sha256=?""", key,
+        ).fetchone()
+        if prefix != (count, 1 if count else None, count or None, 0):
+            raise Rejected("daily_prefix")
+        if ledger is not None:
+            ledger.remember(proof, count)
     try:
         received = utc(datetime.fromisoformat(receipt[0]), "daily_receipt")
     except ValueError as exc:

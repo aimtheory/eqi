@@ -2,20 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 
 from eqi.sec_accession_inventory import _require_write_count
 from eqi.sec_recon_inputs import POLICY
 from eqi.sec_recon_quarter_index import VERSION
-from eqi.sec_recon_receipts import Fields, Ledger, Outcome, SourceRef, Step, canonical
+from eqi.sec_recon_receipts import Fields, Ledger, Outcome, SourceRef, Step, canonical, member_coverage
 
-_COMPARISON = """
-WITH old AS (SELECT cik,accession,role,raw_sha,metadata FROM main.sec_recon_members
-   WHERE family='quarterly' AND scope=? AND raw_sha=?),
-new AS (SELECT cik,accession,role,raw_sha,metadata FROM main.sec_recon_members
-   WHERE family='quarterly' AND scope=? AND raw_sha=?),
-keys AS (SELECT cik,accession,role FROM old UNION SELECT cik,accession,role FROM new),
+_MEMBERS = """SELECT cik,accession,role,raw_sha,metadata FROM main.sec_recon_members
+   WHERE family='quarterly' AND scope=? AND raw_sha=?"""
+_SEEK = " AND (cik,accession,role)>(?,?,?) ORDER BY cik,accession,role LIMIT ?"
+_DIFF = """keys AS (SELECT cik,accession,role FROM old UNION SELECT cik,accession,role FROM new),
 compared AS (
    SELECT ROW_NUMBER() OVER (ORDER BY k.cik,k.accession,k.role) ordinal,k.cik,k.accession,k.role,
           CASE WHEN o.raw_sha IS NULL THEN 'added'
@@ -25,6 +24,9 @@ compared AS (
    FROM keys k LEFT JOIN old o USING (cik,accession,role) LEFT JOIN new n USING (cik,accession,role)
 )
 """
+_COMPARISON = f"WITH old AS ({_MEMBERS}),new AS ({_MEMBERS})," + _DIFF
+_BATCH = f"WITH old AS ({_MEMBERS}{_SEEK}),new AS ({_MEMBERS}{_SEEK})," + _DIFF
+Key = tuple[str, str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,8 +91,8 @@ def quarter_deltas(db: sqlite3.Connection, run_id: str) -> tuple[Delta, ...]:
     ))
 
 
-def _verified(db: sqlite3.Cursor, pin: QuarterPin) -> tuple[SourceRef, int] | None:
-    row = db.execute(
+def _verified(ledger: Ledger, pin: QuarterPin) -> tuple[SourceRef, int] | None:
+    row = ledger.db.execute(
         """SELECT r.observation,r.received_at,o.locator,o.byte_count,o.member_count
            FROM main.sec_recon_receipts r JOIN main.sec_recon_objects o USING (family,scope,raw_sha)
            JOIN main.sec_recon_runs p ON p.run_id=r.run_id AND p.kind='projection'
@@ -105,35 +107,60 @@ def _verified(db: sqlite3.Cursor, pin: QuarterPin) -> tuple[SourceRef, int] | No
     if row is None:
         return None
     observation, received, locator, size, count = row
-    prefix = db.execute(
-        """SELECT COUNT(*),MIN(ordinal),MAX(ordinal),COALESCE(SUM(role!='index_filer' OR metadata IS NULL),0)
-           FROM main.sec_recon_members WHERE family='quarterly' AND scope=? AND raw_sha=?""",
-        (pin.scope, pin.sha),
-    ).fetchone()
-    if prefix != (count, 1 if count else None, count or None, 0):
-        raise sqlite3.DatabaseError("Damaged quarterly membership prefix")
-    return SourceRef("quarterly", pin.scope, pin.sha, observation, received, locator, size, VERSION), count
+    source = SourceRef("quarterly", pin.scope, pin.sha, observation, received, locator, size, VERSION)
+    proof = ("members", *source.object_key)
+    if ledger.proofs.get(proof) != count:
+        if not member_coverage(ledger.db, source.object_key, count, "index_filer"):
+            raise sqlite3.DatabaseError("Damaged quarterly membership prefix")
+        ledger.remember(proof, count)
+    return source, count
 
 
-def _prefix(db: sqlite3.Cursor, pins: tuple[str, str | None, str, str], run: str, frontier: int) -> None:
-    rows = db.execute(
+def _audit(
+    db: sqlite3.Cursor, pins: tuple[str, str | None, str, str], run: str, frontier: int,
+) -> tuple[dict[str, int], Key]:
+    groups = db.execute(
         _COMPARISON + """
-        SELECT COUNT(*) FROM compared c LEFT JOIN main.sec_recon_quarter_delta d
+        SELECT c.change,COUNT(*),COUNT(d.ordinal),
+          MAX(CASE WHEN c.ordinal=? THEN json_array(c.cik,c.accession,c.role) END)
+        FROM compared c LEFT JOIN main.sec_recon_quarter_delta d
           ON d.comparison_id=? AND (d.cik,d.accession,d.role)=(c.cik,c.accession,c.role)
           AND d.ordinal=c.ordinal AND d.change=c.change AND d.old_sha IS c.old_sha AND d.new_sha IS c.new_sha
-        WHERE c.ordinal<=? AND c.change!='unchanged' AND d.comparison_id IS NULL""",
-        (*pins, run, frontier),
-    ).fetchone()
-    mismatched = db.execute(
-        _COMPARISON + """
-        SELECT COUNT(*) FROM main.sec_recon_quarter_delta d LEFT JOIN compared c
-          ON d.ordinal=c.ordinal AND (d.cik,d.accession,d.role)=(c.cik,c.accession,c.role)
-          AND d.change=c.change AND d.old_sha IS c.old_sha AND d.new_sha IS c.new_sha
-        WHERE d.comparison_id=? AND (c.ordinal IS NULL OR d.ordinal>? OR c.change='unchanged')""",
-        (*pins, run, frontier),
-    ).fetchone()
-    if rows != (0,) or mismatched != (0,):
+        WHERE c.ordinal<=? GROUP BY c.change""", (*pins, frontier, run, frontier),
+    ).fetchall()
+    actual = db.execute("SELECT COUNT(*) FROM main.sec_recon_quarter_delta WHERE comparison_id=?", (run,)).fetchone()[0]
+    counts = {change: count for change, count, _, _ in groups}
+    matched = sum(matches for _, _, matches, _ in groups)
+    if sum(counts.values()) != frontier or matched != frontier - counts.get("unchanged", 0) or actual != matched:
         raise sqlite3.DatabaseError("Damaged quarterly delta prefix")
+    boundary = next((end for _, _, _, end in groups if end is not None), '["","",""]')
+    cik, accession, role = json.loads(boundary)
+    return counts, (cik, accession, role)
+
+
+def _resume(
+    ledger: Ledger, key: tuple[str, str | None, str, str], run: str, frontier: int,
+) -> Key:
+    if not frontier:
+        if ledger.db.execute(
+            "SELECT 1 FROM main.sec_recon_quarter_delta WHERE comparison_id=? LIMIT 1", (run,),
+        ).fetchone():
+            raise sqlite3.DatabaseError("Damaged quarterly delta prefix")
+        return "", "", ""
+    row = ledger.db.execute(
+        """SELECT json_extract(payload,'$.resume_key') FROM main.sec_recon_receipts
+           WHERE run_id=? AND frontier=? AND final IS NULL AND result='partial' ORDER BY id DESC LIMIT 1""",
+        (run, frontier),
+    ).fetchone()
+    if row is None:
+        raise sqlite3.DatabaseError("Missing quarterly continuation receipt")
+    if row[0] is None or ledger.proofs.get(("pac", run)) != frontier:
+        _, verified = _audit(ledger.db, key, run, frontier)
+        if row[0] is not None and row[0] != canonical(verified):
+            raise sqlite3.DatabaseError("Damaged quarterly continuation key")
+        return verified
+    cik, accession, role = json.loads(row[0])
+    return cik, accession, role
 
 
 def _one(cursor: sqlite3.Cursor) -> None:
@@ -177,7 +204,7 @@ def compare(ledger: Ledger, step: Step, candidate: QuarterPin, baseline: Quarter
         return Outcome("blocked", frontier, "frontier_mismatch")
     if baseline is not None and baseline.pin.scope != candidate.scope:
         return Outcome("blocked", frontier, "quarter_scope_mismatch")
-    verified = _verified(db, candidate)
+    verified = _verified(ledger, candidate)
     if verified is None:
         return Outcome("blocked", frontier, "candidate_unverified")
     if quarter_head(db, candidate.scope) != baseline:
@@ -186,7 +213,7 @@ def compare(ledger: Ledger, step: Step, candidate: QuarterPin, baseline: Quarter
     old_sha = None
     old_count = 0
     if baseline is not None:
-        old = _verified(db, baseline.pin)
+        old = _verified(ledger, baseline.pin)
         if old is None or old[0].received_at != baseline.received_at:
             return Outcome("blocked", frontier, "baseline_unverified")
         old_sha, old_count = baseline.pin.sha, old[1]
@@ -197,31 +224,37 @@ def compare(ledger: Ledger, step: Step, candidate: QuarterPin, baseline: Quarter
         if old_count and not new_count:
             return Outcome("blocked", frontier, "empty_replacement_requires_review", pins)
     key = candidate.scope, old_sha, candidate.scope, candidate.sha
-    counts = dict(db.execute(_COMPARISON + "SELECT change,COUNT(*) FROM compared GROUP BY change", key))
-    expected = sum(counts.values())
-    if (stored is not None and stored[4] != expected) or frontier > expected:
+    after = _resume(ledger, key, run, frontier)
+    lookahead = step.limit + 1
+    batch = db.execute(
+        _BATCH + "SELECT ordinal,cik,accession,role,change,old_sha,new_sha FROM compared ORDER BY ordinal LIMIT ?",
+        (*key[:2], *after, lookahead, *key[2:], *after, lookahead, lookahead),
+    ).fetchall()
+    complete = len(batch) <= step.limit
+    batch = batch[:step.limit]
+    end = frontier + len(batch)
+    expected = end if complete else (new_count if baseline is None else stored[4] if stored else None)
+    if stored is not None and stored[4] is not None and (stored[4] != end if complete else stored[4] <= end):
         raise sqlite3.DatabaseError("Damaged quarterly comparison frontier")
-    _prefix(db, key, run, frontier)
-    end = min(expected, frontier + step.limit)
     _one(db.execute(
         """INSERT INTO main.sec_recon_runs (run_id,kind,policy,intent,expected,frontier,state)
            VALUES (?,'pac',?,?,?,?,?) ON CONFLICT(run_id) DO UPDATE
-           SET frontier=excluded.frontier,state=excluded.state WHERE sec_recon_runs.frontier=?
+           SET expected=excluded.expected,frontier=excluded.frontier,state=excluded.state
+           WHERE sec_recon_runs.frontier=?
            RETURNING run_id""",
-        (run, POLICY, intent, expected, end, "verified" if end == expected else "partial", frontier),
+        (run, POLICY, intent, expected, end, "verified" if complete else "partial", frontier),
     ))
-    rows = db.execute(
-        _COMPARISON + """SELECT ordinal,cik,accession,role,change,old_sha,new_sha FROM compared
-        WHERE ordinal>? AND ordinal<=? AND change!='unchanged' ORDER BY ordinal""", (*key, frontier, end),
-    ).fetchall()
+    rows = [(run, frontier + row[0], *row[1:]) for row in batch if row[4] != "unchanged"]
     _require_write_count(db.executemany(
         """INSERT INTO main.sec_recon_quarter_delta (comparison_id,ordinal,cik,accession,role,change,old_sha,new_sha)
-           VALUES (?,?,?,?,?,?,?,?)""", ((run, *row) for row in rows),
+           VALUES (?,?,?,?,?,?,?,?)""", rows,
     ), len(rows), "quarter delta")
     data: Fields = {**pins, **source.evidence(), "expected": expected, "delta_run": run}
-    if end != expected:
+    if not complete:
+        ledger.remember(("pac", run), end)
+        data["resume_key"] = tuple(batch[-1][1:4])
         return Outcome("partial", end, data=data)
-    _prefix(db, key, run, end)
+    counts, _ = _audit(db, key, run, end)
     added, removed = counts.get("added", 0), counts.get("removed_from_quarter_revision", 0)
     changed, same = counts.get("metadata_changed", 0), counts.get("unchanged", 0)
     if (old_count, new_count) != (removed + changed + same, added + changed + same):

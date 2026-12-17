@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, datetime
 from typing import Final
@@ -90,6 +91,11 @@ _SCHEMA: Final = (
         CHECK ((attempt_id IS NOT NULL AND final IS NULL AND request IS NOT NULL)
             OR (attempt_id IS NULL AND final IS NOT NULL AND kind IS NOT NULL AND request IS NULL))
     )""",
+    """CREATE INDEX IF NOT EXISTS main.sec_recon_pac_checkpoint
+       ON sec_recon_receipts(run_id,frontier,id DESC) WHERE final IS NULL AND result='partial'""",
+    """CREATE INDEX IF NOT EXISTS main.sec_recon_page_accounting
+       ON sec_recon_receipts(run_id,id DESC)
+       WHERE attempt_id IS NOT NULL AND json_extract(request,'$.operation')='page'""",
 )
 
 
@@ -98,23 +104,45 @@ class Reconciliation:
 
     def __init__(self, db: sqlite3.Connection, clock: Callable[[], datetime]) -> None:
         self._ledger = Ledger(db, clock)
+        self._stamp: tuple[int, int, int] | None = None
         with _inventory_transaction(db, _TABLES):
             for statement in _SCHEMA:
                 db.execute(statement)
+
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        """Reuse prefix proofs only across this owner's uninterrupted commits."""
+        ledger = self._ledger
+        conn = ledger.db.connection
+        committed = False
+        try:
+            with _inventory_transaction(conn, _TABLES):
+                version = ledger.db.execute("PRAGMA main.data_version").fetchone()[0]
+                schema = ledger.db.execute("PRAGMA main.schema_version").fetchone()[0]
+                if self._stamp != (version, schema, conn.total_changes):
+                    ledger.proofs.clear()
+                yield
+                # Capture under the lock; an external commit after release invalidates it.
+                self._stamp = (version, schema, conn.total_changes)
+            committed = True
+        finally:
+            if not committed:
+                self._stamp = None
+                ledger.proofs.clear()
 
     def project_daily(self, step: Step, pin: DailyPin) -> Receipt:
         ledger = self._ledger
 
         def operation() -> Outcome:
             try:
-                daily = read_daily(ledger.db.connection, pin)
+                daily = read_daily(ledger.db.connection, pin, ledger=ledger)
             except Rejected as exc:
                 return Outcome("blocked", reason=exc.reason)
             source = SourceRef("daily", pin.scope, pin.sha, f"A:{pin.receipt_id}", daily.received_at,
                                daily.locator, daily.size, pin.version)
             return project(ledger, step, Projection(source, daily.parsed, daily.count, daily.read))
 
-        with _inventory_transaction(ledger.db.connection, _TABLES):
+        with self._transaction():
             return ledger.attempt(
                 step, {"operation": "daily", "scope": pin.scope, "sha": pin.sha,
                        "version": pin.version, "a_receipt": pin.receipt_id}, operation,
@@ -139,7 +167,7 @@ class Reconciliation:
         self, step: Step, candidate: QuarterPin, baseline: QuarterHead | None,
     ) -> Receipt:
         ledger = self._ledger
-        with _inventory_transaction(ledger.db.connection, _TABLES):
+        with self._transaction():
             return ledger.attempt(
                 step, sec_recon_pac.request(candidate, baseline),
                 lambda: sec_recon_pac.compare(ledger, step, candidate, baseline),
@@ -163,7 +191,7 @@ class Reconciliation:
     ) -> Receipt:
         ledger = self._ledger
         evidence = delivery_evidence(delivery, SUBMISSIONS_MAX_BYTES)
-        with _inventory_transaction(ledger.db.connection, _TABLES):
+        with self._transaction():
             return ledger.attempt(step, {"operation": operation, "slot": slot, "delivery": evidence},
                                   lambda: callback(evidence))
 
@@ -184,7 +212,7 @@ class Reconciliation:
             candidate = from_decoded(family, scope, decoded)
             return project(ledger, step, replace(candidate, context={"as_of": as_of}))
 
-        with _inventory_transaction(ledger.db.connection, _TABLES):
+        with self._transaction():
             return ledger.attempt(
                 step, {"operation": family, "scope": scope, "as_of": as_of, "delivery": evidence}, operation,
             )

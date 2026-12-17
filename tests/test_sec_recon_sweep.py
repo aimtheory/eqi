@@ -158,3 +158,104 @@ def test_whole_changed_malformed_page_cannot_resume_old_sweep(tmp_path: Path) ->
         assert failure.reason == "page_changed"
         assert recon.submissions_reread(Step("old", "reread"), reread).reason == "new_sweep_required"
         assert {item.accession for item in pending_work(db)} == {X, Y}
+
+
+def test_different_subject_cannot_supersede_a_pinned_root(tmp_path: Path) -> None:
+    fixture = FixtureTransport()
+    root, page, reread = (fixture.take(key, key) for key in ("root", "page", "reread"))
+    assert root.raw is not None
+    other_cik = "0002222222"
+    raw = root.raw.replace(CIK.encode(), other_cik.encode())
+    other = replace(root, observation_id="other-cik", locator=root.locator.replace(CIK, other_cik),
+                    raw=raw, declared_size=len(raw))
+    with connection(tmp_path / "other-subject.sqlite") as db:
+        recon = Reconciliation(db, Clock())
+        recon.submissions_root(Step("original", "root"), CIK, root)
+        recon.submissions_page(Step("original", "page"), PAGE, page)
+        snapshot = "SELECT state,raw_sha,observation,intent,frontier FROM main.sec_recon_runs WHERE run_id='original'"
+        before = db.execute(snapshot).fetchone()
+        rejected = recon.submissions_root(Step("original", "other"), other_cik, other)
+        after = db.execute(snapshot).fetchone()
+        closed = recon.submissions_reread(Step("original", "reread"), reread)
+        print("cross_subject", rejected.reason, before[0], after[0], closed.result, closed.reason)
+        assert after == before and rejected.reason == "root_scope_mismatch"
+        assert closed.result == "verified" and closed.data["distinct_accessions"] == 2
+
+
+@pytest.mark.parametrize("damage", ["page", "recent", "observation"])
+def test_root_cannot_certify_damaged_durable_child(tmp_path: Path, damage: str) -> None:
+    fixture = FixtureTransport()
+    root, page, reread = (fixture.take(key, key) for key in ("root", "page", "reread"))
+    path = tmp_path / "damaged-child.sqlite"
+    with connection(path) as db:
+        recon = Reconciliation(db, Clock())
+        recon.submissions_root(Step("run", "root"), CIK, root)
+        recon.submissions_page(Step("run", "page"), PAGE, page)
+        if damage == "observation":
+            db.execute("UPDATE main.sec_recon_observations SET accepted=0 WHERE observation_id='page-one'")
+        else:
+            db.execute("DELETE FROM main.sec_recon_members WHERE family=?", (damage,))
+        db.commit()
+    with connection(path) as db:
+        result = Reconciliation(db, Clock()).submissions_reread(Step("run", "reread"), reread)
+        print("damaged_child", damage, result.result, result.reason, result.data.get("distinct_accessions"))
+        assert result.result == "blocked" and result.reason == "child_coverage_damaged"
+        assert db.execute("SELECT id FROM main.sec_recon_receipts WHERE kind='sweep'").fetchall() == []
+        assert db.execute("SELECT state FROM main.sec_recon_runs WHERE run_id='run'").fetchone() == ("blocked",)
+
+
+def test_changed_valid_page_receipt_accounts_for_coverage_and_replays(tmp_path: Path) -> None:
+    fixture = FixtureTransport()
+    root, page = (fixture.take(key, key) for key in ("root", "page"))
+    assert page.raw is not None
+    raw = page.raw.replace(b"N-PX", b"N-PX/A")
+    changed = replace(page, observation_id="replacement", raw=raw, declared_size=len(raw))
+    path = tmp_path / "replacement-accounting.sqlite"
+    step = Step("run", "replacement", 1)
+    with connection(path) as db:
+        recon = Reconciliation(db, Clock())
+        recon.submissions_root(Step("run", "root"), CIK, root)
+        recon.submissions_page(Step("run", "page"), PAGE, page)
+        pinned = db.execute("SELECT * FROM main.sec_recon_pages").fetchall()
+        receipt = recon.submissions_page(step, PAGE, changed)
+    with connection(path) as db:
+        replay = Reconciliation(db, Clock()).submissions_page(step, PAGE, changed)
+        assert replay == receipt and receipt.reason == "page_changed"
+        assert db.execute("SELECT * FROM main.sec_recon_pages").fetchall() == pinned
+        assert {item.accession for item in pending_work(db)} == {X, Y}
+        print("replacement_receipt", sorted(receipt.data))
+        assert {name: receipt.data.get(name) for name in (
+            "page_attempts", "verified_pages", "unresolved_pages", "transport_failures", "validation_failures",
+        )} == {"page_attempts": 2, "verified_pages": 1, "unresolved_pages": 0,
+              "transport_failures": 0, "validation_failures": 0}
+
+
+def test_page_attempt_accounting_does_not_rescan_attempt_history(tmp_path: Path) -> None:
+    fixture = FixtureTransport()
+    root, missing = (fixture.take(key, key) for key in ("root", "missing"))
+    measured = {}
+    for n in (201, 2_001):
+        path = tmp_path / f"page-attempts-{n}.sqlite"
+        with connection(path) as db:
+            recon = Reconciliation(db, Clock())
+            recon.submissions_root(Step("sweep", "root"), CIK, root)
+            for i in range(n):
+                recon.submissions_page(Step("sweep", f"miss-{i}"), PAGE, missing)
+        with connection(path) as db:
+            recon = Reconciliation(db, Clock())
+            callbacks = 0
+
+            def count() -> int:
+                nonlocal callbacks
+                callbacks += 1
+                return 0
+
+            db.set_progress_handler(count, 100)
+            try:
+                result = recon.submissions_page(Step("sweep", "next"), PAGE, missing)
+            finally:
+                db.set_progress_handler(None, 0)
+            assert result.data["page_attempts"] == result.data["transport_failures"] == n + 1
+            measured[n] = callbacks * 100
+    print("page_accounting_vm_steps", measured)
+    assert measured[2_001] <= 2_500

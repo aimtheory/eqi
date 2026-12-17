@@ -68,16 +68,18 @@ def _whole_replacement(delivery: Delivery, locator: str, old_sha: str) -> bool:
 
 def start(ledger: Ledger, step: Step, cik: str, delivery: Delivery, evidence: Fields) -> Outcome:
     db, run = ledger.db, step.run_id
+    previous = _sweep(db, run)
     try:
         cik = cik10(cik, "root_cik")
+        if previous is not None and previous.scope != f"submissions:{cik}":
+            return Outcome("blocked", reason="root_scope_mismatch")
         root = decode_root(cik, delivery)
     except Rejected as exc:
         ledger.record_observation("recent", f"submissions:{cik}:recent", evidence, accepted=False)
-        old = _sweep(db, run)
-        if old is not None and old.scope == f"submissions:{cik}" and _whole_replacement(
-            delivery, f"{ORIGIN}CIK{cik}.json", old.sha,
+        if previous is not None and previous.scope == f"submissions:{cik}" and _whole_replacement(
+            delivery, f"{ORIGIN}CIK{cik}.json", previous.sha,
         ):
-            _supersede(db, run, old)
+            _supersede(db, run, previous)
             return Outcome("blocked", reason="root_changed", data={"validation_reason": exc.reason})
         return Outcome("rejected", reason=exc.reason, data={"expected_pages": None})
     scope = f"submissions:{cik}"
@@ -86,7 +88,6 @@ def start(ledger: Ledger, step: Step, cik: str, delivery: Delivery, evidence: Fi
     ledger.record_observation("recent", pin.scope, evidence, accepted=True)
     descriptors = tuple((d.name, d.count, d.first, d.last) for d in root.descriptors)
     intent = canonical((VERSION, pin.locator, pin.size, descriptors))
-    previous = _sweep(db, run)
     if previous is None:
         if db.execute("SELECT 1 FROM main.sec_recon_runs WHERE run_id=?", (run,)).fetchone():
             return Outcome("blocked", reason="run_conflict")
@@ -107,7 +108,7 @@ def start(ledger: Ledger, step: Step, cik: str, delivery: Delivery, evidence: Fi
     elif previous.sha != pin.sha:
         _supersede(db, run, previous)
         return Outcome("blocked", reason="root_changed", data={"declaring_root": previous.sha, "received_sha": pin.sha})
-    elif (previous.scope, previous.observation, previous.intent) != (scope, pin.observation, intent):
+    elif (previous.observation, previous.intent) != (pin.observation, intent):
         return Outcome("blocked", reason="root_pin_conflict")
     elif previous.state == "superseded":
         return Outcome("blocked", reason="new_sweep_required")
@@ -126,23 +127,6 @@ def start(ledger: Ledger, step: Step, cik: str, delivery: Delivery, evidence: Fi
         ))
     return Outcome("root_validated" if result.result == "verified" else result.result,
                    result.frontier, result.reason, {**result.data, "expected_pages": len(descriptors)})
-
-
-def _counts(ledger: Ledger, run: str, failure: str | None = None, *, current: bool = False) -> Fields:
-    total, attempted, verified, pending, blocked, partial = ledger.db.execute(
-        """SELECT COUNT(*),COUNT(last_attempt),COALESCE(SUM(status='verified'),0),
-           COALESCE(SUM(status='pending'),0),COALESCE(SUM(status='blocked'),0),COALESCE(SUM(status='partial'),0)
-           FROM main.sec_recon_pages WHERE sweep_id=?""", (run,),
-    ).fetchone()
-    attempts, transport, validation = ledger.page_attempts(run)
-    return {
-        "expected_pages": total, "attempted_slots": attempted, "verified_pages": verified,
-        "pending_pages": pending, "blocked_pages": blocked, "partial_pages": partial,
-        "unresolved_pages": total - verified, "page_attempts": attempts + current,
-        "transport_failures": transport + (failure == "transport"),
-        "validation_failures": validation + (failure == "validation"),
-        "failure_class": failure,
-    }
 
 
 def page(ledger: Ledger, step: Step, name: str, delivery: Delivery, evidence: Fields) -> Outcome:
@@ -166,7 +150,7 @@ def page(ledger: Ledger, step: Step, name: str, delivery: Delivery, evidence: Fi
         if sha is not None and _whole_replacement(delivery, ORIGIN + name, sha):
             _supersede(db, run, sweep)
             return Outcome("blocked", frontier, "page_changed", {
-                **_counts(ledger, run, "validation", current=True), "validation_reason": exc.reason,
+                **ledger.sweep_counts(run, "validation", current=True), "validation_reason": exc.reason,
             })
         _write(db.execute(
             """UPDATE main.sec_recon_pages SET last_attempt=?,status=?
@@ -176,13 +160,15 @@ def page(ledger: Ledger, step: Step, name: str, delivery: Delivery, evidence: Fi
         channel = "transport" if delivery.raw is None or exc.reason.startswith("http_") or exc.reason in {
             "transport_unverified", "size_mismatch", "missing", "timeout", "transport_error",
         } else "validation"
-        return Outcome("blocked", frontier, exc.reason, _counts(ledger, run, channel, current=True))
+        return Outcome("blocked", frontier, exc.reason, ledger.sweep_counts(run, channel, current=True))
     candidate = from_decoded("page", scope, decoded)
     pin = candidate.source
     ledger.record_observation("page", scope, evidence, accepted=True)
     if sha is not None and sha != pin.sha:
         _supersede(db, run, sweep)
-        return Outcome("blocked", frontier, "page_changed", {"declaring_root": sweep.sha, "pinned_sha": sha})
+        return Outcome("blocked", frontier, "page_changed", {
+            **ledger.sweep_counts(run, current=True), "declaring_root": sweep.sha, "pinned_sha": sha,
+        })
     if observation is not None and observation != pin.observation:
         return Outcome("blocked", frontier, "page_pin_conflict")
     if frontier != step.frontier:
@@ -199,7 +185,7 @@ def page(ledger: Ledger, step: Step, name: str, delivery: Delivery, evidence: Fi
     context = {"sweep_id": run, "declaring_root": sweep.sha, "descriptor": name,
                "descriptor_count": count, "descriptor_from": first, "descriptor_to": last}
     result = project(ledger, replace(step, run_id=child), replace(candidate, context=context), advance)
-    return Outcome(result.result, result.frontier, result.reason, {**result.data, **_counts(ledger, run, current=True)})
+    return Outcome(result.result, result.frontier, result.reason, {**result.data, **ledger.sweep_counts(run, current=True)})
 
 
 def close(ledger: Ledger, step: Step, delivery: Delivery, evidence: Fields) -> Outcome:
@@ -207,7 +193,7 @@ def close(ledger: Ledger, step: Step, delivery: Delivery, evidence: Fields) -> O
     sweep = _sweep(db, run)
     if sweep is None or sweep.state == "superseded":
         return Outcome("blocked", reason="new_sweep_required")
-    counts = _counts(ledger, run)
+    counts = ledger.sweep_counts(run)
     if delivery.observation_id == sweep.observation:
         return Outcome("blocked", reason="reread_not_new", data=counts)
     scope = sweep.scope + ":reread"
@@ -230,7 +216,8 @@ def close(ledger: Ledger, step: Step, delivery: Delivery, evidence: Fields) -> O
         return Outcome("blocked", reason="frontier_mismatch", data=counts)
     recent = _child(run, "recent")
     manifest = db.execute(
-        """SELECT p.descriptor_name,p.filing_from,p.filing_to,p.filing_count,p.raw_sha,r.id,r.received_at
+        """SELECT p.descriptor_name,p.filing_from,p.filing_to,p.filing_count,p.raw_sha,r.id,r.received_at,
+                  p.projection_run,p.observation
            FROM main.sec_recon_pages p JOIN main.sec_recon_receipts r
              ON r.run_id=p.projection_run AND r.final=1 AND r.kind='projection' AND r.family='page'
              AND (r.raw_sha,r.observation,r.frontier)=(p.raw_sha,p.observation,p.frontier)
@@ -240,6 +227,19 @@ def close(ledger: Ledger, step: Step, delivery: Delivery, evidence: Fields) -> O
     recent_final = ledger.read_final(recent)
     if recent_final is None or len(manifest) != sweep.expected or counts["expected_pages"] != sweep.expected:
         return Outcome("blocked", reason="sweep_gap", data=counts)
+    context: Fields = {"sweep_id": run, "declaring_root": sweep.sha}
+    if not ledger.child_covered(
+        recent_final.id, recent, ("recent", sweep.scope + ":recent", sweep.sha, sweep.observation),
+        context, parser=VERSION, raw_count=reread.parsed,
+    ) or not all(
+        ledger.child_covered(
+            receipt, child, ("page", f"{sweep.scope}:page:{name}", sha, observation),
+            {**context, "descriptor": name, "descriptor_count": count, "descriptor_from": first, "descriptor_to": last},
+            parser=VERSION, raw_count=count,
+        )
+        for name, first, last, count, sha, receipt, _, child, observation in manifest
+    ):
+        return Outcome("blocked", reason="child_coverage_damaged", data=counts)
     received = recent_final.data["received_at"]
     if (not isinstance(received, str) or reread.pin.received_at <= received
             or any(reread.pin.received_at <= row[6] for row in manifest)):
