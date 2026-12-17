@@ -34,6 +34,9 @@ WHERE ((m.family='daily' AND r.result='verified' AND r.observation LIKE 'A:%')
       WHERE p.sweep_id=json_extract(r.payload,'$.sweep_id')
         AND p.descriptor_name=json_extract(r.payload,'$.descriptor')
         AND p.root_sha=json_extract(r.payload,'$.declaring_root')
+        AND (p.filing_count,p.filing_from,p.filing_to)=(
+          json_extract(r.payload,'$.descriptor_count'),json_extract(r.payload,'$.descriptor_from'),
+          json_extract(r.payload,'$.descriptor_to'))
         AND (p.projection_run,p.raw_sha,p.observation,p.frontier)=(r.run_id,r.raw_sha,r.observation,r.frontier)))
 """
 

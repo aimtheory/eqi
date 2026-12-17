@@ -13,7 +13,7 @@ from eqi.sec_recon_receipts import Step
 from eqi.sec_source_reconciliation import Reconciliation, pending_work
 from eqi.sec_fact_history import ActiveTransaction
 from sec_recon_support import (
-    AS_OF, DAILY_LOCATOR, DAY, FIXTURES, NOW, Q_SCOPE, Clock, atom_fixture, connection,
+    AS_OF, DAILY_LOCATOR, DAY, FIXTURES, NOW, Q_SCOPE, X, Clock, atom_fixture, connection,
     forbid_egress, quarter_fixture,
 )
 
@@ -235,3 +235,33 @@ def test_daily_adapter_accepts_cache_store_row_factory(tmp_path: Path) -> None:
         revision = read_daily(db, DailyPin(DAY, receipt.sha256, "edgar-daily-master-v1", 1))
         assert revision.read(2, 3)[0].accession == "0000000000-26-000002"
         assert db.row_factory is sqlite3.Row
+
+
+def test_reversed_overlap_retains_identical_keys_and_order_sensitive_observation(tmp_path: Path) -> None:
+    raw = (FIXTURES / "latest_filings_atom_sample.xml").read_bytes().replace(
+        b"0000123456-26-000002", X.encode(),
+    ).replace(b"000012345626000002", X.replace("-", "").encode())
+    earlier = NOW - timedelta(seconds=1)
+    atom = replace(atom_fixture("atom", earlier), raw=raw, declared_size=len(raw))
+    row = f"1234567|Example|4|20260130|edgar/data/1234567/{X}.txt\n".encode()
+    quarter = quarter_fixture((row,), "quarter")
+    states = []
+    for order in (("atom", "quarter"), ("quarter", "atom")):
+        path = tmp_path / f"{order[0]}.sqlite"
+        with connection(path) as db:
+            recon = Reconciliation(db, Clock())
+            calls = {
+                "atom": lambda: recon.observe_atom(Step("atom", "a"), 4, atom),
+                "quarter": lambda: recon.observe_quarter(Step("q", "q"), Q_SCOPE, AS_OF, quarter),
+            }
+            for source in order:
+                done = calls[source]()
+                assert calls[source]() == done
+        with connection(path) as reader:
+            work = {item.accession: item.first_observed for item in pending_work(reader)}
+            assert work[X] == (earlier if order[0] == "atom" else NOW).isoformat()
+            edges = reader.execute(
+                "SELECT family,scope,raw_sha,cik,accession,role FROM main.sec_recon_members ORDER BY 1,2,3,4,5,6",
+            ).fetchall()
+            states.append((work.keys(), edges))
+    assert states[0] == states[1]

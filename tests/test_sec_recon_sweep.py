@@ -1,6 +1,7 @@
 from dataclasses import replace
 import json
 from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -124,3 +125,22 @@ def test_page_overlap_preserves_both_edges_but_only_conflict_free_union_can_clos
             assert db.execute("SELECT id FROM main.sec_recon_receipts WHERE kind='sweep'").fetchall() == []
         else:
             assert (closed.result, closed.data["distinct_accessions"]) == ("verified", 2)
+
+
+def test_reread_never_closes_against_mutated_descriptor_storage(tmp_path: Path) -> None:
+    fixture = FixtureTransport()
+    root, page, reread = (fixture.take(key, key) for key in ("root", "page", "reread"))
+    path = tmp_path / "mutated-descriptor.sqlite"
+    with connection(path) as db:
+        recon = Reconciliation(db, Clock())
+        recon.submissions_root(Step("sweep", "root"), CIK, root)
+        assert recon.submissions_page(Step("sweep", "page"), PAGE, page).result == "verified"
+        db.execute("UPDATE main.sec_recon_pages SET filing_count=2 WHERE descriptor_name=?", (PAGE,))
+        db.commit()
+    with connection(path) as db:
+        recon = Reconciliation(db, Clock())
+        with pytest.raises(sqlite3.DatabaseError, match="descriptor"):
+            recon.submissions_reread(Step("sweep", "reread"), reread)
+        assert not db.execute("SELECT id FROM main.sec_recon_receipts WHERE attempt_id='reread'").fetchall()
+        assert {item.accession for item in pending_work(db)} == {X}
+        assert db.execute("SELECT accession FROM main.sec_recon_members WHERE family='page'").fetchall() == [(Y,)]

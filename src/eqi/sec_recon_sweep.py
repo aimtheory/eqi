@@ -28,7 +28,17 @@ def _sweep(db: sqlite3.Cursor, run: str) -> Sweep | None:
         """SELECT scope,raw_sha,observation,expected,state,intent FROM main.sec_recon_runs
            WHERE run_id=? AND kind='sweep' AND policy=?""", (run, POLICY),
     ).fetchone()
-    return Sweep(*row) if row is not None else None
+    if row is None:
+        return None
+    sweep = Sweep(*row)
+    stored = db.execute(
+        """SELECT descriptor_name,filing_count,filing_from,filing_to FROM main.sec_recon_pages
+           WHERE sweep_id=? AND root_sha=? ORDER BY descriptor_name""", (run, sweep.sha),
+    ).fetchall()
+    intent = db.execute("SELECT json_extract(?, '$[3]')", (sweep.intent,)).fetchone()[0]
+    if len(stored) != sweep.expected or canonical(tuple(stored)) != intent:
+        raise sqlite3.DatabaseError("Damaged submissions descriptor set")
+    return sweep
 
 
 def _child(run: str, key: str) -> str:
@@ -106,13 +116,15 @@ def start(ledger: Ledger, step: Step, cik: str, delivery: Delivery, evidence: Fi
 
 
 def _counts(ledger: Ledger, run: str, failure: str | None = None, *, current: bool = False) -> Fields:
-    total, attempted, verified = ledger.db.execute(
-        """SELECT COUNT(*),COUNT(last_attempt),COALESCE(SUM(status='verified'),0)
+    total, attempted, verified, pending, blocked, partial = ledger.db.execute(
+        """SELECT COUNT(*),COUNT(last_attempt),COALESCE(SUM(status='verified'),0),
+           COALESCE(SUM(status='pending'),0),COALESCE(SUM(status='blocked'),0),COALESCE(SUM(status='partial'),0)
            FROM main.sec_recon_pages WHERE sweep_id=?""", (run,),
     ).fetchone()
     attempts, transport, validation = ledger.page_attempts(run)
     return {
         "expected_pages": total, "attempted_slots": attempted, "verified_pages": verified,
+        "pending_pages": pending, "blocked_pages": blocked, "partial_pages": partial,
         "unresolved_pages": total - verified, "page_attempts": attempts + current,
         "transport_failures": transport + (failure == "transport"),
         "validation_failures": validation + (failure == "validation"),
@@ -166,7 +178,8 @@ def page(ledger: Ledger, step: Step, name: str, delivery: Delivery, evidence: Fi
             (pin.sha, pin.observation, child, new, state, step.attempt_id, run, name, sweep.sha, frontier),
         ))
 
-    context = {"sweep_id": run, "declaring_root": sweep.sha, "descriptor": name}
+    context = {"sweep_id": run, "declaring_root": sweep.sha, "descriptor": name,
+               "descriptor_count": count, "descriptor_from": first, "descriptor_to": last}
     result = project(ledger, replace(step, run_id=child), replace(candidate, context=context), advance)
     return Outcome(result.result, result.frontier, result.reason, {**result.data, **_counts(ledger, run, current=True)})
 
