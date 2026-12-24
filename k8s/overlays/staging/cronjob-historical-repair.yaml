@@ -23,6 +23,7 @@ spec:
             app.kubernetes.io/component: historical-repair
             app.kubernetes.io/part-of: eqi
         spec:
+          priorityClassName: quantifai-staging-background
           restartPolicy: Never
           containers:
             - name: historical-repair

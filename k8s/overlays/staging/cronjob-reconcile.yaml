@@ -23,6 +23,7 @@ spec:
             app.kubernetes.io/component: reconciliation
             app.kubernetes.io/part-of: eqi
         spec:
+          priorityClassName: quantifai-staging-background
           restartPolicy: Never
           containers:
             - name: reconcile
